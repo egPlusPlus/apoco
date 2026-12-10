@@ -4,20 +4,20 @@
     "behavior": "On launch, tutor.db has all 23 tables from architecture/ with foreign keys on, and UPDATE or DELETE on evidence is rejected",
     "depends_on": [],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null
+    "status": "merged",
+    "branch": "feat/db-01",
+    "verify": "npx vitest run tests/unit/schema.test.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/1"
   },
   {
     "id": "ui-01",
     "behavior": "The window shows a sidebar (Home, Courses, Notes, Review, Settings) and clicking each item switches to that screen",
     "depends_on": [],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null,
+    "status": "merged",
+    "branch": "feat/ui-01",
+    "verify": "npm run build && npx playwright test tests/e2e/nav.spec.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/2",
     "reference": "prototype/Main.dc.html (home, course, notes, review, settings screens)"
   },
   {
