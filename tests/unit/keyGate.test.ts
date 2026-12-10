@@ -8,7 +8,9 @@ import {
 import {
   KEY_STATUS_TIMEOUT_MS,
   mainArea,
+  takePushedStatus,
   takeStatusAnswer,
+  watchKeyPushes,
   watchKeyStatus,
   type KeyView,
 } from '../../src/shared/keyGate.js';
@@ -159,5 +161,42 @@ describe('takeStatusAnswer', () => {
   it('a late answer never overwrites a status Settings already reported', () => {
     const fromSettings: KeyView = { kind: 'known', status: OK };
     expect(takeStatusAnswer(fromSettings, late)).toBe(fromSettings);
+  });
+});
+
+// key-04: a 401 mid-session pushes the new status, so the gate shows without a reload.
+describe('watchKeyPushes', () => {
+  it('reports each status main pushes, drops malformed ones, and unsubscribes when stopped', () => {
+    let listener: ((raw: unknown) => void) | undefined;
+    let unsubscribed = false;
+    const views: KeyView[] = [];
+    const stop = watchKeyPushes(
+      (l) => {
+        listener = l;
+        return () => {
+          unsubscribed = true;
+        };
+      },
+      (raw) => KeyStatusSchema.parse(raw),
+      (view) => views.push(view),
+    );
+    listener?.({ state: 'invalid', last4: 'WXYZ' });
+    listener?.({ state: 'ok', last4: 'WXYZ', key: 'sk-ant-fake-stray' });
+    listener?.('junk');
+    expect(views).toEqual([{ kind: 'known', status: { state: 'invalid', last4: 'WXYZ' } }]);
+    expect(mainArea(views[0] ?? { kind: 'loading' }, false)).toBe('gate');
+    expect(mainArea(views[0] ?? { kind: 'loading' }, true)).toBe('screen');
+
+    stop();
+    listener?.({ state: 'missing' });
+    expect(views).toHaveLength(1);
+    expect(unsubscribed).toBe(true);
+  });
+
+  it('a pushed status replaces even one Settings reported: main has the newer word', () => {
+    const fromSettings: KeyView = { kind: 'known', status: OK };
+    const pushed: KeyView = { kind: 'known', status: { state: 'invalid', last4: 'WXYZ' } };
+    expect(takePushedStatus(fromSettings, pushed)).toBe(pushed);
+    expect(takePushedStatus({ kind: 'loading' }, pushed)).toBe(pushed);
   });
 });

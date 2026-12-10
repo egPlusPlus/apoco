@@ -123,6 +123,47 @@ describe('threadReducer', () => {
     ).toBeNull();
   });
 
+  it('a 401 that returned your message to the draft takes it out of the thread (key-04)', () => {
+    const s = run(
+      { type: 'sent', message: mine, turnId: T },
+      {
+        type: 'error',
+        event: {
+          sessionId: S,
+          turnId: T,
+          kind: 'auth',
+          unsent: { messageId: mine.id, text: 'mine', draft: 'mine', rev: 1 },
+        },
+      },
+    );
+    expect(s.streaming).toBeNull();
+    expect(s.messages).toEqual([]);
+    expect(awaitingReply(s)).toBe(false);
+    expect(s.problem).toContain('back in the reply box');
+    // The stored thread, read before the 401 landed, can't bring it back.
+    const reloaded = threadReducer(s, {
+      type: 'loaded',
+      thread: { messages: [question, mine], turn: null },
+    });
+    expect(reloaded.messages).toEqual([question]);
+
+    // The 401 can beat the send's own answer; that answer doesn't bring it back either.
+    const early = run(
+      {
+        type: 'error',
+        event: {
+          sessionId: S,
+          turnId: T,
+          kind: 'auth',
+          unsent: { messageId: mine.id, text: 'mine', draft: 'mine', rev: 1 },
+        },
+      },
+      { type: 'sent', message: mine, turnId: T },
+    );
+    expect(early.messages).toEqual([]);
+    expect(early.streaming).toBeNull();
+  });
+
   it('a refused start says why, except answered', () => {
     expect(run({ type: 'refused', error: 'busy' }).problem).toContain('still replying');
     expect(run({ type: 'refused', error: 'no-key' }).problem).toContain('API key');

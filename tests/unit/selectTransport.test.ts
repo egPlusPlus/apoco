@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
 import {
   offlineFetch,
+  SCRIPTED_REVOKED_MARKER,
   scriptedTutorFetch,
   selectClaudeTransport,
 } from '../../src/main/claude/selectTransport.js';
@@ -82,6 +83,33 @@ describe('the scripted transport', () => {
     );
     expect(result).toMatchObject({ ok: false, error: { kind: 'aborted' } });
     expect(deltas).toEqual(['a ', 'b ']);
+  });
+
+  it('answers 401 to a key marked revoked, so e2e can exercise key-04 without a real key', async () => {
+    const revoked = ApiKey.parse(`sk-ant-fake${SCRIPTED_REVOKED_MARKER}0123456789-WXYZ`);
+    if (revoked === undefined) throw new Error('fixture key should parse');
+    const db = openDb(':memory:');
+    migrate(db);
+    telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
+    let rejected = 0;
+    const c = new ClaudeClient(revoked, {
+      db,
+      tracer: telemetry.tracer,
+      fetch: scriptedTutorFetch('one two', 1, 5),
+      maxRetries: 0,
+      onKeyRejected: () => {
+        rejected += 1;
+      },
+    });
+    const deltas: string[] = [];
+    const result = await c.streamText(meta, input, (d) => deltas.push(d));
+    expect(result).toMatchObject({ ok: false, error: { kind: 'auth' } });
+    expect(deltas).toEqual([]);
+    expect(rejected).toBe(1);
+    // Any other key still gets the scripted reply.
+    expect(
+      await client(scriptedTutorFetch('one two', 1)).streamText(meta, input, () => undefined),
+    ).toMatchObject({ ok: true });
   });
 
   it('offline fails as a connection error', async () => {

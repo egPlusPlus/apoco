@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import { composerKeyAction } from '../../src/shared/composer';
 import {
   DRAFT_TRUNCATED,
@@ -8,9 +8,13 @@ import {
   SessionSendResultSchema,
   SessionThreadResultSchema,
   TurnEventSchema,
-  fitDraft,
+  composerReducer,
+  composerStart,
   lengthNote,
+  type ComposerAction,
+  type ComposerState,
   type SessionView,
+  type Unsent,
 } from '../../src/shared/sessionIpc';
 import {
   EMPTY_THREAD,
@@ -30,9 +34,14 @@ type SaveOutcome = 'saved' | 'failed';
 /**
  * Saves the composer's text to sessions.draft once typing pauses, on blur and on unmount
  * (async, in order, so the last one wins), and while the window unloads (sync, so it lands
- * before the app quits).
+ * before the app quits). Each save names the draft revision it was typed against (rev()), so
+ * main can drop one that a 401's restore has overtaken.
  */
-function useDraftSaver(sessionId: string, onResult: (outcome: SaveOutcome) => void) {
+function useDraftSaver(
+  sessionId: string,
+  rev: () => number,
+  onResult: (outcome: SaveOutcome) => void,
+) {
   const pending = useRef<{ timer: number; draft: string } | undefined>(undefined);
 
   const take = useCallback((): string | undefined => {
@@ -52,14 +61,16 @@ function useDraftSaver(sessionId: string, onResult: (outcome: SaveOutcome) => vo
       return;
     }
     bridge
-      .saveDraft({ sessionId, draft })
+      .saveDraft({ sessionId, draft, rev: rev() })
       .then((r) => {
-        onResult(SessionDraftResultSchema.parse(r).saved ? 'saved' : 'failed');
+        const result = SessionDraftResultSchema.parse(r);
+        // Superseded: a restore rewrote the draft, and this box saves its merged text next.
+        onResult(result.saved || result.superseded === true ? 'saved' : 'failed');
       })
       .catch(() => {
         onResult('failed');
       });
-  }, [sessionId, onResult, take]);
+  }, [sessionId, rev, onResult, take]);
 
   const schedule = useCallback(
     (draft: string) => {
@@ -72,7 +83,7 @@ function useDraftSaver(sessionId: string, onResult: (outcome: SaveOutcome) => vo
   useEffect(() => {
     const flushNow = () => {
       const draft = take();
-      if (draft !== undefined) window.apoco?.saveDraftNow({ sessionId, draft });
+      if (draft !== undefined) window.apoco?.saveDraftNow({ sessionId, draft, rev: rev() });
     };
     window.addEventListener('pagehide', flushNow);
     window.addEventListener('beforeunload', flushNow);
@@ -80,11 +91,13 @@ function useDraftSaver(sessionId: string, onResult: (outcome: SaveOutcome) => vo
       window.removeEventListener('pagehide', flushNow);
       window.removeEventListener('beforeunload', flushNow);
     };
-  }, [sessionId, take]);
+  }, [sessionId, rev, take]);
 
   useEffect(() => flush, [flush]);
   return { schedule, flush, take };
 }
+
+type Restorer = (unsent: Unsent) => void;
 
 interface ComposerProps {
   session: SessionView;
@@ -94,32 +107,58 @@ interface ComposerProps {
   /** Sends the text; true when it was stored, so the composer can clear. */
   onSend: (text: string) => Promise<boolean>;
   onStop: (() => void) | undefined;
+  /**
+   * The composer hands over how to put a message a 401 took back into the box. It is called
+   * straight from the turn event, so the merged text is in place (and saved against the new
+   * revision) before the gate can unmount the composer.
+   */
+  onRestorer: (restore: Restorer | undefined) => void;
 }
 
 /** Enter sends, Shift+Enter adds a line (architecture "The composer"); Stop while it streams. */
-function ReplyComposer({ session, onOpenSettings, busy, onSend, onStop }: ComposerProps) {
-  const [text, setText] = useState(session.draft);
+function ReplyComposer({
+  session,
+  onOpenSettings,
+  busy,
+  onSend,
+  onStop,
+  onRestorer,
+}: ComposerProps) {
+  const [state, setState] = useState(() => composerStart(session.draft, session.draftRev));
+  // The same state, readable at once from event handlers (render reads `state`).
+  const current = useRef(state);
+  const dispatch = useCallback((action: ComposerAction): ComposerState => {
+    const next = composerReducer(current.current, action);
+    current.current = next;
+    setState(next);
+    return next;
+  }, []);
+  const rev = useCallback(() => current.current.rev, []);
   const [failed, setFailed] = useState(false);
-  const [truncated, setTruncated] = useState(false);
-  const [sending, setSending] = useState(false);
   const onResult = useCallback((outcome: SaveOutcome) => {
     setFailed(outcome === 'failed');
   }, []);
-  const { schedule, flush, take } = useDraftSaver(session.id, onResult);
-  const note = lengthNote(text.length);
+  const { schedule, flush, take } = useDraftSaver(session.id, rev, onResult);
+  const note = lengthNote(state.text.length);
+
+  useEffect(() => {
+    onRestorer((unsent) => {
+      // Whatever was waiting to be saved is in the merged text, saved against the new revision.
+      take();
+      schedule(dispatch({ type: 'restored', unsent }).text);
+    });
+    return () => {
+      onRestorer(undefined);
+    };
+  }, [onRestorer, take, schedule, dispatch]);
 
   async function send(value: string) {
     // main clears the stored draft with the send; a pending save must not write it back.
     take();
-    setSending(true);
+    dispatch({ type: 'sending', value });
     const sent = await onSend(value);
-    setSending(false);
-    if (sent) {
-      setText('');
-      setTruncated(false);
-    } else {
-      schedule(value);
-    }
+    const next = dispatch({ type: 'sendDone', sent });
+    if (!sent) schedule(next.text);
   }
 
   return (
@@ -132,13 +171,10 @@ function ReplyComposer({ session, onOpenSettings, busy, onSend, onStop }: Compos
         rows={3}
         placeholder="Reply in your own words"
         maxLength={MAX_TURN_TEXT}
-        value={text}
+        value={state.text}
         aria-describedby="reply-hint"
         onChange={(e) => {
-          const fit = fitDraft(e.target.value);
-          setText(fit.draft);
-          setTruncated(fit.truncated);
-          schedule(fit.draft);
+          schedule(dispatch({ type: 'typed', text: e.target.value }).text);
         }}
         onKeyDown={(e) => {
           const action = composerKeyAction(
@@ -147,7 +183,8 @@ function ReplyComposer({ session, onOpenSettings, busy, onSend, onStop }: Compos
           );
           if (action === 'type') return;
           e.preventDefault();
-          if (action === 'send' && !busy && !sending) void send(e.currentTarget.value);
+          if (action === 'send' && !busy && state.sending === null)
+            void send(e.currentTarget.value);
         }}
         onBlur={flush}
       />
@@ -168,7 +205,7 @@ function ReplyComposer({ session, onOpenSettings, busy, onSend, onStop }: Compos
         </p>
       )}
       {failed && <p role="alert">{DRAFT_NOT_SAVED}</p>}
-      {!failed && truncated && <p role="alert">{DRAFT_TRUNCATED}</p>}
+      {!failed && state.truncated && <p role="alert">{DRAFT_TRUNCATED}</p>}
     </div>
   );
 }
@@ -180,7 +217,11 @@ const NOT_LOADED = 'Couldn’t load this conversation.';
  * The thread and its turns: loads the stored messages, follows this session's turn events
  * (parsed, since they cross IPC), and starts, sends and stops turns.
  */
-function useThread(sessionId: string, startTurn: boolean) {
+function useThread(
+  sessionId: string,
+  startTurn: boolean,
+  restore: RefObject<Restorer | undefined>,
+) {
   const [state, dispatch] = useReducer(threadReducer, EMPTY_THREAD);
   const started = useRef(false);
 
@@ -203,6 +244,8 @@ function useThread(sessionId: string, startTurn: boolean) {
       const parsed = TurnEventSchema.safeParse(raw);
       if (!live || !parsed.success || parsed.data.payload.sessionId !== sessionId) return;
       const { data } = parsed;
+      if (data.type === 'error' && data.payload.unsent !== undefined)
+        restore.current?.(data.payload.unsent);
       const action: ThreadAction =
         data.type === 'delta'
           ? { type: 'delta', event: data.payload }
@@ -224,7 +267,7 @@ function useThread(sessionId: string, startTurn: boolean) {
       live = false;
       unsubscribe();
     };
-  }, [sessionId]);
+  }, [sessionId, restore]);
 
   // A question just asked on Home gets its first reply at once; reopened ones don't spend.
   useEffect(() => {
@@ -277,7 +320,11 @@ export function SessionScreen({
   /** Start the tutor's first reply on open: a question just asked on Home. */
   startTurn?: boolean;
 }) {
-  const { state, send, stop, respond } = useThread(session.id, startTurn);
+  const restore = useRef<Restorer | undefined>(undefined);
+  const onRestorer = useCallback((fn: Restorer | undefined) => {
+    restore.current = fn;
+  }, []);
+  const { state, send, stop, respond } = useThread(session.id, startTurn, restore);
   const messages = visibleMessages(state.messages, session.originText);
 
   return (
@@ -325,6 +372,7 @@ export function SessionScreen({
         busy={state.streaming !== null}
         onSend={send}
         onStop={state.streaming === null ? undefined : stop}
+        onRestorer={onRestorer}
       />
     </>
   );
