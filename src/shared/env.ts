@@ -8,6 +8,11 @@ const EnvSchema = z.object({
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
   /** e2e only: a scripted key verifier. Ignored unless APOCO_ENV=ci and the app is unpackaged. */
   APOCO_TEST_KEY_VERIFIER: z.enum(['accept', 'reject', 'unreachable']).optional(),
+  /**
+   * e2e only: 'fake' streams a scripted tutor reply instead of calling Anthropic. Ignored unless
+   * APOCO_ENV=ci and the app is unpackaged; with APOCO_ENV=ci Claude is never called anyway.
+   */
+  APOCO_TEST_CLAUDE: z.enum(['fake']).optional(),
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;
@@ -19,6 +24,7 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
     APOCO_VERSION: blank(raw['APOCO_VERSION']),
     OTEL_EXPORTER_OTLP_ENDPOINT: blank(raw['OTEL_EXPORTER_OTLP_ENDPOINT']),
     APOCO_TEST_KEY_VERIFIER: blank(raw['APOCO_TEST_KEY_VERIFIER']),
+    APOCO_TEST_CLAUDE: blank(raw['APOCO_TEST_CLAUDE']),
   });
 }
 

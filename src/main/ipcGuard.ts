@@ -1,12 +1,27 @@
 import type { Span, Tracer } from '@opentelemetry/api';
 import type { z } from 'zod';
-import type { InvokeChannel, SyncChannel } from '../shared/ipc.js';
+import type { EventChannel, InvokeChannel, SyncChannel } from '../shared/ipc.js';
 import { isAppSender } from './ipcSender.js';
 import { inSpan } from './telemetry/tracing.js';
+
+/** The window that sent an invoke. Electron's WebContents fits. */
+export interface IpcReplyTarget {
+  send(channel: string, ...args: unknown[]): void;
+  isDestroyed(): boolean;
+}
 
 /** The part of an IPC event the guard reads. Electron's IpcMainInvokeEvent fits. */
 export interface IpcSenderEvent {
   readonly senderFrame?: { readonly url: string } | null;
+  readonly sender?: IpcReplyTarget;
+}
+
+/**
+ * Sends events back to the window that made a call, and only to it. Sending never throws: a
+ * window that closed (or was never there) just doesn't get them.
+ */
+export interface EventSink {
+  send(channel: EventChannel, payload: unknown): void;
 }
 /** An IpcMainEvent from sendSync: the reply is the first value assigned to returnValue. */
 export interface IpcSyncEvent extends IpcSenderEvent {
@@ -33,6 +48,11 @@ export interface Spec<A extends unknown[], R> {
   run(span: Span | undefined, ...args: A): R | Promise<R>;
 }
 
+/** A guarded() channel whose work goes on after it answers, reporting through events. */
+export interface StreamingSpec<A extends unknown[], R> extends Omit<Spec<A, R>, 'run'> {
+  run(span: Span | undefined, sink: EventSink, ...args: A): R | Promise<R>;
+}
+
 export interface SyncSpec<A extends unknown[], R> extends Spec<A, R> {
   /** The renderer is blocked until it gets an answer, so a sync channel always has one. */
   readonly refused: R;
@@ -52,7 +72,19 @@ function accept<A extends unknown[]>(
   return parsed.success ? { ok: true, args: parsed.data } : { ok: false };
 }
 
-function refuse<R>(channel: string, spec: Spec<unknown[], R>): R {
+function sinkFor(target: IpcReplyTarget | undefined): EventSink {
+  return {
+    send(channel, payload) {
+      try {
+        if (target !== undefined && !target.isDestroyed()) target.send(channel, payload);
+      } catch {
+        // The window went away between the check and the send; it no longer wants events.
+      }
+    },
+  };
+}
+
+function refuse<R>(channel: string, spec: Pick<Spec<unknown[], R>, 'refused' | 'result'>): R {
   if (spec.refused === undefined) throw new Error(`malformed payload on ${channel}`);
   return spec.result.parse(spec.refused);
 }
@@ -67,10 +99,26 @@ export function guarded<A extends unknown[], R>(
   channel: InvokeChannel,
   spec: Spec<A, R>,
 ): void {
+  guardedStreaming(ipc, channel, {
+    ...spec,
+    run: (span, _sink, ...args) => spec.run(span, ...args),
+  });
+}
+
+/**
+ * guarded(), with an EventSink to the calling window passed to run(), for work that reports
+ * after the call has answered (a streaming turn). The checks are the same; events go only to
+ * event.sender, never to other windows.
+ */
+export function guardedStreaming<A extends unknown[], R>(
+  ipc: IpcLike,
+  channel: InvokeChannel,
+  spec: StreamingSpec<A, R>,
+): void {
   const call = async (span: Span | undefined, event: IpcSenderEvent, raw: unknown[]) => {
     const accepted = accept(channel, spec.args, event, raw);
-    if (!accepted.ok) return refuse(channel, spec as Spec<unknown[], R>);
-    return spec.result.parse(await spec.run(span, ...accepted.args));
+    if (!accepted.ok) return refuse(channel, spec);
+    return spec.result.parse(await spec.run(span, sinkFor(event.sender), ...accepted.args));
   };
   const { trace } = spec;
   ipc.handle(channel, (event, ...raw) =>

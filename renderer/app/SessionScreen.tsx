@@ -1,12 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { composerKeyAction } from '../../src/shared/composer';
 import {
   DRAFT_TRUNCATED,
   MAX_TURN_TEXT,
   SessionDraftResultSchema,
+  SessionRespondResultSchema,
+  SessionSendResultSchema,
+  SessionThreadResultSchema,
+  TurnEventSchema,
   fitDraft,
   lengthNote,
   type SessionView,
 } from '../../src/shared/sessionIpc';
+import {
+  EMPTY_THREAD,
+  awaitingReply,
+  threadReducer,
+  visibleMessages,
+  type ThreadAction,
+} from '../../src/shared/thread';
 import { MicButton } from './MicButton';
 
 /** How long typing must pause before the draft is written to sessions.draft. */
@@ -71,24 +83,44 @@ function useDraftSaver(sessionId: string, onResult: (outcome: SaveOutcome) => vo
   }, [sessionId, take]);
 
   useEffect(() => flush, [flush]);
-  return { schedule, flush };
+  return { schedule, flush, take };
 }
 
-function ReplyComposer({
-  session,
-  onOpenSettings,
-}: {
+interface ComposerProps {
   session: SessionView;
   onOpenSettings: () => void;
-}) {
+  /** A reply is streaming: Enter keeps the text and sends nothing (one turn at a time). */
+  busy: boolean;
+  /** Sends the text; true when it was stored, so the composer can clear. */
+  onSend: (text: string) => Promise<boolean>;
+  onStop: (() => void) | undefined;
+}
+
+/** Enter sends, Shift+Enter adds a line (architecture "The composer"); Stop while it streams. */
+function ReplyComposer({ session, onOpenSettings, busy, onSend, onStop }: ComposerProps) {
   const [text, setText] = useState(session.draft);
   const [failed, setFailed] = useState(false);
   const [truncated, setTruncated] = useState(false);
+  const [sending, setSending] = useState(false);
   const onResult = useCallback((outcome: SaveOutcome) => {
     setFailed(outcome === 'failed');
   }, []);
-  const { schedule, flush } = useDraftSaver(session.id, onResult);
+  const { schedule, flush, take } = useDraftSaver(session.id, onResult);
   const note = lengthNote(text.length);
+
+  async function send(value: string) {
+    // main clears the stored draft with the send; a pending save must not write it back.
+    take();
+    setSending(true);
+    const sent = await onSend(value);
+    setSending(false);
+    if (sent) {
+      setText('');
+      setTruncated(false);
+    } else {
+      schedule(value);
+    }
+  }
 
   return (
     <div className="composer">
@@ -101,15 +133,33 @@ function ReplyComposer({
         placeholder="Reply in your own words"
         maxLength={MAX_TURN_TEXT}
         value={text}
+        aria-describedby="reply-hint"
         onChange={(e) => {
           const fit = fitDraft(e.target.value);
           setText(fit.draft);
           setTruncated(fit.truncated);
           schedule(fit.draft);
         }}
+        onKeyDown={(e) => {
+          const action = composerKeyAction(
+            { key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing },
+            e.currentTarget.value,
+          );
+          if (action === 'type') return;
+          e.preventDefault();
+          if (action === 'send' && !busy && !sending) void send(e.currentTarget.value);
+        }}
         onBlur={flush}
       />
       <div className="composer-foot">
+        <p id="reply-hint" className="muted small hint">
+          Enter to send · Shift+Enter for a new line
+        </p>
+        {onStop !== undefined && (
+          <button type="button" className="stop" onClick={onStop}>
+            Stop
+          </button>
+        )}
         <MicButton onOpenSettings={onOpenSettings} />
       </div>
       {note !== undefined && (
@@ -123,16 +173,112 @@ function ReplyComposer({
   );
 }
 
+const NOT_SENT = 'Couldn’t send that. It’s still here; press Enter to try again.';
+const NOT_LOADED = 'Couldn’t load this conversation.';
+
+/**
+ * The thread and its turns: loads the stored messages, follows this session's turn events
+ * (parsed, since they cross IPC), and starts, sends and stops turns.
+ */
+function useThread(sessionId: string, startTurn: boolean) {
+  const [state, dispatch] = useReducer(threadReducer, EMPTY_THREAD);
+  const started = useRef(false);
+
+  const respond = useCallback(async () => {
+    const bridge = window.apoco;
+    if (bridge === undefined) return;
+    try {
+      const r = SessionRespondResultSchema.parse(await bridge.respond({ sessionId }));
+      dispatch(r.ok ? { type: 'started', turnId: r.turnId } : { type: 'refused', error: r.error });
+    } catch {
+      dispatch({ type: 'problem', text: NOT_SENT });
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    const bridge = window.apoco;
+    if (bridge === undefined) return;
+    let live = true;
+    const unsubscribe = bridge.onTurnEvent((raw) => {
+      const parsed = TurnEventSchema.safeParse(raw);
+      if (!live || !parsed.success || parsed.data.payload.sessionId !== sessionId) return;
+      const { data } = parsed;
+      const action: ThreadAction =
+        data.type === 'delta'
+          ? { type: 'delta', event: data.payload }
+          : data.type === 'done'
+            ? { type: 'done', event: data.payload }
+            : { type: 'error', event: data.payload };
+      dispatch(action);
+    });
+    bridge
+      .getThread(sessionId)
+      .then((t) => {
+        const thread = SessionThreadResultSchema.parse(t);
+        if (live && thread !== null) dispatch({ type: 'loaded', thread });
+      })
+      .catch(() => {
+        if (live) dispatch({ type: 'problem', text: NOT_LOADED });
+      });
+    return () => {
+      live = false;
+      unsubscribe();
+    };
+  }, [sessionId]);
+
+  // A question just asked on Home gets its first reply at once; reopened ones don't spend.
+  useEffect(() => {
+    if (!startTurn || started.current) return;
+    started.current = true;
+    void respond();
+  }, [startTurn, respond]);
+
+  const send = useCallback(
+    async (text: string): Promise<boolean> => {
+      const bridge = window.apoco;
+      if (bridge === undefined) return false;
+      try {
+        const r = SessionSendResultSchema.parse(
+          await bridge.sendMessage({ sessionId, text, via: 'typed' }),
+        );
+        if (!r.ok) {
+          dispatch({ type: 'refused', error: r.error });
+          return false;
+        }
+        dispatch({ type: 'sent', message: r.message, turnId: r.turnId });
+        return true;
+      } catch {
+        dispatch({ type: 'problem', text: NOT_SENT });
+        return false;
+      }
+    },
+    [sessionId],
+  );
+
+  const turnId = state.streaming?.turnId;
+  const stop = useCallback(() => {
+    if (turnId !== undefined) void window.apoco?.stopTurn({ turnId }).catch(() => undefined);
+  }, [turnId]);
+
+  return { state, send, stop, respond };
+}
+
 /** One session: its question pinned above the thread (sessions.origin_text), then the composer. */
 export function SessionScreen({
   session,
   onBack,
   onOpenSettings,
+  startTurn = false,
 }: {
   session: SessionView;
   onBack: () => void;
   onOpenSettings: () => void;
+  /** Start the tutor's first reply on open: a question just asked on Home. */
+  startTurn?: boolean;
 }) {
+  const { state, send, stop, respond } = useThread(session.id, startTurn);
+  const messages = visibleMessages(state.messages, session.originText);
+
   return (
     <>
       <button type="button" className="back" onClick={onBack}>
@@ -144,7 +290,41 @@ export function SessionScreen({
           {session.originText}
         </h1>
       </header>
-      <ReplyComposer key={session.id} session={session} onOpenSettings={onOpenSettings} />
+      <ol className="thread" aria-label="Conversation">
+        {messages.map((m) => (
+          <li key={m.id} className={`message ${m.role}`} data-testid={`message-${m.role}`}>
+            <p className="message-text">{m.text}</p>
+            {m.interrupted && (
+              <p className="muted small" data-testid="interrupted">
+                Stopped before the tutor finished.
+              </p>
+            )}
+          </li>
+        ))}
+        {state.streaming !== null && (
+          <li className="message tutor" data-testid="streaming" aria-live="polite">
+            <p className="message-text">{state.streaming.text}</p>
+          </li>
+        )}
+      </ol>
+      {state.problem !== null && (
+        <p role="alert" data-testid="turn-problem">
+          {state.problem}
+        </p>
+      )}
+      {awaitingReply(state) && (
+        <button type="button" className="retry" onClick={() => void respond()}>
+          Get the tutor’s reply
+        </button>
+      )}
+      <ReplyComposer
+        key={session.id}
+        session={session}
+        onOpenSettings={onOpenSettings}
+        busy={state.streaming !== null}
+        onSend={send}
+        onStop={state.streaming === null ? undefined : stop}
+      />
     </>
   );
 }

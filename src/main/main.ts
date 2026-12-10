@@ -3,6 +3,8 @@ import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
 import { boot, openLog, type Core } from './boot.js';
+import { ClientHolder } from './claude/clientHolder.js';
+import { selectClaudeTransport } from './claude/selectTransport.js';
 import { checkHealth } from './health.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
@@ -11,6 +13,7 @@ import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
 import { dataDir } from './paths.js';
+import { TurnRunner } from './sessions/turns.js';
 import { pickModelFile } from './voice/modelDialog.js';
 import { VoiceModels } from './voice/voiceModels.js';
 
@@ -34,6 +37,7 @@ protocol.registerSchemesAsPrivileged([
 let core: Core | undefined;
 /** What registerIpc registered; the runtime surface check compares against it. */
 let registered: Registered | undefined;
+let turns: TurnRunner | undefined;
 const log = openLog();
 
 function rendererRoot(): string {
@@ -101,16 +105,42 @@ function wireIpc(c: Core): void {
     encryptor: safeStorageEncryptor(safeStorage, process.platform),
     verifier: selectVerifier(c.env, app),
     tracer: c.telemetry.tracer,
-    // main doesn't create a ClaudeClient (src/main/claude) yet. When it holds one, abort its
-    // in-flight requests and drop it here, so the removed key leaves memory too.
-    forgetKey: () => undefined,
+    // Removing the key aborts in-flight Claude requests and drops the client holding it.
+    forgetKey: () => {
+      claude.forget();
+    },
+  });
+  const transport = selectClaudeTransport(c.env, app);
+  const claude: ClientHolder = new ClientHolder(
+    keys,
+    { db: c.db, tracer: c.telemetry.tracer, ...transport },
+    () => {
+      turns?.abortAll();
+    },
+  );
+  turns = new TurnRunner({
+    db: c.db,
+    tracer: c.telemetry.tracer,
+    client: () => claude.get(),
+    log,
   });
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
   registered = wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
-    keys,
+    keys: {
+      status: () => keys.status(),
+      // A new key: the next Claude call makes a client with it.
+      save: async (text) => {
+        const result = await keys.save(text);
+        if (result.ok) claude.reset();
+        return result;
+      },
+      test: () => keys.test(),
+      remove: () => keys.remove(),
+    },
     sessions: { db: c.db, tracer: c.telemetry.tracer },
+    turns,
     voice: { models: voiceModels, pickFile: pickModelFile },
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.
@@ -158,5 +188,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  // A reply streaming at quit is kept as interrupted if it can still be written.
+  turns?.abortAll();
   void core?.close();
 });
