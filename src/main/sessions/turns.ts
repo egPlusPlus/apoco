@@ -72,7 +72,8 @@ interface Turn {
   /** The call has returned and its reply is being stored: too late to stop. */
   settling: boolean;
   /** The message this turn answers, when the turn came from send(): a 401 returns it to the draft. */
-  readonly sent: { readonly id: string; readonly text: string } | undefined;
+  readonly sent:
+    { readonly id: string; readonly text: string; readonly attachmentId?: string } | undefined;
 }
 
 /**
@@ -110,7 +111,11 @@ export class TurnRunner {
       request.attachmentId,
     );
     if (message === null) return { ok: false, error: 'closed' };
-    const turnId = this.start(request.sessionId, client, { id: message.id, text: message.text });
+    const turnId = this.start(request.sessionId, client, {
+      id: message.id,
+      text: message.text,
+      ...(message.attachmentId !== undefined && { attachmentId: message.attachmentId }),
+    });
     span?.setAttributes({ 'turn.id': turnId, 'message.id': message.id });
     return { ok: true, turnId, message };
   }
@@ -181,7 +186,8 @@ export class TurnRunner {
       const draft = returnToDraft(this.deps.db, turn.sessionId, sent.id);
       if (draft === null) return undefined;
       const rev = this.deps.drafts.bump(turn.sessionId);
-      return { messageId: sent.id, text: sent.text, draft, rev };
+      const image = sent.attachmentId === undefined ? {} : { attachmentId: sent.attachmentId };
+      return { messageId: sent.id, text: sent.text, draft, rev, ...image };
     } catch (error: unknown) {
       this.deps.log.error('turn.unsend_failed', {
         sessionId: turn.sessionId,
@@ -257,15 +263,12 @@ export class TurnRunner {
     const { db, events } = this.deps;
     const ids = { sessionId: turn.sessionId, turnId: turn.turnId };
     const prompt = currentPrompt(db, 'tutor');
-    let images = 0;
-    const messages = tutorHistory(db, turn.sessionId, (id) => {
-      const block = this.deps.attachments.imageBlock(id);
-      if (block !== null) images += 1;
-      return block;
-    });
+    const history = tutorHistory(db, turn.sessionId, (id) => this.deps.attachments.imageBlock(id));
+    const { messages } = history;
     span.setAttributes({
       'turn.history_messages': messages.length,
-      'turn.history_images': images,
+      'turn.history_images': history.imagesSent,
+      'turn.history_images_omitted': history.imagesOmitted,
       'prompt.version': prompt.version,
     });
 

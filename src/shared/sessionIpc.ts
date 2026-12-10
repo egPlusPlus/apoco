@@ -332,6 +332,8 @@ export const UnsentSchema = z.strictObject({
   draft: z.string().max(MAX_TURN_TEXT),
   /** The draft's new revision: later saves name it (SessionDraftRequest.rev). */
   rev: z.number().int().positive(),
+  /** The image sent with it (chat-05), back in the composer with the text. */
+  attachmentId: UlidSchema.optional(),
 });
 export type Unsent = z.infer<typeof UnsentSchema>;
 

@@ -142,25 +142,29 @@ function ReplyComposer({
   }, []);
   const { schedule, flush, take } = useDraftSaver(session.id, rev, onResult);
   const note = lengthNote(state.text.length);
-  const image = useAttachment();
+  const image = useAttachment(session.id);
+  const restoreImage = image.restore;
 
   useEffect(() => {
     onRestorer((unsent) => {
       // Whatever was waiting to be saved is in the merged text, saved against the new revision.
       take();
       schedule(dispatch({ type: 'restored', unsent }).text);
+      if (unsent.attachmentId !== undefined) restoreImage(unsent.attachmentId);
     });
     return () => {
       onRestorer(undefined);
     };
-  }, [onRestorer, take, schedule, dispatch]);
+  }, [onRestorer, take, schedule, dispatch, restoreImage]);
 
   async function send(value: string) {
     // main clears the stored draft with the send; a pending save must not write it back.
     take();
     dispatch({ type: 'sending', value });
-    const sent = await onSend(value, image.attachmentId);
-    if (sent) image.clear();
+    // An image pasted just before Enter is still being added: it goes with this message.
+    const attachmentId = await image.settled();
+    const sent = await onSend(value, attachmentId);
+    if (sent) image.clearIf(attachmentId);
     const next = dispatch({ type: 'sendDone', sent });
     if (!sent) schedule(next.text);
   }
@@ -173,11 +177,16 @@ function ReplyComposer({
       }}
       onDrop={(e) => {
         e.preventDefault();
-        void image.attach(e.dataTransfer.files);
+        image.attach(e.dataTransfer.files);
       }}
     >
       {image.attachmentId !== null && (
         <PendingAttachment id={image.attachmentId} onRemove={image.clear} />
+      )}
+      {image.adding && (
+        <p className="muted small" data-testid="attachment-adding">
+          Adding image…
+        </p>
       )}
       <label htmlFor="reply" className="visually-hidden">
         Reply in your own words
@@ -206,7 +215,7 @@ function ReplyComposer({
         onPaste={(e) => {
           if (e.clipboardData.files.length === 0) return;
           e.preventDefault();
-          void image.attach(e.clipboardData.files);
+          image.attach(e.clipboardData.files);
         }}
       />
       <div className="composer-foot">

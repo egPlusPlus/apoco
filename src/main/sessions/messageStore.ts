@@ -183,29 +183,73 @@ export function lastRole(db: Db, sessionId: string): (typeof MESSAGE_ROLES)[numb
   return rows(db, sessionId).at(-1)?.role ?? null;
 }
 
+/** How many images one request replays: the most recent ones, within a base64 budget. */
+export const MAX_REPLAYED_IMAGES = 3;
+/** The API refuses a request over 32 MB; images past this much base64 are left out, oldest first. */
+export const MAX_REPLAYED_IMAGE_BASE64 = 15 * 1024 * 1024;
+/** What a message whose image is no longer sent carries in its place. */
+export const IMAGE_PLACEHOLDER = '[image shared earlier]';
+
+export interface TutorHistory {
+  readonly messages: BetaMessageParam[];
+  /** Image blocks sent, and images left out (over the limits, or their file is gone). */
+  readonly imagesSent: number;
+  readonly imagesOmitted: number;
+}
+
 /**
  * The thread as the tutor is sent it: each message's content_json unchanged (thinking blocks
- * included), or its text when content_json is missing, after its image block if it has one
- * (read from its file, or left out if that is gone). A message with neither (a reply stopped
- * before any text) is left out, and neighbours from the same role are joined, since the API
- * takes alternating turns.
+ * included), or its text when content_json is missing. The most recent MAX_REPLAYED_IMAGES
+ * images that fit in MAX_REPLAYED_IMAGE_BASE64 go before their message's text; older ones are
+ * replaced by IMAGE_PLACEHOLDER, so a long thread never grows past the API's request limit. An
+ * image whose file is gone is left out. A message with no content (a reply stopped before any
+ * text) is left out, and neighbours from the same role are joined, since the API takes
+ * alternating turns.
  */
 export function tutorHistory(
   db: Db,
   sessionId: string,
   image: (attachmentId: string) => BetaImageBlockParam | null,
-): BetaMessageParam[] {
-  const history: BetaMessageParam[] = [];
-  for (const row of rows(db, sessionId)) {
-    const attached = row.attachment_id === null ? null : image(row.attachment_id);
-    const content = [...(attached === null ? [] : [attached]), ...contentOf(row)];
+): TutorHistory {
+  const all = rows(db, sessionId);
+  const sent = new Map<string, BetaImageBlockParam>();
+  const placeholders = new Set<string>();
+  let budget = MAX_REPLAYED_IMAGE_BASE64;
+  let full = false;
+  let omitted = 0;
+  // Newest first: once one doesn't fit, every older image is left out too.
+  for (const row of all.toReversed()) {
+    if (row.attachment_id === null) continue;
+    if (sent.size >= MAX_REPLAYED_IMAGES) full = true;
+    const block = full ? null : image(row.attachment_id);
+    const size = block?.source.type === 'base64' ? block.source.data.length : 0;
+    if (block !== null && size <= budget) {
+      sent.set(row.id, block);
+      budget -= size;
+      continue;
+    }
+    omitted += 1;
+    // A file that is gone is just left out; an image over the limits leaves a placeholder.
+    if (block !== null) full = true;
+    if (full) placeholders.add(row.id);
+  }
+  const messages: BetaMessageParam[] = [];
+  for (const row of all) {
+    const block = sent.get(row.id);
+    const before: BetaContentBlockParam[] =
+      block !== undefined
+        ? [block]
+        : placeholders.has(row.id)
+          ? [{ type: 'text', text: IMAGE_PLACEHOLDER }]
+          : [];
+    const content = [...before, ...contentOf(row)];
     if (content.length === 0) continue;
     const role = row.role === 'user' ? 'user' : 'assistant';
-    const last = history.at(-1);
+    const last = messages.at(-1);
     if (last?.role === role && Array.isArray(last.content)) last.content.push(...content);
-    else history.push({ role, content });
+    else messages.push({ role, content });
   }
-  return history;
+  return { messages, imagesSent: sent.size, imagesOmitted: omitted };
 }
 
 function contentOf(row: MessageRow): BetaContentBlockParam[] {

@@ -18,14 +18,23 @@ const ImageBlock = z.strictObject({
   }),
 });
 
+/** The API's request size limit, and the most images one request may hold. */
+export const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
+export const MAX_REQUEST_IMAGES = 100;
+
 /**
- * Why the API would refuse these messages: an empty or whitespace-only text block, an empty
- * content list, two turns in a row from the same role, or an image block that isn't base64 of
- * a supported type in a user turn. Undefined when they are fine.
+ * Why the API would refuse this request: a body over 32 MB, more than 100 images, an empty or
+ * whitespace-only text block, an empty content list, two turns in a row from the same role, or
+ * an image block that isn't base64 of a supported type in a user turn. Undefined when it is fine.
  */
 export function invalidMessages(body: Record<string, unknown>): string | undefined {
+  if (JSON.stringify(body).length > MAX_REQUEST_BYTES) return 'request: too large';
   const parsed = Messages.safeParse(body['messages']);
   if (!parsed.success) return 'messages: not a list of messages';
+  const images = parsed.data.flatMap((m) =>
+    typeof m.content === 'string' ? [] : m.content.filter((b) => b.type === 'image'),
+  );
+  if (images.length > MAX_REQUEST_IMAGES) return 'messages: too many images';
   let previous: string | undefined;
   for (const m of parsed.data) {
     if (m.role === previous) return 'messages: roles must alternate';

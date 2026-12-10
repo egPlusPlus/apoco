@@ -1,5 +1,5 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are fresh mkdtemp folders made by this test */
-import { createHash } from 'node:crypto';
+import { createHash, randomFillSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { migrate, openDb } from '../../src/main/db/db.js';
 import {
   AttachmentAddRequestSchema,
   MAX_IMAGE_INPUT_BYTES,
+  MAX_IMAGE_STORED_BYTES,
   sniffImage,
 } from '../../src/shared/attachmentIpc.js';
 
@@ -281,6 +282,76 @@ describe('reading an attachment back', () => {
     rmSync(join(dir, rows()[0]?.path ?? 'missing'));
     expect(await store.dataUrl(r.image.id)).toBeNull();
     expect(store.imageBlock(r.image.id)).toBeNull();
+  });
+});
+
+describe('review findings (chat-05)', () => {
+  const MARKER = 'MARKER-exif-secret-4f1c';
+
+  /** Random pixels: images that don't compress, as photos of noise don't. */
+  function noise(width: number, height: number) {
+    const raw = randomFillSync(Buffer.alloc(width * height * 3));
+    return sharp(raw, { raw: { width, height, channels: 3 } });
+  }
+
+  it('stored images are small enough that their base64 is at most 5 MB', () => {
+    expect(Math.ceil(MAX_IMAGE_STORED_BYTES / 3) * 4).toBeLessThanOrEqual(5 * 1024 * 1024);
+  });
+
+  it('shrinks an image that is too big at 1568 px until it fits, instead of refusing it', async () => {
+    const { store, dir, rows } = setup();
+    const png = await noise(1568, 1568).png().toBuffer();
+    expect(png.length).toBeGreaterThan(MAX_IMAGE_STORED_BYTES);
+    const r = await store.add(png);
+    if (!r.ok) throw new Error(r.error);
+    const stored = readFileSync(join(dir, rows()[0]?.path ?? 'missing'));
+    expect(stored.length).toBeLessThanOrEqual(MAX_IMAGE_STORED_BYTES);
+    expect(r.image.bytes).toBe(stored.length);
+    expect(r.image.stored.width).toBeLessThan(1568);
+    expect(r.image.stored.width).toBe(r.image.stored.height);
+  });
+
+  it('re-encodes a large high-quality JPEG under the cap at full size', async () => {
+    const { store } = setup();
+    const jpeg = await noise(1568, 1200)
+      .jpeg({ quality: 100, chromaSubsampling: '4:4:4' })
+      .toBuffer();
+    const r = await store.add(jpeg);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.image.bytes).toBeLessThanOrEqual(MAX_IMAGE_STORED_BYTES);
+    expect(r.image.bytes).toBeLessThan(jpeg.length);
+    expect(r.image.stored).toEqual({ width: 1568, height: 1200 });
+  });
+
+  it('drops EXIF, XMP and the ICC profile, and turns the image upright first', async () => {
+    const { store, dir, rows } = setup();
+    const jpeg = await sharp({
+      create: { width: 60, height: 20, channels: 3, background: 'green' },
+    })
+      .withExif({ IFD0: { ImageDescription: MARKER, Artist: MARKER } })
+      .withXmp(`<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF>${MARKER}</rdf:RDF></x:xmpmeta>`)
+      .withIccProfile('p3')
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    const before = await sharp(jpeg).metadata();
+    expect([before.orientation, before.exif !== undefined, before.xmp !== undefined]).toEqual([
+      6,
+      true,
+      true,
+    ]);
+    expect(jpeg.includes(MARKER)).toBe(true);
+    const r = await store.add(jpeg);
+    if (!r.ok) throw new Error(r.error);
+    const stored = readFileSync(join(dir, rows()[0]?.path ?? 'missing'));
+    const after = await sharp(stored).metadata();
+    expect(stored.includes(MARKER)).toBe(false);
+    expect(after.exif).toBeUndefined();
+    expect(after.xmp).toBeUndefined();
+    expect(after.icc).toBeUndefined();
+    expect(after.orientation).toBeUndefined();
+    expect([after.width, after.height]).toEqual([20, 60]);
+    expect(r.image.stored).toEqual({ width: 20, height: 60 });
   });
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

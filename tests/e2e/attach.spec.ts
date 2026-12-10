@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
-import { APP_ARGS_WITH_KEYRING, startWithFakeKey } from './fakeKey';
+import { APP_ARGS_WITH_KEYRING, FAKE_KEY, startWithFakeKey } from './fakeKey';
 
 // Written from the chat-05 entry. APOCO_TEST_CLAUDE=fake: main's scripted transport checks each
 // request as the real API would and, for a message with an image, answers with the image's type
@@ -56,7 +56,7 @@ async function openSession(win: Page, question: string) {
 async function put(
   win: Page,
   how: 'paste' | 'drop',
-  file: { kind: 'png'; width: number; height: number } | { kind: 'text' },
+  file: { kind: 'png'; width: number; height: number; noise?: boolean } | { kind: 'text' },
 ) {
   const args = JSON.stringify({ how, file });
   await win.evaluate(`(async ({ how, file }) => {
@@ -68,6 +68,12 @@ async function put(
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#2a9d8f';
       ctx.fillRect(0, 0, file.width, file.height);
+      if (file.noise) {
+        const data = ctx.getImageData(0, 0, file.width, file.height);
+        for (let i = 0; i < data.data.length; i += 1) data.data[i] = (Math.random() * 256) | 0;
+        for (let i = 3; i < data.data.length; i += 4) data.data[i] = 255;
+        ctx.putImageData(data, 0, 0);
+      }
       blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     } else {
       blob = new Blob(['these are my notes, not a picture'], { type: 'image/png' });
@@ -168,5 +174,65 @@ test('a dropped image attaches too; a disguised non-image is refused and nothing
   const { rows, linked } = attachmentsIn(dataDir);
   expect(rows.map((r) => r.mime)).toEqual(['image/png']);
   expect(linked).toEqual([]);
+});
+
+test('Enter right after a paste waits for the image and sends it with the message', async () => {
+  const { win } = await launch(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
+  await openSession(win, 'Is this noise random?');
+  const reply = win.getByLabel('Reply in your own words');
+  await reply.fill('Look at this');
+  // Random pixels: storing this takes main a while (it shrinks it to fit), so Enter lands first.
+  await put(win, 'paste', { kind: 'png', width: 2000, height: 1800, noise: true });
+  await reply.press('Enter');
+
+  const mine = win.getByTestId('message-user');
+  await expect(mine.locator('.message-text')).toHaveText('Look at this', { timeout: 15_000 });
+  await expect(mine.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await expect(win.getByTestId('message-tutor').nth(1)).toContainText(
+    'I see your image/png image',
+    {
+      timeout: 15_000,
+    },
+  );
+  await expect(win.getByTestId('attachment-pending')).toHaveCount(0);
+});
+
+test('a 401 gives the message back with its image, and a working key sends both', async () => {
+  const { win } = await launch(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
+  await openSession(win, 'Why is my graph lopsided?');
+  // The saved key stops working: the scripted API answers 401 to a key holding "-revoked-".
+  const revoked = 'sk-ant-fake-e2e-revoked-0123456789-abcdefghij-RVKD';
+  const set = (key: string) =>
+    win.evaluate(
+      (k) =>
+        (
+          globalThis as unknown as { apoco: { setKey(k: string): Promise<{ ok: boolean }> } }
+        ).apoco.setKey(k),
+      key,
+    );
+  expect((await set(revoked)).ok).toBe(true);
+
+  await put(win, 'paste', { kind: 'png', width: 300, height: 200 });
+  await expect(win.getByTestId('attachment-pending').locator('img')).toBeVisible();
+  const reply = win.getByLabel('Reply in your own words');
+  await reply.fill('Here is the graph');
+  await reply.press('Enter');
+  await expect(win.getByTestId('key-gate')).toBeVisible({ timeout: 15_000 });
+
+  expect((await set(FAKE_KEY.text)).ok).toBe(true);
+  await win
+    .getByRole('navigation', { name: 'Sidebar' })
+    .getByRole('button', { name: 'Home', exact: true })
+    .click();
+  await win.getByRole('button', { name: 'Why is my graph lopsided?' }).click();
+  await expect(reply).toHaveValue('Here is the graph');
+  await expect(win.getByTestId('attachment-pending').locator('img')).toBeVisible();
+  await reply.press('Enter');
+  const mine = win.getByTestId('message-user');
+  await expect(mine.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await expect(win.getByTestId('message-tutor').nth(1)).toHaveText(
+    'I see your image/png image, 300×200 px.',
+    { timeout: 15_000 },
+  );
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

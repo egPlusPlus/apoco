@@ -17,8 +17,11 @@ export type ImageMime = (typeof IMAGE_MIMES)[number];
 export const MAX_IMAGE_EDGE = 1568;
 /** The largest file the window reads, checked before reading it. */
 export const MAX_IMAGE_INPUT_BYTES = 20 * 1024 * 1024;
-/** The API refuses an image over 5 MB; a resized image bigger than this is refused here. */
-export const MAX_IMAGE_STORED_BYTES = 5 * 1024 * 1024;
+/**
+ * The API refuses an image whose base64 is over 5 MB, so a stored image is at most 3/4 of that:
+ * main shrinks one that is bigger, and refuses it if it still is at its smallest size.
+ */
+export const MAX_IMAGE_STORED_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4);
 
 /**
  * What the bytes are, by their magic numbers, never by name or MIME type: PNG, JPEG, GIF87a/89a,
@@ -45,7 +48,7 @@ export const AttachmentAddRequestSchema = z
 /** Why an image was not stored. In every case nothing was written. */
 export const AttachmentErrorSchema = z.enum([
   'unsupported', // not a PNG, JPEG, WebP or GIF by its bytes, or it doesn't decode as one
-  'too-large', // over the input cap, or still over 5 MB once resized
+  'too-large', // over the input cap, or still over MAX_IMAGE_STORED_BYTES at its smallest
   'too-many-pixels', // its header claims more pixels than main will decode
   'storage-failed', // writing the file or its row failed
 ]);

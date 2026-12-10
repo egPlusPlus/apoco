@@ -92,6 +92,8 @@ function setup(
     gate?: Promise<void>;
     /** A 401 is for a key that has since been replaced. */
     staleKey?: boolean;
+    /** Where image blocks come from, instead of the attachments folder. */
+    imageBlock?: AttachmentStore['imageBlock'];
   } = {},
 ) {
   const db: Db = openDb(':memory:');
@@ -134,7 +136,8 @@ function setup(
   const turns: TurnRunner = new TurnRunner({
     db,
     tracer: telemetry.tracer,
-    attachments,
+    attachments:
+      options.imageBlock === undefined ? attachments : { imageBlock: options.imageBlock },
     client: () => holder.get(),
     rejectedCurrentKey: (client) => holder.rejection(client),
     drafts,
@@ -1025,5 +1028,138 @@ describe('the fake API’s image rules', () => {
         ],
       }),
     ).toBe('messages: invalid image block');
+  });
+});
+
+describe('image replay limits (chat-05 review)', () => {
+  const MB = 1024 * 1024;
+  const Turn = z.object({
+    role: z.string(),
+    content: z.array(z.looseObject({ type: z.string(), text: z.unknown().optional() })),
+  });
+
+  /** n user messages, each with its own stored attachment row, answered by the tutor. */
+  function thread(s: ReturnType<typeof setup>, n: number): string[] {
+    const ids: string[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const id = `01J0000000000000000000000${'ABCDEFGHJK'.charAt(i)}`;
+      s.db
+        .prepare('INSERT INTO attachments (id, sha256, mime, path, bytes) VALUES (?, ?, ?, ?, ?)')
+        .run(id, String(i).padStart(64, 'a'), 'image/png', `attachments/${String(i)}.png`, 1);
+      const at = Date.now() + 10 + i * 2;
+      s.db
+        .prepare(
+          `INSERT INTO messages (id, session_id, role, text, content_json, attachment_id, via, created_at)
+           VALUES (?, ?, 'user', ?, ?, ?, 'typed', ?)`,
+        )
+        .run(
+          `01J1000000000000000000000${'ABCDEFGHJK'.charAt(i)}`,
+          s.session.id,
+          `IMG-${String(i)}`,
+          JSON.stringify([{ type: 'text', text: `IMG-${String(i)}` }]),
+          id,
+          at,
+        );
+      // The tutor's reply before each of yours, so turns alternate.
+      s.db
+        .prepare(
+          `INSERT INTO messages (id, session_id, role, text, via, created_at)
+           VALUES (?, ?, 'tutor', ?, 'typed', ?)`,
+        )
+        .run(`01J2000000000000000000000${'ABCDEFGHJK'.charAt(i)}`, s.session.id, 'ok', at - 1);
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  /** A block of `size` bytes of base64, as a 3.7 MB image would be. */
+  const block = (size: number) => ({
+    type: 'image' as const,
+    source: {
+      type: 'base64' as const,
+      media_type: 'image/png' as const,
+      data: 'A'.repeat(Math.floor(size / 4) * 4),
+    },
+  });
+
+  it('sends only the last 3 images; earlier ones keep their text and a placeholder', async () => {
+    const s = setup([streamed(['seen'])], { imageBlock: () => block(4.9 * MB) });
+    thread(s, 7);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    expect(s.seen).toHaveLength(1);
+    expect(s.of('turn:error').map((e) => e.payload['kind'])).toEqual([]);
+    expect(s.messages().at(-1)?.text).toBe('seen');
+    const body = s.seen[0]?.body ?? {};
+    expect(JSON.stringify(body).length).toBeLessThan(32 * MB);
+    const users = z
+      .array(Turn)
+      .parse(body['messages'])
+      .filter((m) => m.role === 'user');
+    const shapes = users.map((m) => m.content.map((b) => (b.type === 'text' ? b.text : b.type)));
+    expect(shapes.slice(1)).toEqual([
+      ['[image shared earlier]', 'IMG-0'],
+      ['[image shared earlier]', 'IMG-1'],
+      ['[image shared earlier]', 'IMG-2'],
+      ['[image shared earlier]', 'IMG-3'],
+      ['image', 'IMG-4'],
+      ['image', 'IMG-5'],
+      ['image', 'IMG-6'],
+    ]);
+    const turn = s.spans().find((sp) => sp.name === 'tutor.turn');
+    expect(JSON.parse(turn?.attributes ?? '{}')).toMatchObject({
+      'turn.history_images': 3,
+      'turn.history_images_omitted': 4,
+    });
+  });
+
+  it('keeps the images sent under 15 MB of base64, dropping the oldest first', async () => {
+    const s = setup([streamed(['seen'])], { imageBlock: () => block(6 * MB) });
+    thread(s, 3);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    const users = z
+      .array(Turn)
+      .parse(s.seen[0]?.body['messages'])
+      .filter((m) => m.role === 'user');
+    expect(users.slice(1).map((m) => m.content[0]?.type === 'image')).toEqual([false, true, true]);
+    const turn = s.spans().find((sp) => sp.name === 'tutor.turn');
+    expect(JSON.parse(turn?.attributes ?? '{}')).toMatchObject({
+      'turn.history_images': 2,
+      'turn.history_images_omitted': 1,
+    });
+  });
+
+  it('a 401 gives the message back with its image', async () => {
+    const s = setup([apiError(401, 'authentication_error')]);
+    const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer();
+    const added = await s.attachments.add(png);
+    if (!added.ok) throw new Error(added.error);
+    const attachmentId = added.image.id;
+    await s.turns.send({ sessionId: s.session.id, text: SENT, via: 'typed', attachmentId });
+    await s.turns.settled();
+    expect(s.of('turn:error').map((e) => e.payload['unsent'])).toEqual([
+      expect.objectContaining({ text: SENT, attachmentId }),
+    ]);
+  });
+});
+
+describe('the fake API’s size limits (chat-05 review)', () => {
+  const image = {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' },
+  };
+  it('refuses more than 100 images, or a body over 32 MB', () => {
+    const user = (content: unknown[]) => ({ messages: [{ role: 'user', content }] });
+    expect(
+      invalidMessages(user([...Array<unknown>(100).fill(image), { type: 'text', text: 'q' }])),
+    ).toBeUndefined();
+    expect(invalidMessages(user(Array<unknown>(101).fill(image)))).toBe(
+      'messages: too many images',
+    );
+    const big = { ...image, source: { ...image.source, data: 'A'.repeat(32 * 1024 * 1024) } };
+    expect(invalidMessages(user([big]))).toBe('request: too large');
   });
 });
