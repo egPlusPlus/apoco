@@ -89,10 +89,10 @@
     "behavior": "A 401 during a turn flips the key state to invalid, keeps the unsent turn as a draft, and shows the gate",
     "depends_on": ["key-02", "chat-02"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/key-04",
     "verify": null,
-    "pr": null
+    "pr": "https://github.com/egPlusPlus/apoco/pull/16"
   },
   {
     "id": "voice-01",
@@ -110,9 +110,9 @@
     "behavior": "Choosing a notes folder records each file as a source with its SHA-256 and watches the folder read-only; a file is re-queued for extraction only when its hash changes",
     "depends_on": ["db-01", "ui-01"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/notes-01",
-    "verify": null,
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/notes.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/13",
     "reference": "prototype/Main.dc.html (notes screen)"
   },
