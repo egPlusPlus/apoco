@@ -97,8 +97,8 @@
   {
     "id": "voice-01",
     "behavior": "Settings accepts a Whisper ggml-*.bin (GGML magic bytes check) and a Piper .onnx with its .onnx.json beside it, stored by path and hash; the mic turns on only when both pass, otherwise tapping it says voice isn't set up and links to Settings",
-    "depends_on": ["ui-01", "db-01"],
-    "risky": false,
+    "depends_on": ["chat-01", "db-01", "ui-01"],
+    "risky": true,
     "status": "in_review",
     "branch": "feat/voice-01",
     "verify": null,
