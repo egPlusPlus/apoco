@@ -121,7 +121,7 @@
     "behavior": "The claim_state, concept_ringed, problem_done and problem_state views return the documented states (done, ready, locked, current) for fixture data",
     "depends_on": ["db-01"],
     "risky": false,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/db-02",
     "verify": "npx vitest run tests/unit/progress.test.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/3"
