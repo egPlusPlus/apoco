@@ -24,9 +24,12 @@ function noticeText(notice: Exclude<MicAvailability, 'ready'>): string {
 export function MicButton({
   onOpenSettings,
   onTranscript,
+  listening = true,
 }: {
   onOpenSettings: () => void;
   onTranscript: (text: string, send: boolean) => void;
+  /** false takes Hold to talk away (and so stops any hold), e.g. while a question goes out. */
+  listening?: boolean;
 }) {
   const availability = micAvailability(useVoiceStatus());
   const [mic, setMic] = useState<MicState>(MIC_OFF);
@@ -57,7 +60,7 @@ export function MicButton({
           </button>
         </div>
       )}
-      {mic.on && (
+      {mic.on && listening && (
         <HoldToTalk
           onTranscript={onTranscript}
           onUnavailable={() => {

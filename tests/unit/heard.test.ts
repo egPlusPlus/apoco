@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_TURN_TEXT } from '../../src/shared/sessionIpc.js';
-import { heardAction, withTranscript } from '../../src/shared/voiceMic.js';
+import { askTranscript, heardAction, withTranscript } from '../../src/shared/voiceMic.js';
 
 // Written from the voice-02b entry: a transcript goes into the composer and is sent after the
 // pause unless review-first is on; failures say so; a listen that is over stops the capture.
@@ -42,5 +42,25 @@ describe('withTranscript', () => {
     expect(withTranscript('a'.repeat(MAX_TURN_TEXT - 1), 'More words.')).toHaveLength(
       MAX_TURN_TEXT,
     );
+  });
+});
+
+describe('askTranscript (Home)', () => {
+  it('fills the box, and asks it after the pause unless review-first is on', () => {
+    expect(askTranscript({ text: '', asking: false }, 'What is a cache?', true)).toEqual({
+      text: 'What is a cache?',
+      ask: 'What is a cache?',
+    });
+    expect(askTranscript({ text: 'So', asking: false }, 'what is a cache?', false)).toEqual({
+      text: 'So what is a cache?',
+      ask: null,
+    });
+  });
+
+  it('once a question is being asked, takes no transcript: it would be lost with the screen', () => {
+    expect(askTranscript({ text: 'Asked.', asking: true }, 'More words.', true)).toEqual({
+      text: 'Asked.',
+      ask: null,
+    });
   });
 });

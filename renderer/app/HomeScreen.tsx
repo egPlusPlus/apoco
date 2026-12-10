@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { composerKeyAction } from '../../src/shared/composer';
 import { HealthReportSchema, type ApocoBridge, type HealthReport } from '../../src/shared/ipc';
 import {
@@ -12,7 +12,7 @@ import {
   type OpenQuestion,
   type SessionView,
 } from '../../src/shared/sessionIpc';
-import { withTranscript } from '../../src/shared/voiceMic';
+import { askTranscript } from '../../src/shared/voiceMic';
 import { MicButton } from './MicButton';
 import { SessionScreen } from './SessionScreen';
 
@@ -85,6 +85,8 @@ function AskComposer({
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // Set the moment a question starts going out, before the re-render: transcripts read it.
+  const asking = useRef(false);
   const [error, setError] = useState<string | undefined>();
   const note = lengthNote(text.length);
 
@@ -93,6 +95,7 @@ function AskComposer({
       setError(TOO_LONG_TO_ASK);
       return;
     }
+    asking.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -102,6 +105,7 @@ function AskComposer({
       onOpen(session);
     } catch (e: unknown) {
       setError(e instanceof NoBridgeError ? NO_BRIDGE : NOT_STARTED);
+      asking.current = false;
       setBusy(false);
     }
   }
@@ -139,11 +143,13 @@ function AskComposer({
         </p>
         <MicButton
           onOpenSettings={onOpenSettings}
+          // While a question goes out the mic is off: a transcript then would be lost.
+          listening={!busy}
           onTranscript={(said, sendNow) => {
             // A spoken question is asked after the pause, unless review-first is on.
-            const next = withTranscript(text, said);
-            setText(next);
-            if (sendNow && !busy) void ask(next);
+            const next = askTranscript({ text, asking: asking.current }, said, sendNow);
+            setText(next.text);
+            if (next.ask !== null) void ask(next.ask);
           }}
         />
       </div>

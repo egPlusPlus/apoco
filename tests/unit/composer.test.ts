@@ -87,6 +87,26 @@ describe('composerReducer', () => {
     expect(s.sending).toBeNull();
   });
 
+  it('a send that main stored clears only what was sent: what came after stays', () => {
+    // A slow voice send: a second utterance lands in the box before main answers.
+    const s = run(
+      composerStart(''),
+      { type: 'typed', text: 'First answer.' },
+      { type: 'sending', value: 'First answer.' },
+      { type: 'typed', text: 'First answer. And a second thought.' },
+      { type: 'sendDone', sent: true },
+    );
+    expect(s.text).toBe('And a second thought.');
+    // Text that no longer starts with what was sent (edited meanwhile) is kept whole.
+    const edited = run(
+      composerStart('Sent'),
+      { type: 'sending', value: 'Sent' },
+      { type: 'typed', text: 'Rewritten' },
+      { type: 'sendDone', sent: true },
+    );
+    expect(edited.text).toBe('Rewritten');
+  });
+
   it('a send main refused keeps the text', () => {
     const s = run(
       composerStart('SENT'),

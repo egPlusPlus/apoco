@@ -70,3 +70,18 @@ export function withTranscript(current: string, text: string): string {
   const typed = current.trimEnd();
   return (typed.trim() === '' ? text : `${typed} ${text}`).slice(0, COMPOSER_MAX);
 }
+
+/**
+ * Home's ask box with a transcript: added to the box and asked unless review-first is on.
+ * Once a question is being asked the screen is about to close, so a transcript is not taken
+ * (and Home stops the mic then): it can't silently vanish with the box.
+ */
+export function askTranscript(
+  box: { readonly text: string; readonly asking: boolean },
+  said: string,
+  send: boolean,
+): { readonly text: string; readonly ask: string | null } {
+  if (box.asking) return { text: box.text, ask: null };
+  const text = withTranscript(box.text, said);
+  return { text, ask: send ? text : null };
+}

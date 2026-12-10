@@ -13,9 +13,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { APP_ARGS_WITH_KEYRING, startWithFakeKey } from './fakeKey';
 import { fakeOnnx, fakePiperConfig, fakeWhisper } from '../support/voiceFakes';
 
-// Written from the voice-02b entry. Chromium's fake mic plays a WAV this test writes (a second
-// of tone, then silence, looped); APOCO_TEST_WHISPER=fake turns every utterance into a fixed
-// line, and APOCO_TEST_CLAUDE=fake streams a scripted tutor reply. No real mic, model or key.
+// Written from the voice-02b entry. The page's mic is a synthesized stream (see speak(): a
+// second of tone, then silence, looped); APOCO_TEST_WHISPER=fake turns every utterance into a
+// fixed line, and APOCO_TEST_CLAUDE=fake streams a scripted tutor reply. No real mic, model
+// or key.
 const SAID = 'Cache-aside loads the value on a miss.';
 
 // The page's DOM, typed by hand: the e2e project has no DOM lib.
@@ -28,7 +29,13 @@ interface Stream {
 }
 interface Page$ {
   streams: Stream[];
-  navigator: { mediaDevices: { getUserMedia(c: unknown): Promise<Stream> } };
+  navigator: {
+    mediaDevices: {
+      getUserMedia(c: unknown): Promise<Stream>;
+      enumerateDevices(): Promise<{ kind: string; label: string }[]>;
+    };
+    permissions: { query(d: { name: string }): Promise<{ state: string }> };
+  };
   AudioContext: new (o: { sampleRate: number }) => {
     createBuffer(
       channels: number,
@@ -140,14 +147,16 @@ async function setUpVoice(app: ElectronApplication, win: Page, reviewFirst: bool
   }
 }
 
-/** Asks a question, waits for the tutor's scripted reply, and turns voice mode on. */
-async function openSession(win: Page) {
+/** Asks a question, waits for the tutor's scripted reply (unless told not to), and turns voice mode on. */
+async function openSession(win: Page, waitForReply = true) {
   await nav(win, 'Home');
   const ask = win.getByPlaceholder('What’s on your mind?');
   await ask.fill('What is cache-aside?');
   await ask.press('Enter');
-  await expect(win.getByTestId('message-tutor')).toHaveCount(1, { timeout: 20_000 });
-  await expect(win.getByTestId('streaming')).toHaveCount(0);
+  if (waitForReply) {
+    await expect(win.getByTestId('message-tutor')).toHaveCount(1, { timeout: 20_000 });
+    await expect(win.getByTestId('streaming')).toHaveCount(0);
+  }
   await win.getByRole('button', { name: 'Voice mode' }).click();
   const hold = win.getByTestId('hold-to-talk');
   await expect(hold).toHaveText('Hold to talk');
@@ -233,6 +242,87 @@ test('the window losing focus stops listening, like a release', async () => {
   await win.keyboard.up('Space');
 });
 
+test('leaving the screen while holding stops the mic (unmount), with no blur first', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, true);
+  const hold = await openSession(win);
+  await speak(win);
+
+  await hold.focus();
+  await win.keyboard.down('Space');
+  await expect.poll(() => liveTracks(win)).toBe(1);
+  // A synthetic click: the sidebar navigates without taking focus from the held control.
+  await win
+    .getByRole('navigation', { name: 'Sidebar' })
+    .getByRole('button', { name: 'Settings' })
+    .dispatchEvent('click');
+  await expect(win.getByTestId('hold-to-talk')).toHaveCount(0);
+  await expect.poll(() => liveTracks(win)).toBe(0);
+  await win.keyboard.up('Space');
+});
+
+test('the page going away while holding stops the mic (pagehide)', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, true);
+  const hold = await openSession(win);
+  await speak(win);
+
+  await hold.focus();
+  await win.keyboard.down('Space');
+  await expect.poll(() => liveTracks(win)).toBe(1);
+  await win.evaluate(() => {
+    const g = globalThis as unknown as Page$;
+    g.dispatchEvent(new g.Event('pagehide'));
+  });
+  await expect(hold).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => liveTracks(win)).toBe(0);
+  await win.keyboard.up('Space');
+});
+
+test('quick taps, released while the mic is still opening, leave no mic running', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, true);
+  const hold = await openSession(win);
+  await speak(win);
+
+  await hold.hover();
+  for (const ms of [0, 15, 30, 45, 60, 75]) {
+    await win.mouse.down();
+    if (ms > 0) await win.waitForTimeout(ms);
+    await win.mouse.up();
+  }
+  await expect(hold).toHaveAttribute('aria-pressed', 'false');
+  await win.waitForTimeout(1_000);
+  expect(await liveTracks(win)).toBe(0);
+});
+
+test('a transcript that lands while the tutor is still replying waits in the composer', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, false);
+  const hold = await openSession(win, false);
+  await speak(win);
+  await expect(win.getByTestId('streaming')).toHaveCount(1);
+
+  await hold.hover();
+  await win.mouse.down();
+  await expect(win.locator('#reply')).toHaveValue(SAID, { timeout: 15_000 });
+  // Still replying when it landed, so it was kept, not sent: no send was even tried.
+  await expect(win.getByTestId('streaming')).toHaveCount(1);
+  await win.mouse.up();
+  expect(userMessages(dataDir)).toEqual([]);
+  await expect(win.getByTestId('streaming')).toHaveCount(0, { timeout: 20_000 });
+  await expect(win.locator('#reply')).toHaveValue(SAID);
+  expect(userMessages(dataDir)).toEqual([]);
+  const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
+  const sends = db.prepare("SELECT count(*) AS n FROM spans WHERE name = 'session.send'").get();
+  db.close();
+  expect(sends).toEqual({ n: 0 });
+});
+
 test('when main can’t listen, holding says voice isn’t set up, as the mic does', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   const { app, win } = await launch(dataDir, 'none');
@@ -271,5 +361,26 @@ test('the app’s pages get the microphone and nothing else', async () => {
     };
   });
   expect(outcome).toEqual({ audio: 'allowed', video: 'NotAllowedError', both: 'NotAllowedError' });
+
+  // Checks answer the same way: nothing but the mic shows as granted, no camera is named.
+  const checks = await win.evaluate(async () => {
+    const g = globalThis as unknown as Page$;
+    const state = async (name: string) => (await g.navigator.permissions.query({ name })).state;
+    const devices = await g.navigator.mediaDevices.enumerateDevices();
+    return {
+      microphone: await state('microphone'),
+      camera: await state('camera'),
+      notifications: await state('notifications'),
+      geolocation: await state('geolocation'),
+      cameras: devices.filter((d) => d.kind === 'videoinput').map((d) => d.label),
+    };
+  });
+  expect(checks).toMatchObject({
+    microphone: 'granted',
+    camera: 'denied',
+    notifications: 'denied',
+    geolocation: 'denied',
+  });
+  expect(checks.cameras.every((label) => label === '')).toBe(true);
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */
