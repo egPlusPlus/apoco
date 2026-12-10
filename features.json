@@ -192,9 +192,9 @@
     "behavior": "Splitting a note gives deterministic passages (heading path, order, start/end offsets) that are searchable through passages_fts",
     "depends_on": ["notes-01"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/notes-02a",
-    "verify": null,
+    "verify": "npx vitest run tests/unit/passageSplit.test.ts tests/unit/passageStore.test.ts tests/unit/passagesMigration.test.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/18",
     "notes": "Approved split. Code splits passages, not the agent; offsets need migration 6 and a design edit via gen.py."
   },
