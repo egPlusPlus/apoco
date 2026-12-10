@@ -2,7 +2,7 @@ import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from '
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
-import { boot, openLog, type Core } from './boot.js';
+import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { checkHealth } from './health.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
@@ -11,6 +11,8 @@ import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
 import { dataDir } from './paths.js';
+import { claimDataDir, showWindow } from './singleInstance.js';
+import { inSpan } from './telemetry/tracing.js';
 import { pickModelFile } from './voice/modelDialog.js';
 import { VoiceModels } from './voice/voiceModels.js';
 
@@ -30,6 +32,12 @@ const CSP = [
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
+
+// One Apoco per data folder (bug-001), with Electron's profile inside that folder (bug-004).
+// Runs before anything opens a file there; a second launch on the same folder quits untouched
+// and the running instance brings its window forward ('second-instance' below).
+const ownsDataDir = claimDataDir(app, earlyDataDir());
+if (!ownsDataDir) app.quit();
 
 let core: Core | undefined;
 /** What registerIpc registered; the runtime surface check compares against it. */
@@ -137,6 +145,7 @@ app.enableSandbox();
 app
   .whenReady()
   .then(async () => {
+    if (!ownsDataDir) return;
     lockDown();
     core = await boot();
     log.info('app.boot', { version: app.getVersion(), env: core.env.APOCO_ENV });
@@ -152,6 +161,18 @@ app
     log.error('app.start_failed', { error });
     app.exit(1);
   });
+
+app.on('second-instance', () => {
+  const c = core;
+  if (c === undefined) return; // Still starting: its window is about to open anyway.
+  void inSpan(c.telemetry.tracer, 'app.second_instance', (span) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    span.setAttribute('window.reopened', win === undefined);
+    if (win === undefined) createWindow();
+    else showWindow(win);
+  });
+  log.info('app.second_instance');
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
