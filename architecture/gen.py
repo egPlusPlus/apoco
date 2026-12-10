@@ -89,7 +89,9 @@ SCHEMA = [
  ('Knowledge graph', 'One graph shared by every course: where an idea came from, what it claims, and what the verifier thinks of it.', [
   ('sources','A note file, PDF, web page, or a reference the Scout suggested.',[
     ('id','TEXT PK','ULID'),('kind','TEXT','note · pdf · url · suggested'),('title','TEXT',''),('path','TEXT NULL','file inside your notes folder'),
-    ('url','TEXT NULL',''),('sha256','TEXT','re-extract only when the file changes'),('status','TEXT','approved · pending · rejected. Suggested references start pending'),('added_at','INTEGER','unix ms')]),
+    ('url','TEXT NULL',''),('sha256','TEXT','the file’s current hash; a change queues it for extraction again'),('status','TEXT','approved · pending · rejected. Suggested references start pending'),('added_at','INTEGER','unix ms')]),
+  ('extraction_queue','A note’s bytes waiting for the extractor. A source is queued when it is new or its hash changes; the extractor deletes the row once it has read those bytes.',[
+    ('source_id','TEXT PK → sources','kept if the file is deleted, so a file put back unread still waits'),('sha256','TEXT','the hash to extract'),('queued_at','INTEGER','unix ms')]),
   ('passages','A section of a source. Claims cite passages, not whole files.',[
     ('id','TEXT PK',''),('source_id','TEXT FK → sources',''),('heading','TEXT','“07 Caching › Eviction”'),('ord','INTEGER','order within the source'),('text','TEXT','also indexed in passages_fts (FTS5)')]),
   ('concepts','An idea: “cache-aside”, “consistent hashing”.',[
@@ -198,7 +200,8 @@ IPC = [
 DISK = [
  ('tutor.db, tutor.db-wal','Everything in the schema below'),('secrets/anthropic.key','The encrypted key, mode 0600'),
  ('attachments/','Images, named by their SHA-256'),('logs/main.log','Rotated, with the key redacted'),
- ('Your notes folder','Watched, read-only. The app never writes to it'),('Your model files','Referenced by path; the app checks their hash at launch'),
+ ('chromium/','Electron’s profile (caches, web storage) and the lock that allows one running app per folder'),
+ ('Your notes folder','Watched (fs.watch, recursive), read-only. The app never writes to it'),('Your model files','Referenced by path; the app checks their hash at launch'),
 ]
 
 page = open(os.path.join(HERE,'tpl.html')).read()

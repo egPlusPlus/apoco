@@ -411,4 +411,23 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX agent_runs_created ON agent_runs (created_at);
     `,
   },
+  {
+    id: 5,
+    name: 'notes folder: one source per file, and the extraction queue',
+    // notes-01, and architecture/'s extraction_queue (the 24th table, added with it).
+    // sources.sha256 is the file's current hash, recorded as soon as it is seen; a queue row is
+    // the hash waiting for the extractor;
+    // the extractor deletes it when it has read those bytes. Rows outlive a deleted file, so a
+    // file put back before it was extracted is still waiting.
+    sql: `
+      CREATE UNIQUE INDEX sources_file_path ON sources (path)
+        WHERE kind IN ('note', 'pdf') AND path IS NOT NULL;
+
+      CREATE TABLE extraction_queue (
+        source_id TEXT PRIMARY KEY REFERENCES sources (id),
+        sha256    TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+        queued_at INTEGER NOT NULL
+      ) STRICT;
+    `,
+  },
 ];

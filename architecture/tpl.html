@@ -209,7 +209,7 @@ FROM problems p JOIN problem_done d ON d.problem_id = p.id;</pre>
 <li>better-sqlite3 is rebuilt for Electron’s Node with <code>@electron/rebuild</code>.</li>
 <li>electron-builder makes a signed, notarized app with the hardened runtime and a microphone entitlement.</li>
 <li>Updates come from signed releases; an update never touches <code>secrets/</code> or the database except through migrations.</li>
-<li>Notes import watches your folder with chokidar and re-extracts a file only when its SHA-256 changes.</li>
+<li>Notes import watches your folder with Node’s recursive <code>fs.watch</code> (FSEvents on macOS; no watcher dependency), rescans after a burst of changes, and queues a file for extraction again only when its SHA-256 changes.</li>
 </ul></div>
 </div>
 </div></section>

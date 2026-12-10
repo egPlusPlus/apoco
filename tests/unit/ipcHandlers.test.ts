@@ -7,6 +7,7 @@ import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ip
 import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
+import { notesChannels } from '../../src/shared/notesIpc.js';
 import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
 import { usageChannels } from '../../src/shared/usageIpc.js';
 
@@ -38,6 +39,17 @@ function voice(): IpcDeps['voice'] {
       add: () => Promise.resolve({ ok: false, error: 'missing' }),
     },
     pickFile: () => Promise.resolve(undefined),
+  };
+}
+
+/** Notes deps that never open a dialog; the notes channels' behavior is notesIpc.test.ts's. */
+function notes(): IpcDeps['notes'] {
+  return {
+    store: {
+      view: () => ({ folder: null, files: [], total: 0, skipped: 0 }),
+      choose: () => Promise.resolve({ ok: false, error: 'not-a-folder' }),
+    },
+    pickFolder: () => Promise.resolve(undefined),
   };
 }
 
@@ -90,6 +102,7 @@ function setup() {
     // query:usage reads the same scratch database; its behavior is usageIpc.test.ts's.
     sessions: scratch,
     voice: voice(),
+    notes: notes(),
     turns: turns(),
     usage: scratch,
   });
@@ -121,12 +134,13 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session, turn and usage channel', () => {
+  it('the contract is every key, session, turn, notes and usage channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
       [
         ...ALL,
         ...Object.values(sessionChannels),
         ...Object.values(turnChannels),
+        ...Object.values(notesChannels),
         ...Object.values(usageChannels),
       ].sort(),
     );
@@ -197,6 +211,7 @@ describe('registerIpc', () => {
         },
         sessions: scratch,
         voice: voice(),
+        notes: notes(),
         turns: turns(),
         usage: scratch,
       },

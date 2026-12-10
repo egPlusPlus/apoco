@@ -115,5 +115,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-010",
+    "title": "Requests to other hosts from app windows aren't blocked at the session level",
+    "expected": "Design: requests to other hosts from any window are blocked (a session webRequest block, not only CSP)",
+    "saw": "No session.webRequest.onBeforeRequest block exists; CSP covers fetch but not navigations/downloads. Links and downloads are closed separately by chat-06.",
+    "repro": "In main, log session.defaultSession.webRequest.onBeforeRequest for non-app:// URLs; trigger any non-fetch request path from the page",
+    "severity": "medium",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
