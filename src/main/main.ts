@@ -7,6 +7,7 @@ import {
   session,
   shell,
   webContents,
+  type Session,
 } from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,6 +16,7 @@ import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { ClientHolder } from './claude/clientHolder.js';
 import { selectClaudeTransport } from './claude/selectTransport.js';
 import { checkHealth } from './health.js';
+import { openWindowRequest } from './externalLinks.js';
 import { appWindowsSink } from './ipcEvents.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
@@ -89,6 +91,15 @@ function lockDown(): void {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
     callback(false);
   });
+  // The app never downloads anything (an Alt+click on a link would; chat-06 review).
+  const refuseDownloads = (s: Session): void => {
+    s.on('will-download', (event) => {
+      event.preventDefault();
+      log.warn('app.download_refused');
+    });
+  };
+  refuseDownloads(session.defaultSession);
+  app.on('session-created', refuseDownloads);
   app.on('web-contents-created', (_event, contents) => {
     // After whatever code created it has run, its IPC surface must still be empty.
     setImmediate(checkIpcSurface);
@@ -96,10 +107,14 @@ function lockDown(): void {
     contents.on('will-navigate', (event, url) => {
       if (!isAppSender(url)) event.preventDefault();
     });
-    contents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('https://')) void shell.openExternal(url);
-      return { action: 'deny' };
-    });
+    // No new windows: a web link opens in the default browser instead (chat-06).
+    contents.setWindowOpenHandler(
+      ({ url }) =>
+        openWindowRequest(url, {
+          open: (href) => shell.openExternal(href),
+          tracer: () => core?.telemetry.tracer,
+        }).decision,
+    );
   });
 }
 
