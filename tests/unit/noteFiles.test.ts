@@ -16,8 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hashNote, noteKindOf, walkNotes } from '../../src/main/notes/noteFiles.js';
-import { sha256Of } from '../../src/main/voice/modelFiles.js';
+import { hashNote, noteKindOf, sha256OfNote, walkNotes } from '../../src/main/notes/noteFiles.js';
 
 // Written from the notes-01 entry: each file in the notes folder is recorded with its SHA-256.
 // These cover the files themselves: which ones count, and how they are hashed, read-only.
@@ -188,7 +187,7 @@ describe('hashNote', () => {
     const result = await hashNote(root, path, {
       hasher: (h) => {
         reads++;
-        return sha256Of(h);
+        return sha256OfNote(h);
       },
     });
     expect(result).toEqual({ ok: false, reason: 'too-large' });
@@ -236,7 +235,7 @@ describe('hashNote', () => {
     const result = await hashNote(root, path, {
       hasher: async (h) => {
         calls++;
-        const digest = await sha256Of(h);
+        const digest = await sha256OfNote(h);
         if (calls === 1) appendFileSync(path, ' and more');
         return digest;
       },
@@ -251,7 +250,7 @@ describe('hashNote', () => {
     const result = await hashNote(root, path, {
       hasher: async (h) => {
         calls++;
-        const digest = await sha256Of(h);
+        const digest = await sha256OfNote(h);
         appendFileSync(path, 'x');
         return digest;
       },
@@ -266,9 +265,9 @@ describe('hashNote', () => {
     if (!first.ok) throw new Error('hash failed');
     let reads = 0;
     const counting = {
-      hasher: (h: Parameters<typeof sha256Of>[0]) => {
+      hasher: (h: Parameters<typeof sha256OfNote>[0]) => {
         reads++;
-        return sha256Of(h);
+        return sha256OfNote(h);
       },
     };
     const again = await hashNote(root, path, { previous: first, ...counting });

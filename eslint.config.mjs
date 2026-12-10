@@ -143,6 +143,11 @@ const NOTES_SYNTAX = [
   "CallExpression[callee.name='require']",
   'MemberExpression[property.name=/^(binding|_linkedBinding|dlopen)$/]',
 ].map((selector) => ({ selector, message: NOTES_MESSAGE }));
+/** Outside readOnlyFs.ts, a FileHandle (which can chmod, chown and utimes) is never named. */
+const NO_FILE_HANDLE = {
+  selector: "Identifier[name='FileHandle']",
+  message: `${NOTES_MESSAGE} Use its ReadOnlyFile, not a FileHandle.`,
+};
 const NOTES_FILES = ['src/main/notes/**/*.ts', 'tests/lint-fixtures/notes-write/**/*.ts'];
 const NOTES_OPENER = [
   'src/main/notes/readOnlyFs.ts',
@@ -272,12 +277,24 @@ export default tseslint.config(
         ...NO_RAW_IPC,
         ...NO_RAW_OUTPUT_SYNTAX,
         ...NOTES_SYNTAX,
+        NO_FILE_HANDLE,
       ],
     },
   },
   {
     files: NOTES_OPENER,
-    rules: { 'no-restricted-imports': ['error', { paths: NOTES_OPENER_IMPORTS }] },
+    rules: {
+      'no-restricted-imports': ['error', { paths: NOTES_OPENER_IMPORTS }],
+      // The one file that holds a FileHandle, privately, behind ReadOnlyFile.
+      'no-restricted-syntax': [
+        'error',
+        NO_PROCESS_ENV,
+        NO_KEY_REVEAL,
+        ...NO_RAW_IPC,
+        ...NO_RAW_OUTPUT_SYNTAX,
+        ...NOTES_SYNTAX,
+      ],
+    },
   },
   {
     // env.ts is the one reader of process.env (see above); the import rule still holds there.

@@ -23,9 +23,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import type { Logger } from '../../src/main/log/logger.js';
-import type { NoteLimits } from '../../src/main/notes/noteFiles.js';
+import { sha256OfNote, type NoteHasher, type NoteLimits } from '../../src/main/notes/noteFiles.js';
 import { NotesLibrary, type WatchFn } from '../../src/main/notes/notesLibrary.js';
-import { sha256Of, type Hasher } from '../../src/main/voice/modelFiles.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { NotesViewSchema } from '../../src/shared/notesIpc.js';
 
@@ -127,7 +126,7 @@ function library(
     watch?: WatchFn;
     debounceMs?: number;
     maxWaitMs?: number;
-    hash?: Hasher;
+    hash?: NoteHasher;
     limits?: Partial<NoteLimits>;
   } = {},
 ) {
@@ -327,10 +326,10 @@ function gate() {
   const hit = new Promise<void>((r) => {
     reached = r;
   });
-  const hash: Hasher = async (h) => {
+  const hash: NoteHasher = async (h) => {
     reached();
     await released;
-    return sha256Of(h);
+    return sha256OfNote(h);
   };
   return { hash, hit, release };
 }

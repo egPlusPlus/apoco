@@ -37,6 +37,7 @@ describe('lint refuses every way to write to the notes folder', () => {
     expect(ts(FIXTURES)).toEqual([
       'childProcess.ts',
       'dynamicImport.ts',
+      'fileHandleType.ts',
       'handleTruncate.ts',
       'handleWrite.ts',
       'namespaceFs.ts',

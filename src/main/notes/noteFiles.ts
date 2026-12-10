@@ -1,13 +1,13 @@
 import { extname, join, sep } from 'node:path';
 import type { NoteKind } from '../../shared/notesIpc.js';
-import { sha256Of, type Hasher } from '../voice/modelFiles.js';
+import { createHash } from 'node:crypto';
 import {
   openForRead,
   opendir,
   realpath,
   stat,
   type BigIntStats,
-  type FileHandle,
+  type ReadOnlyFile,
 } from './readOnlyFs.js';
 
 /**
@@ -157,11 +157,21 @@ export type HashFailure =
 export type HashResult =
   ({ readonly ok: true } & Hashed) | { readonly ok: false; readonly reason: HashFailure };
 
+/** Hashes an open note. Injected in tests to change a file mid-read or hold a pass. */
+export type NoteHasher = (file: ReadOnlyFile) => Promise<string>;
+
+/** SHA-256 of every byte, streamed so a big PDF never sits in memory. */
+export async function sha256OfNote(file: ReadOnlyFile): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of file.chunks()) hash.update(chunk);
+  return hash.digest('hex');
+}
+
 export interface HashOptions {
   readonly maxBytes?: number;
   /** The last hash of this path: reused, without reading, if the file's stamp hasn't moved. */
   readonly previous?: Hashed;
-  readonly hasher?: Hasher;
+  readonly hasher?: NoteHasher;
   /** Reads before a file that keeps changing is given up on. */
   readonly attempts?: number;
 }
@@ -206,8 +216,13 @@ export async function hashNote(
   abs: string,
   options: HashOptions = {},
 ): Promise<HashResult> {
-  const { maxBytes = NOTE_LIMITS.maxBytes, previous, hasher = sha256Of, attempts = 3 } = options;
-  let handle: FileHandle;
+  const {
+    maxBytes = NOTE_LIMITS.maxBytes,
+    previous,
+    hasher = sha256OfNote,
+    attempts = 3,
+  } = options;
+  let handle: ReadOnlyFile;
   try {
     // Read-only, no links, never blocking (readOnlyFs.ts); then checked to be a regular file.
     handle = await openForRead(abs);
@@ -215,7 +230,7 @@ export async function hashNote(
     return { ok: false, reason: openFailure(error) };
   }
   try {
-    const first = await handle.stat({ bigint: true });
+    const first = await handle.stat();
     if (!first.isFile()) return { ok: false, reason: 'special' };
     let before = stampOf(first);
     if (!(await insideRoot(root, abs, before))) return { ok: false, reason: 'outside' };
@@ -225,7 +240,7 @@ export async function hashNote(
     }
     for (let i = 0; i < attempts; i++) {
       const sha256 = await hasher(handle);
-      const after = stampOf(await handle.stat({ bigint: true }));
+      const after = stampOf(await handle.stat());
       if (sameStamp(before, after)) return { ok: true, stamp: after, sha256 };
       if (after.size > BigInt(maxBytes)) return { ok: false, reason: 'too-large' };
       before = after;

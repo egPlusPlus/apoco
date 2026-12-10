@@ -11,8 +11,7 @@ import {
 import type { Db } from '../db/db.js';
 import type { Logger } from '../log/logger.js';
 import { inSpan } from '../telemetry/tracing.js';
-import type { Hasher } from '../voice/modelFiles.js';
-import { hashNote, walkNotes, type Hashed, type NoteLimits } from './noteFiles.js';
+import { hashNote, walkNotes, type Hashed, type NoteHasher, type NoteLimits } from './noteFiles.js';
 import {
   applyScan,
   fileSources,
@@ -67,7 +66,7 @@ export interface NotesLibraryDeps {
   readonly retryMs?: number;
   readonly limits?: Partial<NoteLimits>;
   /** Hashes an open note; injected in tests to hold a pass part-way. */
-  readonly hash?: Hasher;
+  readonly hash?: NoteHasher;
 }
 
 const DEBOUNCE_MS = 300;
