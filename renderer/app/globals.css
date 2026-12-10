@@ -119,6 +119,107 @@ h1 {
 .muted {
   color: var(--muted);
 }
+.small {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  margin-top: 1.5rem;
+  padding: 1.125rem;
+  border-radius: 1rem;
+  background: var(--selected);
+}
+.card h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.125rem;
+  letter-spacing: -0.01em;
+}
+.key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.key-form label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.key-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.key-row input {
+  flex: 1 1 13.75rem;
+  min-width: 0;
+  min-height: 2.75rem;
+  box-sizing: border-box;
+  padding: 0 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--grey) 45%, transparent);
+  border-radius: 0.75rem;
+  background: var(--selected);
+  color: var(--ink);
+  font:
+    0.875rem ui-monospace,
+    Menlo,
+    monospace;
+}
+.key-row input:focus-visible,
+.primary:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+.primary {
+  min-height: 2.75rem;
+  padding: 0 1.375rem;
+  border: none;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--surface);
+  font-weight: 500;
+}
+.primary:disabled,
+.key-row input:disabled {
+  opacity: 0.6;
+}
+.key-msg {
+  margin: 0;
+  min-height: 1.25rem;
+  font-size: 0.8125rem;
+  color: var(--teal);
+}
+.key-msg.error {
+  color: #b42318;
+}
+.key-saved {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0;
+  font-weight: 500;
+}
+.dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--teal);
+}
+.key-facts {
+  margin: 0;
+  padding: 0.75rem 0.875rem 0.75rem 1.875rem;
+  border-radius: 0.75rem;
+  background: var(--surface);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+@media (prefers-color-scheme: dark) {
+  .key-msg.error {
+    color: #f97066;
+  }
+}
 /* No transitions exist today; this keeps any later one from ignoring the setting. */
 @media (prefers-reduced-motion: reduce) {
   *,

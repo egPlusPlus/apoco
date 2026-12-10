@@ -1,12 +1,33 @@
-import { app, BrowserWindow, ipcMain, net, protocol, session, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  net,
+  protocol,
+  safeStorage,
+  session,
+  shell,
+  type IpcMainInvokeEvent,
+} from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { channels, HealthReportSchema } from '../shared/ipc.js';
+import {
+  channels,
+  HealthReportSchema,
+  KeySetRequestSchema,
+  KeySetResultSchema,
+  KeyStatusSchema,
+} from '../shared/ipc.js';
 import { boot, type Core } from './boot.js';
 import { checkHealth } from './health.js';
+import { APP_ORIGIN, isAppSender } from './ipcSender.js';
+import { KeyStore } from './key/keyStore.js';
+import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
+import { selectVerifier } from './key/selectVerifier.js';
+import { dataDir } from './paths.js';
 
 const SCHEME = 'app';
-const ORIGIN = `${SCHEME}://apoco`;
+const ORIGIN = APP_ORIGIN;
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
@@ -51,7 +72,7 @@ function lockDown(): void {
   });
   app.on('web-contents-created', (_event, contents) => {
     contents.on('will-navigate', (event, url) => {
-      if (!url.startsWith(ORIGIN)) event.preventDefault();
+      if (!isAppSender(url)) event.preventDefault();
     });
     contents.setWindowOpenHandler(({ url }) => {
       if (url.startsWith('https://')) void shell.openExternal(url);
@@ -60,13 +81,37 @@ function lockDown(): void {
   });
 }
 
+function assertFromApp(event: IpcMainInvokeEvent): void {
+  if (!isAppSender(event.senderFrame?.url)) throw new Error('unknown sender');
+}
+
 function registerIpc(c: Core): void {
   ipcMain.handle(channels.health, async (event) => {
-    if (!event.senderFrame?.url.startsWith(ORIGIN)) throw new Error('unknown sender');
+    assertFromApp(event);
     const report = await checkHealth(c.db, c.telemetry.tracer, app.getVersion(), {
       'ipc.channel': channels.health,
     });
     return HealthReportSchema.parse(report);
+  });
+
+  const keys = new KeyStore({
+    dir: dataDir(c.env),
+    db: c.db,
+    encryptor: safeStorageEncryptor(safeStorage, process.platform),
+    verifier: selectVerifier(c.env, app),
+    tracer: c.telemetry.tracer,
+  });
+  ipcMain.handle(channels.keyStatus, (event) => {
+    assertFromApp(event);
+    return KeyStatusSchema.parse(keys.status());
+  });
+  ipcMain.handle(channels.keySet, async (event, payload: unknown) => {
+    assertFromApp(event);
+    const text = KeySetRequestSchema.safeParse(payload);
+    const result = text.success
+      ? await keys.save(text.data)
+      : ({ ok: false, error: 'malformed' } as const);
+    return KeySetResultSchema.parse(result);
   });
 }
 
