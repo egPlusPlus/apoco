@@ -12,9 +12,12 @@ type Verdict = 'accept' | 'reject' | 'unreachable';
 
 const opened: ElectronApplication[] = [];
 
+// Undo Playwright's --password-store=basic so the key is encrypted by the OS keyring, as for a user.
+const REAL_KEYRING = join(__dirname, 'real-keyring.cjs');
+
 async function launch(dataDir: string, verdict: Verdict) {
   const app = await electron.launch({
-    args: ['.'],
+    args: ['-r', REAL_KEYRING, '.'],
     env: {
       ...process.env,
       APOCO_DATA_DIR: dataDir,
