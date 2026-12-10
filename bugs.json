@@ -7,10 +7,10 @@
     "repro": "Launch Apoco twice on the same APOCO_DATA_DIR and save keys concurrently",
     "severity": "medium",
     "found_by": "review",
-    "status": "open",
-    "regression_test": null,
-    "branch": null,
-    "pr": null
+    "status": "fixed",
+    "regression_test": "tests/e2e/singleInstance.spec.ts; tests/unit/singleInstance.test.ts",
+    "branch": "fix/bug-001-004",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/11"
   },
   {
     "id": "bug-002",
@@ -46,10 +46,10 @@
     "repro": "stat-snapshot ~/Library/Application Support/Apoco, run npm run build && APOCO_ENV=ci npx playwright test, diff the snapshot",
     "severity": "medium",
     "found_by": "review",
-    "status": "open",
-    "regression_test": null,
-    "branch": null,
-    "pr": null
+    "status": "fixed",
+    "regression_test": "tests/e2e/profileDir.spec.ts",
+    "branch": "fix/bug-001-004",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/11"
   },
   {
     "id": "bug-005",

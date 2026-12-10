@@ -141,7 +141,7 @@ test('Stop keeps the partial reply, marked interrupted, and it is still there af
 function readDb(dataDir: string) {
   const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
   try {
-    const count = (sql: string) => Number((db.prepare(sql).get() as { n: number }).n);
+    const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
     return {
       tutor: db
         .prepare(`SELECT text, interrupted FROM messages WHERE role = 'tutor'`)
