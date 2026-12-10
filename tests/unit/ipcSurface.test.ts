@@ -89,23 +89,43 @@ describe('ipcSurfaceProblems', () => {
   });
 });
 
+/** Records what enforceIpcSurface logs and whether it quits. */
+function sink() {
+  const logged: { msg: string; fields: unknown }[] = [];
+  const quit: number[] = [];
+  const log = {
+    error: (msg: string | Error, fields?: Readonly<Record<string, unknown>>) => {
+      logged.push({ msg: String(msg), fields });
+    },
+  };
+  return { logged, quit, log, exit: (code: number) => quit.push(code) };
+}
+
 describe('enforceIpcSurface', () => {
   it('does nothing when there are no problems', () => {
-    const quit: number[] = [];
-    enforceIpcSurface([], 'dev', (code) => quit.push(code));
-    enforceIpcSurface([], 'prod', (code) => quit.push(code));
-    expect(quit).toEqual([]);
+    const s = sink();
+    enforceIpcSurface([], 'dev', s.log, s.exit);
+    enforceIpcSurface([], 'prod', s.log, s.exit);
+    expect(s.quit).toEqual([]);
+    expect(s.logged).toEqual([]);
   });
 
   it.each(['dev', 'ci'] as const)('throws in %s', (env) => {
+    const s = sink();
     expect(() => {
-      enforceIpcSurface(['x'], env, () => undefined);
+      enforceIpcSurface(['x'], env, s.log, s.exit);
     }).toThrow('unexpected IPC surface: x');
   });
 
-  it('quits in prod rather than run with an unexpected surface', () => {
-    const quit: number[] = [];
-    enforceIpcSurface(['x'], 'prod', (code) => quit.push(code));
-    expect(quit).toEqual([1]);
+  it('in prod logs a fixed message with the problems, and quits', () => {
+    const s = sink();
+    enforceIpcSurface(['ipcMain: invoke handlers outside the contract: x'], 'prod', s.log, s.exit);
+    expect(s.logged).toEqual([
+      {
+        msg: 'ipc.surface_unexpected',
+        fields: { problems: ['ipcMain: invoke handlers outside the contract: x'] },
+      },
+    ]);
+    expect(s.quit).toEqual([1]);
   });
 });

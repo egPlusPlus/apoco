@@ -1,5 +1,6 @@
 import type { AppEnv } from '../shared/env.js';
 import { channels } from '../shared/ipc.js';
+import type { Logger } from './log/logger.js';
 
 /**
  * The runtime half of "every handler goes through registerIpc": lint catches the plain ways
@@ -89,15 +90,18 @@ export function ipcSurfaceProblems(
   return [...new Set(problems)];
 }
 
-/** In dev and ci an unexpected surface throws; in prod it is logged and the app quits. */
+/**
+ * In dev and ci an unexpected surface throws. In prod it is logged (a fixed message, and the
+ * problems, which name only channels and events) and the app quits rather than run with it.
+ */
 export function enforceIpcSurface(
   problems: readonly string[],
   env: AppEnv['APOCO_ENV'],
+  log: Pick<Logger, 'error'>,
   quit: (code: number) => void,
 ): void {
   if (problems.length === 0) return;
-  const message = `unexpected IPC surface: ${problems.join('; ')}`;
-  if (env !== 'prod') throw new Error(message);
-  console.error(message);
+  if (env !== 'prod') throw new Error(`unexpected IPC surface: ${problems.join('; ')}`);
+  log.error('ipc.surface_unexpected', { problems });
   quit(1);
 }

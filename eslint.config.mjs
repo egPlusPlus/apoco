@@ -21,6 +21,7 @@ const NO_KEY_REVEAL = {
 // hand it over; these selectors catch the other ways to reach it (namespace or dynamic import,
 // destructuring, computed access) and webContents.ipc, a second registry with the same API.
 // tests/unit/ipcLint.test.ts lints bypass samples in tests/lint-fixtures/ipc-bypass against them.
+// Deliberate indirection past these is caught at runtime (src/main/ipcSurface.ts).
 const IPC_MESSAGE = 'Register IPC handlers through registerIpc in src/main/ipcHandlers.ts.';
 const NO_RAW_IPC = [
   "MemberExpression[object.name='ipcMain']",
@@ -38,10 +39,46 @@ const NO_IPC_MAIN_IMPORT = {
   importNames: ['ipcMain'],
   message: `Only src/main/ipcMainWiring.ts imports ipcMain. ${IPC_MESSAGE}`,
 };
+
+// Main-process output goes through the logger (src/main/log/logger.ts), which redacts keys.
+// Console and raw stdio would skip it, so in src/main and src/shared: no reference to the console
+// global at all (catches aliasing and destructuring), and no .console/.stdout/.stderr property on
+// anything (catches globalThis.console, an aliased process, computed and destructured access).
+// tests/unit/logLint.test.ts lints bypass samples in tests/lint-fixtures/log-bypass against them.
+const LOG_MESSAGE = 'Log through src/main/log/logger.ts, which redacts API keys.';
+const NO_CONSOLE_GLOBAL = { name: 'console', message: LOG_MESSAGE };
+const NO_CONSOLE_PROPERTY = { property: 'console', message: LOG_MESSAGE };
+const NO_STDIO_PROPERTIES = ['stdout', 'stderr'].map((property) => ({
+  property,
+  message: LOG_MESSAGE,
+}));
+// Named imports of stdio from process, and any import of the console module.
+const NO_STDIO_IMPORTS = ['node:process', 'process']
+  .map((name) => ({ name, importNames: ['stdout', 'stderr'], message: LOG_MESSAGE }))
+  .concat(['node:console', 'console'].map((name) => ({ name, message: LOG_MESSAGE })));
+// Repo-wide: reflection on process/console, and writes straight to fd 1 or 2. Deliberate
+// indirection beyond these (and the rules above) is out of scope for lint.
+const NO_RAW_OUTPUT_SYNTAX = [
+  {
+    selector:
+      "CallExpression[callee.object.name='Reflect'][callee.property.name=/^(get|apply)$/][arguments.0.name=/^(process|console)$/]",
+    message: LOG_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression:matches([callee.name=/^(writeSync|writeFileSync|appendFileSync)$/], [callee.property.name=/^(writeSync|writeFileSync|appendFileSync)$/]):matches([arguments.0.value=1], [arguments.0.value=2])',
+    message: LOG_MESSAGE,
+  },
+];
 const NO_CHILD_PROCESS = {
   name: 'child_process',
   message: 'Use node:child_process execFile with fixed args.',
 };
+const LOGGED_FILES = [
+  'src/main/**/*.ts',
+  'src/shared/**/*.ts',
+  'tests/lint-fixtures/log-bypass/**/*.ts',
+];
 
 export default tseslint.config(
   {
@@ -52,7 +89,8 @@ export default tseslint.config(
       'renderer/out/',
       'renderer/next-env.d.ts',
       'prototype/',
-      // Linted on purpose by tests/unit/ipcLint.test.ts, where every one must fail.
+      // Linted on purpose by tests/unit/logLint.test.ts and tests/unit/ipcLint.test.ts, where
+      // every one must fail.
       'tests/lint-fixtures/',
       'architecture/',
       'test-results/',
@@ -80,17 +118,27 @@ export default tseslint.config(
         { 'ts-expect-error': 'allow-with-description' },
       ],
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: false }],
-      'no-restricted-syntax': ['error', NO_PROCESS_ENV, NO_KEY_REVEAL, ...NO_RAW_IPC],
+      'no-restricted-syntax': [
+        'error',
+        NO_PROCESS_ENV,
+        NO_KEY_REVEAL,
+        ...NO_RAW_IPC,
+        ...NO_RAW_OUTPUT_SYNTAX,
+      ],
       'no-restricted-imports': ['error', { paths: [NO_IPC_MAIN_IMPORT] }],
     },
   },
   {
     files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**', 'tests/e2e/**'],
-    rules: { 'no-restricted-syntax': ['error', NO_KEY_REVEAL, ...NO_RAW_IPC] },
+    rules: {
+      'no-restricted-syntax': ['error', NO_KEY_REVEAL, ...NO_RAW_IPC, ...NO_RAW_OUTPUT_SYNTAX],
+    },
   },
   {
     files: ['src/main/key/**', 'tests/unit/apiKey.test.ts'],
-    rules: { 'no-restricted-syntax': ['error', NO_PROCESS_ENV, ...NO_RAW_IPC] },
+    rules: {
+      'no-restricted-syntax': ['error', NO_PROCESS_ENV, ...NO_RAW_IPC, ...NO_RAW_OUTPUT_SYNTAX],
+    },
   },
   {
     files: ['renderer/**/*.tsx', 'renderer/**/*.ts'],
@@ -105,9 +153,29 @@ export default tseslint.config(
     },
   },
   {
-    // The one place ipcMain may be imported, to hand it to registerIpc; the syntax rules above
-    // still forbid using it any other way here.
+    files: LOGGED_FILES,
+    ignores: ['src/main/log/logger.ts'],
+    rules: {
+      'no-console': 'error',
+      'no-restricted-globals': ['error', NO_CONSOLE_GLOBAL],
+      'no-restricted-properties': ['error', NO_CONSOLE_PROPERTY, ...NO_STDIO_PROPERTIES],
+      'no-restricted-imports': [
+        'error',
+        { paths: [NO_CHILD_PROCESS, ...NO_STDIO_IMPORTS, NO_IPC_MAIN_IMPORT] },
+      ],
+    },
+  },
+  {
+    // The one place ipcMain may be imported, to hand it to registerIpc and the surface check;
+    // the syntax rules above still forbid using it any other way here.
     files: ['src/main/ipcMainWiring.ts'],
-    rules: { 'no-restricted-imports': ['error', { paths: [NO_CHILD_PROCESS] }] },
+    rules: {
+      'no-restricted-imports': ['error', { paths: [NO_CHILD_PROCESS, ...NO_STDIO_IMPORTS] }],
+    },
+  },
+  {
+    // The CLIs print their results to stdout; they still may not use console.
+    files: ['src/main/cli/**/*.ts'],
+    rules: { 'no-restricted-properties': ['error', NO_CONSOLE_PROPERTY] },
   },
 );

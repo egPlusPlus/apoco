@@ -36,10 +36,10 @@
     "behavior": "With no valid key every screen except Settings shows the key gate; removing the key (after confirming) deletes secrets/anthropic.key and brings the gate back",
     "depends_on": ["key-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/key-02",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/5",
     "reference": "prototype/Main.dc.html (keyGate)"
   },
   {
@@ -47,30 +47,30 @@
     "behavior": "Anything matching sk-ant-[\\w-]+ is replaced with [redacted] in logs/main.log, which rotates",
     "depends_on": ["key-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null
+    "status": "merged",
+    "branch": "feat/key-03",
+    "verify": "npx vitest run tests/unit/logger.test.ts tests/unit/loggerFifo.test.ts tests/unit/loggerStderrPipe.test.ts tests/unit/logLint.test.ts tests/unit/redact.test.ts && npm run build && APOCO_ENV=ci npx playwright test tests/e2e/key.spec.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/8"
   },
   {
     "id": "claude-01",
     "behavior": "Every Claude call goes through main's client (fixed baseURL, explicit apiKey, per-agent effort, adaptive thinking) and writes one agent_runs row with tokens, cache reads/writes, stop_reason and latency but no prompt text; tested against a fake transport",
     "depends_on": ["db-01", "key-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null
+    "status": "merged",
+    "branch": "feat/claude-01",
+    "verify": "npx vitest run tests/unit/claudeClient.test.ts tests/unit/agentRunsMigration.test.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/6"
   },
   {
     "id": "chat-01",
     "behavior": "Typing a question on Home and pressing Enter opens an ask session with the question pinned; Shift+Enter adds a line; unsent text survives quitting via sessions.draft",
     "depends_on": ["ui-01", "db-01"],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/chat-01",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/9",
     "reference": "prototype/Main.dc.html (new, session screens)"
   },
   {
@@ -99,10 +99,10 @@
     "behavior": "Settings accepts a Whisper ggml-*.bin (GGML magic bytes check) and a Piper .onnx with its .onnx.json beside it, stored by path and hash; the mic turns on only when both pass, otherwise tapping it says voice isn't set up and links to Settings",
     "depends_on": ["ui-01", "db-01"],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/voice-01",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/10",
     "reference": "prototype/Main.dc.html (voiceRows, tapMic)"
   },
   {

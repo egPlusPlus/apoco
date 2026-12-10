@@ -2,7 +2,7 @@ import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from '
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
-import { boot, type Core } from './boot.js';
+import { boot, openLog, type Core } from './boot.js';
 import { checkHealth } from './health.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface } from './ipcSurface.js';
@@ -32,6 +32,7 @@ protocol.registerSchemesAsPrivileged([
 let core: Core | undefined;
 /** What registerIpc registered; the runtime surface check compares against it. */
 let registered: readonly string[] | undefined;
+const log = openLog();
 
 function rendererRoot(): string {
   return join(app.getAppPath(), 'renderer', 'out');
@@ -77,7 +78,7 @@ function lockDown(): void {
  */
 function checkIpcSurface(): void {
   if (core === undefined || registered === undefined) return;
-  enforceIpcSurface(ipcSurfaceNow(registered), core.env.APOCO_ENV, (code) => {
+  enforceIpcSurface(ipcSurfaceNow(registered), core.env.APOCO_ENV, log, (code) => {
     app.exit(code);
   });
 }
@@ -122,6 +123,7 @@ app
   .then(async () => {
     lockDown();
     core = await boot();
+    log.info('app.boot', { version: app.getVersion(), env: core.env.APOCO_ENV });
     serveRenderer();
     wireIpc(core);
     createWindow();
@@ -131,7 +133,7 @@ app
     });
   })
   .catch((error: unknown) => {
-    console.error('apoco failed to start', error);
+    log.error('app.start_failed', { error });
     app.exit(1);
   });
 
