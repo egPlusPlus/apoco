@@ -22,8 +22,11 @@ export interface TranscriberSource {
 
 /** Whisper's window: a longer utterance is cut here and transcribed. */
 export const MAX_UTTERANCE_MS = 30_000;
-/** Less speech than this is a click or a cough, not something to send (Talk-To-Me's guard). */
-export const MIN_UTTERANCE_MS = 500;
+/**
+ * Less voiced time than this is a click or a knock, not a word. A quiet "yes" or "no" holds
+ * about 250 ms of voiced frames, so the bar sits well below that (bug-012).
+ */
+export const MIN_UTTERANCE_MS = 150;
 /** No audio for this long: the window that held the mic is gone, so the listen is dropped. */
 export const IDLE_MS = 2_000;
 /** The most audio one listen takes; the mic isn't held for longer than this. */

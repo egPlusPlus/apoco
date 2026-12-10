@@ -1,5 +1,6 @@
 // Type-only: the renderer's bundler can't resolve .js value imports between shared files.
 import type { VoiceStatus } from './ipc.js';
+import type { ListenResult } from './listenIpc.js';
 
 /**
  * What the composer's mic can do right now:
@@ -19,7 +20,7 @@ export function micAvailability(status: VoiceStatus | undefined): MicAvailabilit
 
 /**
  * The mic's own state. Voice mode can be on only while ready, and a notice shows only while
- * it isn't. No recording happens yet (voice-02).
+ * it isn't. While it is on, a Hold to talk control records.
  */
 export type MicState =
   | { readonly on: boolean; readonly notice: null }
@@ -40,4 +41,32 @@ export function settleMic(state: MicState, availability: MicAvailability): MicSt
   if (state.notice === 'checking' && availability === 'not-set-up')
     return { on: false, notice: 'not-set-up' };
   return state;
+}
+
+/** The composer's limit (sessionIpc MAX_TURN_TEXT; a type-only import can't carry a value). */
+const COMPOSER_MAX = 20_000;
+
+/** What the window does with main's answer to a chunk or a release. */
+export type HeardAction =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'text'; readonly text: string; readonly send: boolean }
+  | { readonly kind: 'problem' }
+  | { readonly kind: 'stop' };
+
+/**
+ * A transcript goes to the composer and is sent at once unless review-first is on; a failed
+ * or refused transcription says it couldn't hear that; a listen that is over (released,
+ * replaced, idle, too long) stops the capture.
+ */
+export function heardAction(result: ListenResult, reviewFirst: boolean): HeardAction {
+  if (!result.ok) return { kind: 'stop' };
+  if (result.transcript === null) return { kind: 'none' };
+  if (!result.transcript.ok) return { kind: 'problem' };
+  return { kind: 'text', text: result.transcript.text, send: !reviewFirst };
+}
+
+/** The composer's text with a transcript added: after a space, or alone if it was blank. */
+export function withTranscript(current: string, text: string): string {
+  const typed = current.trimEnd();
+  return (typed.trim() === '' ? text : `${typed} ${text}`).slice(0, COMPOSER_MAX);
 }

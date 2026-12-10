@@ -12,6 +12,7 @@ import {
   type OpenQuestion,
   type SessionView,
 } from '../../src/shared/sessionIpc';
+import { withTranscript } from '../../src/shared/voiceMic';
 import { MicButton } from './MicButton';
 import { SessionScreen } from './SessionScreen';
 
@@ -136,7 +137,15 @@ function AskComposer({
         <p id="ask-hint" className="muted small">
           Enter to ask · Shift+Enter for a new line
         </p>
-        <MicButton onOpenSettings={onOpenSettings} />
+        <MicButton
+          onOpenSettings={onOpenSettings}
+          onTranscript={(said, sendNow) => {
+            // A spoken question is asked after the pause, unless review-first is on.
+            const next = withTranscript(text, said);
+            setText(next);
+            if (sendNow && !busy) void ask(next);
+          }}
+        />
       </div>
       {note !== undefined && (
         <p className="muted small count" data-testid="ask-count">

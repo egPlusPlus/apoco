@@ -7,6 +7,7 @@ import {
   type MicAvailability,
   type MicState,
 } from '../../src/shared/voiceMic';
+import { HoldToTalk } from './HoldToTalk';
 import { useVoiceStatus } from './voiceStatusStore';
 
 function noticeText(notice: Exclude<MicAvailability, 'ready'>): string {
@@ -17,9 +18,16 @@ function noticeText(notice: Exclude<MicAvailability, 'ready'>): string {
 
 /**
  * The composer's mic. It turns voice mode on only when both models are added and passed this
- * run's check; otherwise a tap says why, with a link to Settings. No recording yet (voice-02).
+ * run's check; otherwise a tap says why, with a link to Settings. While voice mode is on, Hold
+ * to talk records, and each transcript goes to onTranscript.
  */
-export function MicButton({ onOpenSettings }: { onOpenSettings: () => void }) {
+export function MicButton({
+  onOpenSettings,
+  onTranscript,
+}: {
+  onOpenSettings: () => void;
+  onTranscript: (text: string, send: boolean) => void;
+}) {
   const availability = micAvailability(useVoiceStatus());
   const [mic, setMic] = useState<MicState>(MIC_OFF);
   const [seen, setSeen] = useState<MicAvailability>(availability);
@@ -48,6 +56,14 @@ export function MicButton({ onOpenSettings }: { onOpenSettings: () => void }) {
             ×
           </button>
         </div>
+      )}
+      {mic.on && (
+        <HoldToTalk
+          onTranscript={onTranscript}
+          onUnavailable={() => {
+            setMic({ on: false, notice: 'not-set-up' });
+          }}
+        />
       )}
       <button
         type="button"

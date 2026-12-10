@@ -40,3 +40,25 @@ export function bytes(samples: Int16Array): Uint8Array {
   });
   return out;
 }
+
+/**
+ * A short spoken word, as quiet conversational speech: a voiced onset that swells over
+ * `onsetMs`, a vowel at about -22 dBFS, and a fricative tail of soft noise (the "s" of "yes"),
+ * each fading in and out. Deterministic: the noise is a fixed pseudo-random sequence.
+ */
+export function word(onsetMs: number, vowelMs: number, tailMs: number): Int16Array {
+  const n = (ms: number) => Math.round((ms * RATE) / 1000);
+  let seed = 12345;
+  const noise = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 1073741824 - 1;
+  };
+  const voiced = (i: number, amp: number) =>
+    amp *
+    (0.8 * Math.sin((2 * Math.PI * 180 * i) / RATE) +
+      0.2 * Math.sin((2 * Math.PI * 540 * i) / RATE));
+  const onset = Array.from({ length: n(onsetMs) }, (_, i) => voiced(i, (0.08 * i) / n(onsetMs)));
+  const vowel = Array.from({ length: n(vowelMs) }, (_, i) => voiced(i, 0.08));
+  const tail = Array.from({ length: n(tailMs) }, (_, i) => noise() * 0.02 * (1 - i / n(tailMs)));
+  return Int16Array.from([...onset, ...vowel, ...tail], (x) => Math.round(x * 32767));
+}

@@ -32,7 +32,9 @@ import type {
   ListenBridge,
   ListenResult,
   ListenStartResult,
+  VoicePrefs,
   listenChannels,
+  voicePrefsChannels,
 } from '../shared/listenIpc.js';
 
 // Sandboxed preloads can only require 'electron', so channel names are type-checked, not imported.
@@ -103,6 +105,8 @@ const turns: TurnBridge = {
 const LISTEN_START: (typeof listenChannels)['start'] = 'voice:listen:start';
 const LISTEN_PCM: (typeof listenChannels)['pcm'] = 'voice:pcm';
 const LISTEN_STOP: (typeof listenChannels)['stop'] = 'voice:listen:stop';
+const VOICE_PREFS: (typeof voicePrefsChannels)['get'] = 'voice:prefs';
+const VOICE_PREFS_SET: (typeof voicePrefsChannels)['set'] = 'voice:prefs:set';
 
 // Audio goes to main only while the mic is held; transcripts come back as the replies.
 const listen: ListenBridge = {
@@ -110,6 +114,8 @@ const listen: ListenBridge = {
   sendPcm: (chunk) => ipcRenderer.invoke(LISTEN_PCM, chunk) as Promise<ListenResult>,
   stopListening: (listenId) =>
     ipcRenderer.invoke(LISTEN_STOP, { listenId }) as Promise<ListenResult>,
+  voicePrefs: () => ipcRenderer.invoke(VOICE_PREFS) as Promise<VoicePrefs>,
+  setVoicePrefs: (prefs) => ipcRenderer.invoke(VOICE_PREFS_SET, prefs) as Promise<VoicePrefs>,
 };
 
 const bridge: ApocoBridge = {

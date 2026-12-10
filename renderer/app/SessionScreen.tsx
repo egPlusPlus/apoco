@@ -15,6 +15,7 @@ import {
   type ComposerState,
   type SessionView,
   type Unsent,
+  type Via,
 } from '../../src/shared/sessionIpc';
 import {
   EMPTY_THREAD,
@@ -23,6 +24,7 @@ import {
   visibleMessages,
   type ThreadAction,
 } from '../../src/shared/thread';
+import { withTranscript } from '../../src/shared/voiceMic';
 import { MicButton } from './MicButton';
 import { TutorMarkdown } from './tutorMarkdown';
 
@@ -105,8 +107,8 @@ interface ComposerProps {
   onOpenSettings: () => void;
   /** A reply is streaming: Enter keeps the text and sends nothing (one turn at a time). */
   busy: boolean;
-  /** Sends the text; true when it was stored, so the composer can clear. */
-  onSend: (text: string) => Promise<boolean>;
+  /** Sends the text, typed or spoken; true when it was stored, so the composer can clear. */
+  onSend: (text: string, via: Via) => Promise<boolean>;
   onStop: (() => void) | undefined;
   /**
    * The composer hands over how to put a message a 401 took back into the box. It is called
@@ -153,11 +155,11 @@ function ReplyComposer({
     };
   }, [onRestorer, take, schedule, dispatch]);
 
-  async function send(value: string) {
+  async function send(value: string, via: Via = 'typed') {
     // main clears the stored draft with the send; a pending save must not write it back.
     take();
     dispatch({ type: 'sending', value });
-    const sent = await onSend(value);
+    const sent = await onSend(value, via);
     const next = dispatch({ type: 'sendDone', sent });
     if (!sent) schedule(next.text);
   }
@@ -198,7 +200,18 @@ function ReplyComposer({
             Stop
           </button>
         )}
-        <MicButton onOpenSettings={onOpenSettings} />
+        <MicButton
+          onOpenSettings={onOpenSettings}
+          onTranscript={(said, sendNow) => {
+            // A spoken reply sends after the pause, unless review-first is on or one can't go now.
+            const next = dispatch({
+              type: 'typed',
+              text: withTranscript(current.current.text, said),
+            });
+            if (sendNow && !busy && next.sending === null) void send(next.text, 'voice');
+            else schedule(next.text);
+          }}
+        />
       </div>
       {note !== undefined && (
         <p className="muted small count" data-testid="reply-count">
@@ -278,13 +291,11 @@ function useThread(
   }, [startTurn, respond]);
 
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, via: Via): Promise<boolean> => {
       const bridge = window.apoco;
       if (bridge === undefined) return false;
       try {
-        const r = SessionSendResultSchema.parse(
-          await bridge.sendMessage({ sessionId, text, via: 'typed' }),
-        );
+        const r = SessionSendResultSchema.parse(await bridge.sendMessage({ sessionId, text, via }));
         if (!r.ok) {
           dispatch({ type: 'refused', error: r.error });
           return false;

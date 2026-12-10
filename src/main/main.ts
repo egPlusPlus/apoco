@@ -33,6 +33,7 @@ import { TurnRunner } from './sessions/turns.js';
 import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
 import { inSpan } from './telemetry/tracing.js';
 import { pickModelFile } from './voice/modelDialog.js';
+import { allowPermission } from './mediaPermission.js';
 import { Listener } from './voice/listener.js';
 import { selectTranscriber } from './voice/selectTranscriber.js';
 import { VoiceModels } from './voice/voiceModels.js';
@@ -92,8 +93,9 @@ function serveRenderer(): void {
 }
 
 function lockDown(): void {
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
-    callback(false);
+  // Only the microphone, only for the app's own pages (hold-to-talk); nothing else.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    callback(allowPermission(permission, details));
   });
   // The app never downloads anything (an Alt+click on a link would; chat-06 review).
   const refuseDownloads = (s: Session): void => {
@@ -206,7 +208,7 @@ function wireIpc(c: Core): void {
     sessions: { db: c.db, tracer: c.telemetry.tracer, drafts },
     turns,
     voice: { models: voiceModels, pickFile: pickModelFile },
-    listen: { listener },
+    listen: { listener, db: c.db, tracer: c.telemetry.tracer },
     notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
     usage: { db: c.db, tracer: c.telemetry.tracer },
   });

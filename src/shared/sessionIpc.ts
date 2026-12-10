@@ -211,6 +211,7 @@ export const turnEvents = {
 
 export const MESSAGE_ROLES = ['user', 'tutor'] as const;
 export const VIA = ['typed', 'voice'] as const;
+export type Via = (typeof VIA)[number];
 
 /** A message you send: trimmed, never blank, at most MAX_TURN_TEXT characters. */
 export const TurnTextSchema = z.string().trim().min(1).max(MAX_TURN_TEXT);
