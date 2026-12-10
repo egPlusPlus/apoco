@@ -25,45 +25,73 @@ ROOT=$PWD
 
 docker info >/dev/null 2>&1 || { echo "e2e-linux: Docker isn't running" >&2; exit 1; }
 
-IMAGE=apoco-e2e
-docker build -q -t "$IMAGE" ops/e2e >/dev/null
-IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$IMAGE")
-KEY=$({ cat package-lock.json; echo "$IMAGE_ID"; } | shasum -a 256 | cut -c1-16)
+# Run by the ID just built: another worktree rebuilding the shared tag can't swap it mid-run.
+IMAGE=$(docker build -q -t apoco-e2e ops/e2e)
+KEY=$({ cat package-lock.json; echo "$IMAGE"; } | shasum -a 256 | cut -c1-16)
 VOLUME="apoco-e2e-nm-$KEY"
 
 # Unique per run, so several worktrees can run at once.
 NAME="apoco-e2e-$(basename "$ROOT" | tr -c 'a-zA-Z0-9_.-\n' '-')-$$-$RANDOM"
 OUT=$(mktemp -d)
+JOB=
 cleanup() {
   docker rm -f "$NAME-install" "$NAME" >/dev/null 2>&1 || true
   rm -rf "$OUT"
 }
+# Ctrl-C or TERM: remove the container now (which ends its docker client) and exit 130 / 143.
+# Each step runs in the background and is waited for, because bash runs no trap until a
+# foreground child exits, and a docker client without a TTY doesn't stop the container on INT.
+on_signal() {
+  trap - INT TERM
+  echo "e2e-linux: interrupted, removing the container" >&2
+  cleanup
+  [ -z "$JOB" ] || kill "$JOB" 2>/dev/null || true
+  exit "$1"
+}
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
+# Runs "$@" in the background and waits, so a signal reaches on_signal at once.
+run_step() {
+  "$@" &
+  JOB=$!
+  local status=0
+  wait "$JOB" || status=$?
+  JOB=
+  return "$status"
+}
 
 # No host environment passes through: only what is named here.
 RUN=(docker run -i --rm --init --shm-size=1g --security-opt "seccomp=$ROOT/ops/e2e/seccomp.json")
 
 # Dependencies: npm ci once per lockfile, under a lock inside the volume.
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - package.json package-lock.json |
-  "${RUN[@]}" --name "$NAME-install" -v "$VOLUME:/work/node_modules" "$IMAGE" apoco-e2e-run install
+install_deps() {
+  COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - package.json package-lock.json |
+    "${RUN[@]}" --name "$NAME-install" -v "$VOLUME:/work/node_modules" "$IMAGE" apoco-e2e-run install
+}
+run_step install_deps
 
 existing_files() {
   git ls-files -z --cached --others --exclude-standard |
     while IFS= read -r -d '' f; do [ -e "$f" ] && printf '%s\0' "$f"; done
 }
 
+# Exits with Playwright's code (the container's), or 1 if packing the source failed.
+run_tests() {
+  set +e
+  existing_files | COPYFILE_DISABLE=1 tar --null -T - --no-xattrs --no-mac-metadata -cf - |
+    "${RUN[@]}" --name "$NAME" --network none \
+      -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" \
+      "$IMAGE" apoco-e2e-run test "$@"
+  local codes=("${PIPESTATUS[@]}")
+  [ "${codes[1]}" = 0 ] || { echo "e2e-linux: packing the source failed" >&2; exit 1; }
+  exit "${codes[2]}"
+}
+
 start=$(date +%s)
-set +e
-existing_files | COPYFILE_DISABLE=1 tar --null -T - --no-xattrs --no-mac-metadata -cf - |
-  "${RUN[@]}" --name "$NAME" --network none \
-    -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" \
-    "$IMAGE" apoco-e2e-run test "$@"
-codes=("${PIPESTATUS[@]}")
-set -e
-status=${codes[2]}
-[ "${codes[1]}" = 0 ] || { echo "e2e-linux: packing the source failed" >&2; status=1; }
+status=0
+run_step run_tests "$@" || status=$?
 
 for dir in test-results playwright-report; do
   if [ -d "$OUT/$dir" ]; then

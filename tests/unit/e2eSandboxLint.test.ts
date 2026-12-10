@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 // On Linux, Playwright adds --no-sandbox to Electron unless a launch passes chromiumSandbox: true,
 // so an e2e test that forgets it exercises renderers without Chromium's sandbox. Each fixture in
-// e2e-sandbox/ is one way to launch without it; e2e-sandbox/allowed/ holds what may stay.
+// e2e-sandbox/ is one way to launch without it (or to reach _electron past the check);
+// e2e-sandbox/allowed/ holds what may stay.
 
 const ROOT = join(__dirname, '..', '..');
 const FIXTURES = join(ROOT, 'tests', 'lint-fixtures', 'e2e-sandbox');
@@ -39,9 +40,13 @@ describe('lint refuses e2e launches without the Chromium sandbox', () => {
       'aliasedImport.ts',
       'computedAccess.ts',
       'destructured.ts',
+      'dynamicImport.ts',
+      'namespaceImport.ts',
+      'nestedSandbox.ts',
       'noOption.ts',
       'optionsVariable.ts',
       'sandboxFalse.ts',
+      'spreadOverride.ts',
     ]);
   });
 
