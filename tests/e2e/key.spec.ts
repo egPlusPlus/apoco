@@ -58,6 +58,14 @@ test('saving an accepted key stores it encrypted at 0600 and shows only its last
   expect(bytes.toString('latin1')).not.toContain('sk-ant-');
   expect(statSync(keyFile(dataDir)).mode & 0o777).toBe(0o600);
 
+  // key-03: the app log exists, is owner-only, and never holds the key.
+  const mainLog = join(dataDir, 'logs', 'main.log');
+  const logText = readFileSync(mainLog, 'utf8');
+  expect(logText).toContain('"msg":"app.boot"');
+  expect(logText).not.toContain('sk-ant-');
+  expect(statSync(mainLog).mode & 0o777).toBe(0o600);
+  expect(statSync(join(dataDir, 'logs')).mode & 0o777).toBe(0o700);
+
   const status = await win.evaluate(() =>
     (globalThis as unknown as { apoco: { keyStatus(): Promise<unknown> } }).apoco.keyStatus(),
   );

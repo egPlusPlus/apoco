@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { boot } from '../boot.js';
 import { checkHealth } from '../health.js';
+import { redactText } from '../log/redact.js';
 
 /** Runs the health action once, tagged with smoke.run_id, and prints the run id. */
 async function main(): Promise<void> {
@@ -23,6 +24,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  process.stderr.write(`smoke failed: ${error instanceof Error ? error.message : String(error)}\n`);
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`smoke failed: ${redactText(message)}\n`);
   process.exitCode = 1;
 });
