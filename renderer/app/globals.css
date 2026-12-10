@@ -481,6 +481,46 @@ h1 {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.message {
+  max-width: 42rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.75rem;
+}
+.message.user {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--teal) 12%, var(--selected));
+}
+.message.tutor {
+  align-self: flex-start;
+  background: var(--selected);
+}
+.message-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.message .muted {
+  margin: 0.375rem 0 0;
+}
+.composer-foot .hint {
+  margin: 0;
+}
+.stop,
+.retry {
+  min-height: 2rem;
+  padding: 0 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--grey) 45%, transparent);
+  border-radius: 0.5rem;
+  background: var(--selected);
+}
 /* No transitions exist today; this keeps any later one from ignoring the setting. */
 @media (prefers-reduced-motion: reduce) {
   *,

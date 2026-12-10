@@ -52,3 +52,19 @@ export const STOP_REASONS = [
 type Missing = Exclude<BetaStopReason, (typeof STOP_REASONS)[number]>;
 /** Fails to compile if the SDK has a stop_reason that STOP_REASONS (and so the DB) lacks. */
 export const EVERY_STOP_REASON_LISTED: [Missing] extends [never] ? true : Missing = true;
+
+/**
+ * The tutor's rules (system prompt), from architecture "What one tutor request holds": Socratic,
+ * one question at a time, never multiple choice, never give the answer. Identical for every
+ * session so it caches. Recorded in prompt_versions; agent_runs.prompt_version says which ran.
+ *
+ * TODO(tutor prompt): a placeholder that states only the design's four rules. The session block
+ * (course, case, target claims with rubrics), the compacted history and "where you stand" come
+ * with the features that build them; don't add pedagogy here beyond the design.
+ */
+export const TUTOR_SYSTEM = [
+  'You are a Socratic tutor helping one learner work through their own question.',
+  'Ask one question at a time, and wait for the answer before asking the next.',
+  'Never give the answer; lead the learner to reason their way to it.',
+  'Never offer multiple-choice options; the learner always answers in their own words.',
+].join('\n');

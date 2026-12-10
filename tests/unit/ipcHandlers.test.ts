@@ -7,7 +7,7 @@ import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ip
 import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
-import { sessionChannels } from '../../src/shared/sessionIpc.js';
+import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
 import { usageChannels } from '../../src/shared/usageIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
@@ -39,6 +39,14 @@ function voice(): IpcDeps['voice'] {
     },
     pickFile: () => Promise.resolve(undefined),
   };
+}
+
+/** Turn deps that start nothing; the turn channels' behavior is turnIpc.test.ts's. */
+function turns(): IpcDeps['turns'] {
+  const never = () => {
+    throw new Error('no turn should start here');
+  };
+  return { send: never, respond: never, stop: never, active: () => null };
 }
 
 const OK: KeyStatus = { state: 'ok', last4: 'WXYZ' };
@@ -82,6 +90,7 @@ function setup() {
     // query:usage reads the same scratch database; its behavior is usageIpc.test.ts's.
     sessions: scratch,
     voice: voice(),
+    turns: turns(),
     usage: scratch,
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
@@ -112,10 +121,16 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session and usage channel', () => {
+  it('the contract is every key, session, turn and usage channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
-      [...ALL, ...Object.values(sessionChannels), ...Object.values(usageChannels)].sort(),
+      [
+        ...ALL,
+        ...Object.values(sessionChannels),
+        ...Object.values(turnChannels),
+        ...Object.values(usageChannels),
+      ].sort(),
     );
+    expect(contract.events).toEqual(Object.values(turnEvents));
     expect(SYNC).toEqual([sessionChannels.draftNow]);
   });
 
@@ -182,6 +197,7 @@ describe('registerIpc', () => {
         },
         sessions: scratch,
         voice: voice(),
+        turns: turns(),
         usage: scratch,
       },
     );
