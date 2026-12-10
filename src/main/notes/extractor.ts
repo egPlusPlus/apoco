@@ -45,8 +45,15 @@ export type ExtractionFailure =
   | { readonly kind: 'claude'; readonly error: ClaudeError }
   /** A call whose agent_runs row couldn't be written. */
   | { readonly kind: 'unrecorded' }
-  /** The note needs more calls than maxBatches; none was made. */
-  | { readonly kind: 'too_large'; readonly batches: number };
+  /**
+   * Refused before any call: one passage is bigger than a batch ('passage', batches 0), or
+   * the note needs more calls than maxBatches ('batches').
+   */
+  | {
+      readonly kind: 'too_large';
+      readonly reason: 'passage' | 'batches';
+      readonly batches: number;
+    };
 
 /** All or nothing: a failed batch discards what earlier batches returned. runIds: every call. */
 export type ExtractionResult =
@@ -67,6 +74,14 @@ export interface ExtractionBudget {
 
 /** ~12K input tokens a call; 16 calls covers a note of roughly 750 KB. */
 export const EXTRACTION_BUDGET: ExtractionBudget = { batchChars: 48_000, maxBatches: 16 };
+
+/**
+ * The reply's cap, thinking included. A 48K-character batch is about 12K input tokens; its
+ * concepts, claims and rubrics come to well under half that as JSON, which leaves room for
+ * adaptive thinking at high effort. A reply cut off here is a max_tokens failure (no partial
+ * result); notes-02c tries a hash at most twice.
+ */
+export const EXTRACTOR_MAX_TOKENS = 16_000;
 
 /** Longest fields kept; a longer one is dropped as invalid rather than cut. */
 const LIMITS = { name: 200, summary: 2_000, claim: 1_000, rubric: 2_000 } as const;
@@ -104,16 +119,26 @@ export const ExtractionReply = z.object({
 });
 type Reply = z.infer<typeof ExtractionReply>;
 
-/** How concept names are matched: NFKC, lower case, spaces/hyphens/underscores as one space. */
+/**
+ * How concept names are matched: invisible (default-ignorable) code points removed, NFKC, lower
+ * case, runs of spaces, hyphens and underscores as one space. Locale-specific case pairs (İ/ı,
+ * ß/ss) are not folded, so those names can still arrive as two concepts.
+ */
 export function normaliseConceptName(name: string): string {
   return name
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[\s\-_‐‑‒–—]+/gu, ' ')
     .trim();
 }
 
-const claimKey = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ');
+const claimKey = (text: string) =>
+  text
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\s+/gu, ' ');
 
 /**
  * Asks the extractor for the concepts and claims in a note's passages. Passages go in batches
@@ -177,12 +202,21 @@ async function run(
   signal: AbortSignal | undefined,
 ): Promise<ExtractionResult> {
   const batches = batch(passages, budget.batchChars);
+  if (batches === undefined)
+    return { ok: false, failure: { kind: 'too_large', reason: 'passage', batches: 0 }, runIds: [] };
   if (batches.length > budget.maxBatches)
-    return { ok: false, failure: { kind: 'too_large', batches: batches.length }, runIds: [] };
+    return {
+      ok: false,
+      failure: { kind: 'too_large', reason: 'batches', batches: batches.length },
+      runIds: [],
+    };
 
   const merged = new Merger();
   const runIds: string[] = [];
   for (const items of batches) {
+    // Checked here too: a call started on an aborted signal would still write a run row.
+    if (signal?.aborted === true)
+      return { ok: false, failure: { kind: 'claude', error: { kind: 'aborted' } }, runIds };
     const result = await deps.client.structured(
       { agent: 'extractor', promptVersion: deps.prompt.version },
       {
@@ -190,6 +224,7 @@ async function run(
         messages: [
           { role: 'user', content: JSON.stringify({ passages: items.map((i) => i.sent) }) },
         ],
+        maxTokens: EXTRACTOR_MAX_TOKENS,
         ...(signal === undefined ? {} : { signal }),
       },
       ExtractionReply,
@@ -216,10 +251,10 @@ interface Item {
 }
 
 /**
- * Consecutive passages in groups whose JSON array stays within maxChars; a passage too big
- * for any group goes alone. Refs restart at p1 in every group.
+ * Consecutive passages in groups whose JSON array stays within maxChars, refs restarting at p1
+ * in every group. Undefined if a passage can't fit even alone.
  */
-function batch(passages: readonly PassageForExtraction[], maxChars: number): Item[][] {
+function batch(passages: readonly PassageForExtraction[], maxChars: number): Item[][] | undefined {
   const batches: Item[][] = [];
   let current: Item[] = [];
   let size = 2; // []
@@ -237,6 +272,7 @@ function batch(passages: readonly PassageForExtraction[], maxChars: number): Ite
       item = make(1);
     }
     size += JSON.stringify(item.sent).length + (current.length === 0 ? 0 : 1);
+    if (size > maxChars) return undefined;
     current.push(item);
   }
   if (current.length > 0) batches.push(current);
@@ -262,7 +298,12 @@ class Merger {
       const name = c.name.trim();
       const key = normaliseConceptName(name);
       const summary = c.summary.trim();
-      if (key === '' || name.length > LIMITS.name || summary.length > LIMITS.summary) {
+      if (
+        key === '' ||
+        name.length > LIMITS.name ||
+        summary === '' ||
+        summary.length > LIMITS.summary
+      ) {
         this.droppedConcepts++;
         this.droppedClaims += c.claims.length;
         continue;

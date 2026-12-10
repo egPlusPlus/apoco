@@ -5,6 +5,7 @@ import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import { ApiKey } from '../../src/main/key/apiKey.js';
 import {
+  EXTRACTOR_MAX_TOKENS,
   extractConcepts,
   extractorPrompt,
   normaliseConceptName,
@@ -12,7 +13,13 @@ import {
   type PassageForExtraction,
 } from '../../src/main/notes/extractor.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
-import { apiError, fakeTransport, streamed, type Respond } from './helpers/fakeAnthropic.js';
+import {
+  apiError,
+  fakeTransport,
+  hanging,
+  streamed,
+  type Respond,
+} from './helpers/fakeAnthropic.js';
 
 // A fake transport stands in for Anthropic and the key is fake (AGENTS.md): nothing here
 // reaches the network or spends tokens.
@@ -49,12 +56,15 @@ function setup(responses: Respond[]) {
     maxRetries: 0,
   });
   const tracer = telemetry.tracer;
-  const run = (passages: readonly PassageForExtraction[], budget?: Partial<ExtractionBudget>) =>
-    extractConcepts(
-      { client, tracer, prompt: extractorPrompt(db) },
-      passages,
-      budget === undefined ? {} : { budget },
-    );
+  const run = (
+    passages: readonly PassageForExtraction[],
+    budget?: Partial<ExtractionBudget>,
+    signal?: AbortSignal,
+  ) =>
+    extractConcepts({ client, tracer, prompt: extractorPrompt(db) }, passages, {
+      ...(budget === undefined ? {} : { budget }),
+      ...(signal === undefined ? {} : { signal }),
+    });
   return { db, seen: transport.seen, run };
 }
 
@@ -83,6 +93,15 @@ function sentPassages(body: Record<string, unknown>) {
   const { messages } = SeenBody.parse(body);
   return Sent.parse(JSON.parse(messages[0]?.content ?? '')).passages;
 }
+
+/** What a batch of these passages costs against batchChars: the JSON array the model sees. */
+const arrayChars = (list: readonly PassageForExtraction[]) =>
+  JSON.stringify(
+    list.map((p, i) => ({ ref: `p${String(i + 1)}`, heading: p.heading, text: p.text })),
+  ).length;
+/** A budget each passage fits alone, but no two together. */
+const onePerBatch = (list: readonly PassageForExtraction[]) =>
+  Math.max(...list.map((p) => arrayChars([p])));
 
 const count = (db: Db, table: string) =>
   z.object({ n: z.number() }).parse(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).n;
@@ -158,6 +177,7 @@ describe('extractConcepts', () => {
     expect(body).toMatchObject({
       system: EXTRACTOR_SYSTEM,
       stream: true,
+      max_tokens: EXTRACTOR_MAX_TOKENS,
       output_config: { effort: 'high', format: { type: 'json_schema' } },
     });
     expect(sentPassages(body)).toEqual(
@@ -229,6 +249,7 @@ describe('extractConcepts', () => {
           { name: '  ', summary: 's', claims: [claim('nameless', ['p1'])] },
           { name: 'Empty', summary: 's', claims: [] },
           { name: 'Wordy', summary: 's'.repeat(2_001), claims: [claim('wordy', ['p1'])] },
+          { name: 'Unsummed', summary: ' \n ', claims: [claim('no summary', ['p1'])] },
           { name: 'n'.repeat(201), summary: 's', claims: [claim('long name', ['p1'])] },
         ],
       }),
@@ -250,7 +271,7 @@ describe('extractConcepts', () => {
         ],
       },
     ]);
-    expect(result.counts).toMatchObject({ claims: 1, droppedClaims: 6, droppedConcepts: 4 });
+    expect(result.counts).toMatchObject({ claims: 1, droppedClaims: 7, droppedConcepts: 5 });
   });
 
   it.each([
@@ -358,8 +379,7 @@ describe('extractConcepts', () => {
       streamed(['not json']),
       reply({ concepts: [] }),
     ]);
-    // Each passage is over this budget, so each is a batch of its own.
-    const result = await run(many, { batchChars: 150 });
+    const result = await run(many, { batchChars: onePerBatch(many) });
     expect(result).toMatchObject({
       ok: false,
       failure: { kind: 'claude', error: { kind: 'parse' } },
@@ -370,10 +390,104 @@ describe('extractConcepts', () => {
 
   it('refuses a note that would need more calls than the budget allows, before any call', async () => {
     const { db, seen, run } = setup([]);
-    const result = await run(PASSAGES, { batchChars: 100, maxBatches: 2 });
-    expect(result).toEqual({ ok: false, failure: { kind: 'too_large', batches: 3 }, runIds: [] });
+    const result = await run(PASSAGES, { batchChars: onePerBatch(PASSAGES), maxBatches: 2 });
+    expect(result).toEqual({
+      ok: false,
+      failure: { kind: 'too_large', reason: 'batches', batches: 3 },
+      runIds: [],
+    });
     expect(seen).toHaveLength(0);
     expect(count(db, 'agent_runs')).toBe(0);
+  });
+
+  it('refuses a passage bigger than one batch, before any call', async () => {
+    const { db, seen, run } = setup([]);
+    const result = await run(PASSAGES, { batchChars: onePerBatch(PASSAGES) - 1 });
+    expect(result).toEqual({
+      ok: false,
+      failure: { kind: 'too_large', reason: 'passage', batches: 0 },
+      runIds: [],
+    });
+    expect(seen).toHaveLength(0);
+    expect(count(db, 'agent_runs')).toBe(0);
+  });
+
+  it('fills a batch exactly up to the budget, and not one character past it', async () => {
+    const empty = () => reply({ concepts: [] });
+    const exact = setup([empty(), empty()]);
+    await exact.run(PASSAGES, { batchChars: arrayChars(PASSAGES) });
+    expect(exact.seen).toHaveLength(1);
+    const over = setup([empty(), empty()]);
+    await over.run(PASSAGES, { batchChars: arrayChars(PASSAGES) - 1 });
+    expect(over.seen.map((x) => sentPassages(x.body).length)).toEqual([2, 1]);
+  });
+
+  it('counts a concept as dropped only if no batch gave it a claim', async () => {
+    const { run } = setup([
+      reply({ concepts: [{ name: 'Kept', summary: 's', claims: [claim('k', ['p1'])] }] }),
+      reply({
+        concepts: [
+          { name: 'kept', summary: 's', claims: [claim('bad ref', ['p5'])] },
+          { name: 'Lost', summary: 's', claims: [claim('bad ref too', ['p5'])] },
+        ],
+      }),
+      reply({ concepts: [] }),
+    ]);
+    const result = await run(PASSAGES, { batchChars: onePerBatch(PASSAGES) });
+    if (!result.ok) throw new Error('expected ok');
+    expect(result.concepts.map((c) => c.name)).toEqual(['Kept']);
+    expect(result.counts).toMatchObject({
+      batches: 3,
+      concepts: 1,
+      droppedConcepts: 1,
+      droppedClaims: 2,
+      droppedRefs: 2,
+    });
+  });
+
+  it('aborts mid-batch: the stream stops, no further call, a typed aborted failure', async () => {
+    const controller = new AbortController();
+    const { db, seen, run } = setup([
+      hanging(['{"conc'], () => {
+        controller.abort();
+      }),
+      reply({ concepts: [] }),
+    ]);
+    const result = await run(PASSAGES, { batchChars: onePerBatch(PASSAGES) }, controller.signal);
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { kind: 'claude', error: { kind: 'aborted' } },
+    });
+    expect(seen).toHaveLength(1);
+    expect(count(db, 'agent_runs')).toBe(1);
+    expect(result.runIds).toHaveLength(1);
+  });
+
+  it('makes no call, and writes no run, once the signal has fired between batches', async () => {
+    const controller = new AbortController();
+    const first = reply({ concepts: [{ name: 'A', summary: 's', claims: [claim('a', ['p1'])] }] });
+    const { db, seen, run } = setup([
+      (init) => {
+        controller.abort();
+        return first(init);
+      },
+      reply({ concepts: [] }),
+    ]);
+    const result = await run(PASSAGES, { batchChars: onePerBatch(PASSAGES) }, controller.signal);
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { kind: 'claude', error: { kind: 'aborted' } },
+    });
+    expect(seen).toHaveLength(1);
+    expect(count(db, 'agent_runs')).toBe(1);
+
+    const already = setup([]);
+    expect(await already.run(PASSAGES, undefined, AbortSignal.abort())).toEqual({
+      ok: false,
+      failure: { kind: 'claude', error: { kind: 'aborted' } },
+      runIds: [],
+    });
+    expect(count(already.db, 'agent_runs')).toBe(0);
   });
 
   it('makes no call for a note with no passages', async () => {
@@ -461,6 +575,10 @@ describe('normaliseConceptName', () => {
     ['ＬＲＵ', 'lru'],
     ['Café', 'café'],
     ['---', ''],
+    ['cache\u200Baside', 'cacheaside'],
+    ['cache\u200B-\u200Daside', 'cache aside'],
+    ['\uFEFFcache\u00ADaside\u2060', 'cacheaside'],
+    ['ca\u034Fche', 'cache'],
   ])('%j → %j', (name, key) => {
     expect(normaliseConceptName(name)).toBe(key);
   });
