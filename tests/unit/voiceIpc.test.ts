@@ -1,9 +1,9 @@
-import type { IpcMainInvokeEvent } from 'electron';
 import { describe, expect, it } from 'vitest';
-import { channels, type VoiceKind, type VoicePickResult } from '../../src/shared/ipc.js';
+import type { IpcSenderEvent } from '../../src/main/ipcGuard.js';
+import { channels, contract, type VoiceKind, type VoicePickResult } from '../../src/shared/ipc.js';
 import { registerVoiceIpc, type VoiceModelStore } from '../../src/main/voice/voiceIpc.js';
 
-type Listener = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown;
+type Listener = (event: IpcSenderEvent, ...args: unknown[]) => Promise<unknown>;
 
 function setup(opts: { picked?: string | undefined; addResult?: VoicePickResult } = {}) {
   const handlers = new Map<string, Listener>();
@@ -24,6 +24,9 @@ function setup(opts: { picked?: string | undefined; addResult?: VoicePickResult 
         expect(handlers.has(channel)).toBe(false);
         handlers.set(channel, listener);
       },
+      on: () => {
+        throw new Error('voice has no sync channels');
+      },
     },
     {
       models,
@@ -36,9 +39,7 @@ function setup(opts: { picked?: string | undefined; addResult?: VoicePickResult 
   const call = (channel: string, url: string | undefined, ...args: unknown[]) => {
     const listener = handlers.get(channel);
     if (listener === undefined) throw new Error(`no handler for ${channel}`);
-    const event = {
-      senderFrame: url === undefined ? null : { url },
-    } as unknown as IpcMainInvokeEvent;
+    const event: IpcSenderEvent = { senderFrame: url === undefined ? null : { url } };
     return Promise.resolve().then(() => listener(event, ...args));
   };
   return { handlers, picks, adds, call };
@@ -73,9 +74,13 @@ describe('voice IPC', () => {
     ['an unknown kind', { kind: 'espeak' }],
     ['a path from the window', { kind: 'whisper', path: '/etc/passwd' }],
     ['a bare string', 'whisper'],
-  ])('answers malformed to %s, without opening a dialog', async (_label, payload) => {
+    ['a second argument', { kind: 'whisper' }, '/etc/passwd'],
+  ])('answers malformed to %s, without opening a dialog', async (_label, ...payload) => {
     const { call, picks, adds } = setup();
-    expect(await call(channels.voicePick, APP, payload)).toEqual({ ok: false, error: 'malformed' });
+    expect(await call(channels.voicePick, APP, ...payload)).toEqual({
+      ok: false,
+      error: 'malformed',
+    });
     expect(picks).toEqual([]);
     expect(adds).toEqual([]);
   });
@@ -108,8 +113,15 @@ describe('voice IPC', () => {
     await expect(call(channels.voicePick, APP, { kind: 'whisper' })).rejects.toThrow();
   });
 
-  it('answers status to the app window', async () => {
+  it('answers status to the app window, and refuses status with a payload', async () => {
     const { call } = setup();
     expect(await call(channels.voiceStatus, APP)).toEqual({ whisper: null, piper: null });
+    await expect(call(channels.voiceStatus, APP, { kind: 'whisper' })).rejects.toThrow();
+  });
+
+  it('is in the IPC contract, so the runtime surface check accepts it', () => {
+    expect(contract.invoke).toEqual(
+      expect.arrayContaining([channels.voiceStatus, channels.voicePick]),
+    );
   });
 });

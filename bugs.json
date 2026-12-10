@@ -50,5 +50,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-005",
+    "title": "A voice model missing at launch stays 'missing' for the whole run after the file comes back",
+    "expected": "When the file reappears (drive remounted, renamed back), the next status check sees it",
+    "saw": "verdicts caches 'missing' per row id (voiceModels.ts checkOnce/stateOf); status stays missing until re-add or restart",
+    "repro": "Store a model, move it away, launch, move it back, call verify()/status again",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]

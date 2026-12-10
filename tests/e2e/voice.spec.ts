@@ -20,13 +20,39 @@ test.afterEach(async () => {
   for (const app of opened.splice(0)) await app.close();
 });
 
+// Home sits behind the key gate (key-02), so a fake key is saved first with the scripted
+// verifier and the real keyring, as in key.spec.ts. Nothing reaches Anthropic.
+const KEY = 'sk-ant-fake-e2e-0123456789-abcdefghij-WXYZ';
+const REAL_KEYRING = join(__dirname, 'real-keyring.cjs');
+
+interface KeyBridge {
+  keyStatus(): Promise<{ state: string }>;
+  setKey(key: string): Promise<{ ok: boolean }>;
+}
+
 async function launch(dataDir: string, screen: 'Settings' | 'Home' = 'Settings') {
   const app = await electron.launch({
-    args: ['.'],
-    env: { ...process.env, APOCO_DATA_DIR: dataDir, APOCO_ENV: 'ci' },
+    args: ['-r', REAL_KEYRING, '.'],
+    env: {
+      ...process.env,
+      APOCO_DATA_DIR: dataDir,
+      APOCO_ENV: 'ci',
+      APOCO_TEST_KEY_VERIFIER: 'accept',
+    },
   });
   opened.push(app);
   const win = await app.firstWindow();
+  const status = await win.evaluate(() =>
+    (globalThis as unknown as { apoco: KeyBridge }).apoco.keyStatus(),
+  );
+  if (status.state !== 'ok') {
+    const saved = await win.evaluate(
+      (key) => (globalThis as unknown as { apoco: KeyBridge }).apoco.setKey(key),
+      KEY,
+    );
+    expect(saved.ok).toBe(true);
+    await win.reload();
+  }
   await go(win, screen);
   return { app, win };
 }

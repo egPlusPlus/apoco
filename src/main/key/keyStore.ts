@@ -13,7 +13,14 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { KeySaveError, KeySetResult, KeyStatus } from '../../shared/ipc.js';
+import type {
+  KeyRemoveResult,
+  KeySaveError,
+  KeySetResult,
+  KeyStatus,
+  KeyTestError,
+  KeyTestResult,
+} from '../../shared/ipc.js';
 import type { Db } from '../db/db.js';
 import { inSpan } from '../telemetry/tracing.js';
 import { ApiKey } from './apiKey.js';
@@ -40,6 +47,12 @@ export interface KeyStoreDeps {
   readonly encryptor: Encryptor;
   readonly verifier: KeyVerifier;
   readonly tracer: Tracer;
+  /**
+   * Runs first when the key is removed: cancels in-flight Claude requests and drops main's
+   * in-memory copy of the key. main doesn't hold a ClaudeClient yet, so it passes a no-op;
+   * whatever creates one must hook in here.
+   */
+  readonly forgetKey: () => void;
 }
 
 export function keyFile(dir: string): string {
@@ -61,30 +74,117 @@ function saveError(outcome: Exclude<VerifyOutcome, 'ok'>): KeySaveError {
   }
 }
 
+/** What reading the saved key found. */
+type Read =
+  | { kind: 'ok'; key: ApiKey }
+  | { kind: 'none' } // no key file
+  | { kind: 'bad' } // permanent: not ciphertext this Mac can open, or not a key inside
+  | { kind: 'unavailable' }; // transient: the OS can't decrypt right now (locked Keychain, say)
+
 /**
  * The Claude API key on disk. save() checks, verifies, encrypts and writes it; status() is
  * all the window may learn. Nothing here returns or logs the key.
  */
 export class KeyStore {
-  /** The tail of the save queue. Never rejects. */
+  /** The tail of the queue that every operation runs on. Never rejects. */
   private queue: Promise<unknown> = Promise.resolve();
+  /**
+   * Set when the saved key is no good for good: Anthropic rejected it, or the file can't be
+   * decrypted into a key while encryption works. Cleared by a good save, a good test or a
+   * removal. Kept in memory only: after a restart status() reads the file again.
+   */
+  private invalid = false;
+  /** The last read failed only because the OS couldn't decrypt then. Not kept: retried. */
+  private unavailable = false;
+  /** The current file has been decrypted into a key, so status() needn't read it again. */
+  private readable = false;
 
   constructor(private readonly deps: KeyStoreDeps) {}
 
-  status(): KeyStatus {
+  /**
+   * All the window may learn. The first call after launch (and after a transient failure)
+   * decrypts the file once, so a key this Mac can't use says invalid instead of ok.
+   */
+  status(): Promise<KeyStatus> {
+    return this.enqueue(async () => {
+      // A permanent failure isn't retried; a transient one (unavailable) is.
+      if (this.fileStatus().state !== 'missing' && !this.readable && !this.invalid) {
+        await this.read();
+      }
+      return this.fileStatus();
+    });
+  }
+
+  /** The status from disk and memory alone, for code already on the queue. */
+  private fileStatus(): KeyStatus {
     const last4 = this.readLast4();
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
     if (!existsSync(keyFile(this.deps.dir)) || last4 === undefined) return { state: 'missing' };
-    return { state: 'ok', last4 };
+    return { state: this.invalid || this.unavailable ? 'invalid' : 'ok', last4 };
   }
 
-  /** The saved key, decrypted, for main's Claude client. Never for the window. */
-  async load(): Promise<ApiKey | undefined> {
+  /** Runs work after everything asked for earlier, so no two operations ever overlap. */
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work, work);
+    this.queue = result.catch(() => undefined);
+    return result;
+  }
+
+  /**
+   * The saved key, decrypted, for main's Claude client. Never for the window. Undefined when
+   * there is none or it can't be decrypted; see read() for what that does to the status. On
+   * the queue, so a failed read of an old file can't land after a newer key is saved.
+   */
+  load(): Promise<ApiKey | undefined> {
+    return this.enqueue(async () => {
+      const read = await this.read();
+      return read.kind === 'ok' ? read.key : undefined;
+    });
+  }
+
+  /**
+   * Decrypts the key file. A failure while the OS says encryption works is permanent (the
+   * file is not this Mac's ciphertext, or holds no key) and marks the key invalid; a failure
+   * while it doesn't is transient and is tried again next time. Only call on the queue.
+   */
+  private async read(): Promise<Read> {
     const file = keyFile(this.deps.dir);
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
-    if (!existsSync(file)) return undefined;
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
-    return ApiKey.parse(await this.deps.encryptor.decrypt(readFileSync(file)));
+    if (!existsSync(file)) return { kind: 'none' };
+    let text: string | undefined;
+    try {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
+      text = await this.deps.encryptor.decrypt(readFileSync(file));
+    } catch {
+      text = undefined;
+    }
+    if (text === undefined && !(await this.encryptionWorks())) {
+      this.unavailable = true;
+      return { kind: 'unavailable' };
+    }
+    this.unavailable = false;
+    const key = text === undefined ? undefined : ApiKey.parse(text);
+    if (key === undefined) {
+      this.invalid = true;
+      return { kind: 'bad' };
+    }
+    this.readable = true;
+    return { kind: 'ok', key };
+  }
+
+  private async encryptionWorks(): Promise<boolean> {
+    try {
+      return await this.deps.encryptor.isAvailable();
+    } catch {
+      return false;
+    }
+  }
+
+  /** After a good save or a removal: nothing known against the (new or absent) file. */
+  private reset(readable: boolean): void {
+    this.invalid = false;
+    this.unavailable = false;
+    this.readable = readable;
   }
 
   /**
@@ -93,15 +193,86 @@ export class KeyStore {
    * for, so a slow check of an older key can't land after a newer one.
    */
   save(raw: unknown): Promise<KeySetResult> {
-    const run = () =>
+    return this.enqueue(() =>
       inSpan(this.deps.tracer, 'key.set', async (span) => {
         const result = await this.trySave(raw);
         span.setAttribute('key.set.outcome', result.ok ? 'ok' : result.error);
         return result;
-      });
-    const result = this.queue.then(run, run);
-    this.queue = result.catch(() => undefined);
-    return result;
+      }),
+    );
+  }
+
+  /** Asks Anthropic whether the saved key still works. A 401 marks it invalid. */
+  test(): Promise<KeyTestResult> {
+    return this.enqueue(() =>
+      inSpan(this.deps.tracer, 'key.test', async (span) => {
+        const result = await this.tryTest();
+        span.setAttribute('key.test.outcome', result.ok ? 'ok' : result.error);
+        return result;
+      }),
+    );
+  }
+
+  private async tryTest(): Promise<KeyTestResult> {
+    const fail = (error: KeyTestError): KeyTestResult => ({
+      ok: false,
+      error,
+      status: this.fileStatus(),
+    });
+    if (this.fileStatus().state === 'missing') return fail('missing');
+    const read = await this.read();
+    switch (read.kind) {
+      case 'none':
+        return fail('missing');
+      case 'bad':
+        return fail('unreadable');
+      case 'unavailable':
+        return fail('encryption-unavailable');
+      case 'ok':
+        break;
+    }
+
+    const outcome = await this.verify(read.key);
+    if (outcome === 'ok') this.invalid = false;
+    if (outcome === 'rejected') this.invalid = true;
+    return outcome === 'ok' ? { ok: true, status: this.fileStatus() } : fail(outcome);
+  }
+
+  /**
+   * Deletes the saved key: forgetKey() first, then any temp and backup files, then last4 and
+   * the key file together. Removing when there is no key succeeds. On failure the result says
+   * so, with the status as it now stands; status() needs both the file and last4, so it can
+   * never say ok once the file is gone.
+   */
+  remove(): Promise<KeyRemoveResult> {
+    return this.enqueue(() =>
+      inSpan(this.deps.tracer, 'key.remove', (span) => {
+        const result = this.tryRemove();
+        span.setAttribute('key.remove.outcome', result.ok ? 'ok' : result.error);
+        return Promise.resolve(result);
+      }),
+    );
+  }
+
+  private tryRemove(): KeyRemoveResult {
+    this.deps.forgetKey();
+    const secrets = join(this.deps.dir, 'secrets');
+    const target = keyFile(this.deps.dir);
+    /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */
+    try {
+      if (existsSync(secrets)) removeLeftovers(secrets);
+      // The row goes first and the file inside the same transaction: if the delete fails the
+      // row comes back, so status() never says missing while the key is still on disk.
+      this.deps.db.transaction(() => {
+        this.deps.db.prepare('DELETE FROM settings WHERE key = ?').run(LAST4_SETTING);
+        rmSync(target, { force: true });
+      })();
+    } catch {
+      return { ok: false, error: 'storage-failed', status: this.fileStatus() };
+    }
+    /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
+    this.reset(false);
+    return { ok: true, status: { state: 'missing' } };
   }
 
   private async trySave(raw: unknown): Promise<KeySetResult> {
@@ -119,7 +290,8 @@ export class KeyStore {
     } catch {
       return { ok: false, error: 'storage-failed' };
     }
-    return { ok: true, status: this.status() };
+    this.reset(true);
+    return { ok: true, status: this.fileStatus() };
   }
 
   private verify(key: ApiKey): Promise<VerifyOutcome> {
@@ -198,7 +370,7 @@ function tempName(dir: string, ext: Scratch): string {
   return join(dir, scratchFileName(randomBytes(6).toString('hex'), ext));
 }
 
-/** Deletes temp and backup files a crashed save left behind. Saves are serialized, so none is live. */
+/** Deletes temp and backup files a crashed save left behind. Saves are queued, so none is live. */
 function removeLeftovers(dir: string): void {
   /* eslint-disable security/detect-non-literal-fs-filename -- names under the app's data folder, matched by SCRATCH_NAME */
   for (const name of readdirSync(dir)) {

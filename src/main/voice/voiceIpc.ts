@@ -1,6 +1,7 @@
-import type { IpcMainInvokeEvent } from 'electron';
+import { z } from 'zod';
 import {
   channels,
+  NoPayloadSchema,
   VoicePickRequestSchema,
   VoicePickResultSchema,
   VoiceStatusSchema,
@@ -8,15 +9,7 @@ import {
   type VoicePickResult,
   type VoiceStatus,
 } from '../../shared/ipc.js';
-import { isAppSender } from '../ipcSender.js';
-
-/** ipcMain's handle(), passed in so this file never imports ipcMain itself. */
-export interface InvokeRegistrar {
-  handle(
-    channel: string,
-    listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown,
-  ): void;
-}
+import { guarded, type IpcLike } from '../ipcGuard.js';
 
 export interface VoiceModelStore {
   status(): VoiceStatus;
@@ -26,28 +19,31 @@ export interface VoiceModelStore {
 export interface VoiceIpcDeps {
   readonly models: VoiceModelStore;
   /** Shows main's native open dialog; undefined when it is closed without a choice. */
-  readonly pickFile: (kind: VoiceKind, event: IpcMainInvokeEvent) => Promise<string | undefined>;
+  readonly pickFile: (kind: VoiceKind) => Promise<string | undefined>;
 }
 
-function assertFromApp(event: IpcMainInvokeEvent): void {
-  if (!isAppSender(event.senderFrame?.url)) throw new Error('unknown sender');
-}
+/** No arguments, or one undefined (what invoke(channel, undefined) sends). */
+const NO_ARGS = z.tuple([NoPayloadSchema.optional()]);
 
 /**
- * voice:status and voice:model:pick. The window only names a kind; the path comes from main's
- * own file dialog, so the window can't make main read an arbitrary file.
+ * voice:status and voice:model:pick, each behind registerIpc's guard (src/main/ipcGuard.ts).
+ * The window only names a kind; the path comes from main's own file dialog, so the window
+ * can't make main read an arbitrary file. registerIpc calls this; nothing else does.
  */
-export function registerVoiceIpc(ipc: InvokeRegistrar, deps: VoiceIpcDeps): void {
-  ipc.handle(channels.voiceStatus, (event) => {
-    assertFromApp(event);
-    return VoiceStatusSchema.parse(deps.models.status());
+export function registerVoiceIpc(ipc: IpcLike, deps: VoiceIpcDeps): void {
+  guarded(ipc, channels.voiceStatus, {
+    args: NO_ARGS,
+    result: VoiceStatusSchema,
+    run: () => deps.models.status(),
   });
-  ipc.handle(channels.voicePick, async (event, payload) => {
-    assertFromApp(event);
-    const request = VoicePickRequestSchema.safeParse(payload);
-    if (!request.success) return VoicePickResultSchema.parse({ ok: false, error: 'malformed' });
-    const path = await deps.pickFile(request.data.kind, event);
-    if (path === undefined) return VoicePickResultSchema.parse({ ok: false, error: 'canceled' });
-    return VoicePickResultSchema.parse(await deps.models.add(request.data.kind, path));
+  guarded(ipc, channels.voicePick, {
+    args: z.tuple([VoicePickRequestSchema]),
+    result: VoicePickResultSchema,
+    refused: { ok: false, error: 'malformed' },
+    run: async (_span, request) => {
+      const path = await deps.pickFile(request.kind);
+      if (path === undefined) return { ok: false, error: 'canceled' };
+      return deps.models.add(request.kind, path);
+    },
   });
 }

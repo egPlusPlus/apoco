@@ -1,33 +1,17 @@
-import {
-  app,
-  BrowserWindow,
-  ipcMain,
-  net,
-  protocol,
-  safeStorage,
-  session,
-  shell,
-  type IpcMainInvokeEvent,
-} from 'electron';
+import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  channels,
-  HealthReportSchema,
-  KeySetRequestSchema,
-  KeySetResultSchema,
-  KeyStatusSchema,
-} from '../shared/ipc.js';
+import { channels } from '../shared/ipc.js';
 import { boot, openLog, type Core } from './boot.js';
 import { checkHealth } from './health.js';
+import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
+import { enforceIpcSurface, type Registered } from './ipcSurface.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
-import { registerSessionIpc } from './sessions/sessionIpc.js';
 import { dataDir } from './paths.js';
 import { pickModelFile } from './voice/modelDialog.js';
-import { registerVoiceIpc } from './voice/voiceIpc.js';
 import { VoiceModels } from './voice/voiceModels.js';
 
 const SCHEME = 'app';
@@ -48,6 +32,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let core: Core | undefined;
+/** What registerIpc registered; the runtime surface check compares against it. */
+let registered: Registered | undefined;
 const log = openLog();
 
 function rendererRoot(): string {
@@ -76,6 +62,9 @@ function lockDown(): void {
     callback(false);
   });
   app.on('web-contents-created', (_event, contents) => {
+    // After whatever code created it has run, its IPC surface must still be empty.
+    setImmediate(checkIpcSurface);
+    contents.on('did-frame-finish-load', checkIpcSurface);
     contents.on('will-navigate', (event, url) => {
       if (!isAppSender(url)) event.preventDefault();
     });
@@ -86,42 +75,45 @@ function lockDown(): void {
   });
 }
 
-function assertFromApp(event: IpcMainInvokeEvent): void {
-  if (!isAppSender(event.senderFrame?.url)) throw new Error('unknown sender');
+/**
+ * Refuses to run with an IPC surface other than the contract: logs and quits, in every env.
+ * Runs after startup and as webContents and frames appear. If the surface can't even be read,
+ * that counts as a problem too.
+ */
+function checkIpcSurface(): void {
+  if (core === undefined || registered === undefined) return;
+  let problems: string[];
+  try {
+    problems = ipcSurfaceNow(registered);
+  } catch {
+    problems = ['the IPC surface could not be read'];
+  }
+  enforceIpcSurface(problems, log, (code) => {
+    app.exit(code);
+  });
 }
 
-function registerIpc(c: Core): void {
-  ipcMain.handle(channels.health, async (event) => {
-    assertFromApp(event);
-    const report = await checkHealth(c.db, c.telemetry.tracer, app.getVersion(), {
-      'ipc.channel': channels.health,
-    });
-    return HealthReportSchema.parse(report);
-  });
-
+/** Every IPC handler, each behind the sender and payload guard in ipcHandlers.ts. */
+function wireIpc(c: Core): void {
   const keys = new KeyStore({
     dir: dataDir(c.env),
     db: c.db,
     encryptor: safeStorageEncryptor(safeStorage, process.platform),
     verifier: selectVerifier(c.env, app),
     tracer: c.telemetry.tracer,
+    // main doesn't create a ClaudeClient (src/main/claude) yet. When it holds one, abort its
+    // in-flight requests and drop it here, so the removed key leaves memory too.
+    forgetKey: () => undefined,
   });
-  ipcMain.handle(channels.keyStatus, (event) => {
-    assertFromApp(event);
-    return KeyStatusSchema.parse(keys.status());
-  });
-  ipcMain.handle(channels.keySet, async (event, payload: unknown) => {
-    assertFromApp(event);
-    const text = KeySetRequestSchema.safeParse(payload);
-    const result = text.success
-      ? await keys.save(text.data)
-      : ({ ok: false, error: 'malformed' } as const);
-    return KeySetResultSchema.parse(result);
-  });
-
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
-  registerVoiceIpc(ipcMain, { models: voiceModels, pickFile: pickModelFile });
-  // Re-check stored models in the background; status() says 'checking' until it's done.
+  registered = wireIpcMain({
+    health: () =>
+      checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
+    keys,
+    sessions: { db: c.db, tracer: c.telemetry.tracer },
+    voice: { models: voiceModels, pickFile: pickModelFile },
+  });
+  // Re-check stored models in the background; voice:status says 'checking' until it's done.
   void voiceModels.verify();
 }
 
@@ -149,9 +141,9 @@ app
     core = await boot();
     log.info('app.boot', { version: app.getVersion(), env: core.env.APOCO_ENV });
     serveRenderer();
-    registerIpc(core);
-    registerSessionIpc(ipcMain, { db: core.db, tracer: core.telemetry.tracer });
+    wireIpc(core);
     createWindow();
+    checkIpcSurface();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });

@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, type IpcMainInvokeEvent, type OpenDialogOptions } from 'electron';
+import { BrowserWindow, dialog, type OpenDialogOptions } from 'electron';
 import type { VoiceKind } from '../../shared/ipc.js';
 
 function options(kind: VoiceKind): OpenDialogOptions {
@@ -22,14 +22,11 @@ function options(kind: VoiceKind): OpenDialogOptions {
 }
 
 /**
- * main's native open dialog, attached to the asking window. The filter is a convenience: the
- * file's bytes are checked after, whatever its name.
+ * main's native open dialog, attached to the focused window (the one whose button was just
+ * clicked). The filter is a convenience: the file's bytes are checked after, whatever its name.
  */
-export async function pickModelFile(
-  kind: VoiceKind,
-  event: IpcMainInvokeEvent,
-): Promise<string | undefined> {
-  const win = BrowserWindow.fromWebContents(event.sender);
+export async function pickModelFile(kind: VoiceKind): Promise<string | undefined> {
+  const win = BrowserWindow.getFocusedWindow();
   const opts = options(kind);
   const result =
     win === null ? await dialog.showOpenDialog(opts) : await dialog.showOpenDialog(win, opts);

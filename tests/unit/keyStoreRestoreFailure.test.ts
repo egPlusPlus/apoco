@@ -60,6 +60,7 @@ function setup(): { dir: string; db: Db; store: KeyStore } {
     encryptor,
     verifier: { verify: () => Promise.resolve('ok') },
     tracer: telemetry.tracer,
+    forgetKey: () => undefined,
   });
   return { dir, db, store };
 }
@@ -81,7 +82,7 @@ describe('KeyStore.save when both the commit and the restore fail', () => {
     fail.restore = true;
 
     expect(await store.save(KEY_B)).toEqual({ ok: false, error: 'storage-failed' });
-    expect(store.status()).toEqual({ state: 'missing' });
+    expect(await store.status()).toEqual({ state: 'missing' });
     expect(await store.load()).toBeUndefined();
     expect(readdirSync(join(dir, 'secrets'))).toEqual([]);
     expect(keyFile(dir)).toBe(join(dir, 'secrets', 'anthropic.key'));
@@ -107,7 +108,7 @@ describe.each(['ENOTSUP', 'EPERM'])('KeyStore.save where hard links fail (%s)', 
     failAtCommit(db);
 
     expect(await store.save(KEY_B)).toEqual({ ok: false, error: 'storage-failed' });
-    expect(store.status()).toEqual({ state: 'ok', last4: 'AAAA' });
+    expect(await store.status()).toEqual({ state: 'ok', last4: 'AAAA' });
     expect(decode(readFileSync(keyFile(dir)))).toBe(KEY_A);
     expect(statSync(keyFile(dir)).mode & 0o777).toBe(0o600);
     expect(readdirSync(join(dir, 'secrets'))).toEqual(['anthropic.key']);

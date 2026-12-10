@@ -16,6 +16,30 @@ const NO_KEY_REVEAL = {
   message: 'ApiKey.reveal() is only for src/main/key/. Pass the ApiKey, never its text.',
 };
 
+// IPC handlers are registered only through registerIpc (src/main/ipcHandlers.ts), whose guard
+// checks the sender and payload. Only src/main/ipcMainWiring.ts may import ipcMain, and only to
+// hand it over; these selectors catch the other ways to reach it (namespace or dynamic import,
+// destructuring, computed access) and webContents.ipc, a second registry with the same API.
+// tests/unit/ipcLint.test.ts lints bypass samples in tests/lint-fixtures/ipc-bypass against them.
+// Deliberate indirection past these is caught at runtime (src/main/ipcSurface.ts).
+const IPC_MESSAGE = 'Register IPC handlers through registerIpc in src/main/ipcHandlers.ts.';
+const NO_RAW_IPC = [
+  "MemberExpression[object.name='ipcMain']",
+  "MemberExpression[property.name='ipcMain']",
+  "MemberExpression[property.value='ipcMain']",
+  "ObjectPattern > Property[key.name='ipcMain']",
+  "ObjectPattern > Property[key.value='ipcMain']",
+  "MemberExpression[property.name='ipc']",
+  "MemberExpression[property.value='ipc']",
+  "ObjectPattern > Property[key.name='ipc']",
+  "ObjectPattern > Property[key.value='ipc']",
+].map((selector) => ({ selector, message: IPC_MESSAGE }));
+const NO_IPC_MAIN_IMPORT = {
+  name: 'electron',
+  importNames: ['ipcMain'],
+  message: `Only src/main/ipcMainWiring.ts imports ipcMain. ${IPC_MESSAGE}`,
+};
+
 // Main-process output goes through the logger (src/main/log/logger.ts), which redacts keys.
 // Console and raw stdio would skip it, so in src/main and src/shared: no reference to the console
 // global at all (catches aliasing and destructuring), and no .console/.stdout/.stderr property on
@@ -65,7 +89,8 @@ export default tseslint.config(
       'renderer/out/',
       'renderer/next-env.d.ts',
       'prototype/',
-      // Linted on purpose by tests/unit/logLint.test.ts, where every one must fail.
+      // Linted on purpose by tests/unit/logLint.test.ts and tests/unit/ipcLint.test.ts, where
+      // every one must fail.
       'tests/lint-fixtures/',
       'architecture/',
       'test-results/',
@@ -93,16 +118,27 @@ export default tseslint.config(
         { 'ts-expect-error': 'allow-with-description' },
       ],
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: false }],
-      'no-restricted-syntax': ['error', NO_PROCESS_ENV, NO_KEY_REVEAL, ...NO_RAW_OUTPUT_SYNTAX],
+      'no-restricted-syntax': [
+        'error',
+        NO_PROCESS_ENV,
+        NO_KEY_REVEAL,
+        ...NO_RAW_IPC,
+        ...NO_RAW_OUTPUT_SYNTAX,
+      ],
+      'no-restricted-imports': ['error', { paths: [NO_IPC_MAIN_IMPORT] }],
     },
   },
   {
     files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**', 'tests/e2e/**'],
-    rules: { 'no-restricted-syntax': ['error', NO_KEY_REVEAL, ...NO_RAW_OUTPUT_SYNTAX] },
+    rules: {
+      'no-restricted-syntax': ['error', NO_KEY_REVEAL, ...NO_RAW_IPC, ...NO_RAW_OUTPUT_SYNTAX],
+    },
   },
   {
     files: ['src/main/key/**', 'tests/unit/apiKey.test.ts'],
-    rules: { 'no-restricted-syntax': ['error', NO_PROCESS_ENV, ...NO_RAW_OUTPUT_SYNTAX] },
+    rules: {
+      'no-restricted-syntax': ['error', NO_PROCESS_ENV, ...NO_RAW_IPC, ...NO_RAW_OUTPUT_SYNTAX],
+    },
   },
   {
     files: ['renderer/**/*.tsx', 'renderer/**/*.ts'],
@@ -112,7 +148,9 @@ export default tseslint.config(
   },
   {
     files: ['src/main/**/*.ts'],
-    rules: { 'no-restricted-imports': ['error', { paths: [NO_CHILD_PROCESS] }] },
+    rules: {
+      'no-restricted-imports': ['error', { paths: [NO_CHILD_PROCESS, NO_IPC_MAIN_IMPORT] }],
+    },
   },
   {
     files: LOGGED_FILES,
@@ -121,6 +159,17 @@ export default tseslint.config(
       'no-console': 'error',
       'no-restricted-globals': ['error', NO_CONSOLE_GLOBAL],
       'no-restricted-properties': ['error', NO_CONSOLE_PROPERTY, ...NO_STDIO_PROPERTIES],
+      'no-restricted-imports': [
+        'error',
+        { paths: [NO_CHILD_PROCESS, ...NO_STDIO_IMPORTS, NO_IPC_MAIN_IMPORT] },
+      ],
+    },
+  },
+  {
+    // The one place ipcMain may be imported, to hand it to registerIpc and the surface check;
+    // the syntax rules above still forbid using it any other way here.
+    files: ['src/main/ipcMainWiring.ts'],
+    rules: {
       'no-restricted-imports': ['error', { paths: [NO_CHILD_PROCESS, ...NO_STDIO_IMPORTS] }],
     },
   },
