@@ -174,6 +174,11 @@ function ReplyComposer({ session, onOpenSettings, busy, onSend, onStop }: Compos
   );
 }
 
+/** Main denies every new window and sends web links to the default browser (chat-06). */
+function openLink(href: string): void {
+  window.open(href, '_blank', 'noopener,noreferrer');
+}
+
 const NOT_SENT = 'Couldn’t send that. It’s still here; press Enter to try again.';
 const NOT_LOADED = 'Couldn’t load this conversation.';
 
@@ -297,7 +302,7 @@ export function SessionScreen({
           <li key={m.id} className={`message ${m.role}`} data-testid={`message-${m.role}`}>
             {m.role === 'tutor' ? (
               <div className="message-text markdown">
-                <TutorMarkdown text={m.text} />
+                <TutorMarkdown text={m.text} id={m.id} openLink={openLink} />
               </div>
             ) : (
               <p className="message-text">{m.text}</p>
@@ -312,7 +317,11 @@ export function SessionScreen({
         {state.streaming !== null && (
           <li className="message tutor" data-testid="streaming" aria-live="polite">
             <div className="message-text markdown">
-              <TutorMarkdown text={state.streaming.text} />
+              <TutorMarkdown
+                text={state.streaming.text}
+                id={state.streaming.turnId}
+                openLink={openLink}
+              />
             </div>
           </li>
         )}

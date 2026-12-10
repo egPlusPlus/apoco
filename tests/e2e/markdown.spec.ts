@@ -26,12 +26,22 @@ test.afterEach(async () => {
 interface Probe {
   __apocoOpened?: string[];
   __apocoInjected?: number;
+  /** Every request the app's session made for anything but the app itself (all cancelled). */
+  __apocoRequests?: string[];
+  /** Every download the app's session started, and whether main refused it. */
+  __apocoDownloads?: { url: string; refused: boolean }[];
 }
 
 /** The page's window, typed here because the tests compile without the DOM library. */
 interface PageWindow {
   open(url: string): unknown;
   location: { href: string };
+}
+
+/** The page's document, as far as the download test uses it. */
+interface PageDocument {
+  createElement(tag: 'a'): { href: string; download: string; click(): void };
+  body: { append(node: unknown): void };
 }
 
 async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
@@ -59,11 +69,35 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
       return Promise.resolve();
     };
   });
+  // Every request leaving the app's session, cancelled so nothing reaches the network, and
+  // every download. Main's own will-download listener runs first, so `refused` is what it did.
+  await app.evaluate(({ session }) => {
+    const probe = globalThis as unknown as Probe;
+    probe.__apocoRequests = [];
+    probe.__apocoDownloads = [];
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      const outside = !details.url.startsWith('app://');
+      if (outside) probe.__apocoRequests?.push(details.url);
+      callback({ cancel: outside });
+    });
+    session.defaultSession.on('will-download', (event, item) => {
+      probe.__apocoDownloads?.push({ url: item.getURL(), refused: event.defaultPrevented });
+    });
+  });
   return { app, win };
 }
 
 function externallyOpened(app: ElectronApplication): Promise<string[]> {
   return app.evaluate(() => (globalThis as unknown as Probe).__apocoOpened ?? []);
+}
+
+function outsideTraffic(
+  app: ElectronApplication,
+): Promise<{ requests: string[]; downloads: { url: string; refused: boolean }[] }> {
+  return app.evaluate(() => {
+    const probe = globalThis as unknown as Probe;
+    return { requests: probe.__apocoRequests ?? [], downloads: probe.__apocoDownloads ?? [] };
+  });
 }
 
 function windowCount(app: ElectronApplication): Promise<number> {
@@ -101,8 +135,9 @@ test('a tutor reply renders as Markdown, and its raw HTML is never rendered', as
   expect(await win.evaluate(() => (globalThis as unknown as Probe).__apocoInjected)).toBe(
     undefined,
   );
-  // The stored reply is still the whole text; only its rendering changes.
-  await expect(tutor).not.toContainText('<script>');
+  // Raw HTML shows as the text it is, never as elements.
+  await expect(tutor).toContainText('<script>window.__apocoInjected=1</script>');
+  await expect(tutor).toContainText('<img src="x" onerror="window.__apocoInjected=2">');
 });
 
 test('clicking a web link opens it in the default browser and the app stays put', async () => {
@@ -167,4 +202,52 @@ test('the page can open no windows and navigate nowhere; only web links reach th
     ),
   ).toEqual([appUrl]);
   expect(await externallyOpened(app)).toEqual(web);
+});
+
+test('a link clicked with any modifier opens in the browser; nothing loads or downloads in the app', async () => {
+  const { app, win } = await launch();
+  const tutor = await askAndWait(win);
+  const appUrl = win.url();
+  const link = tutor.getByRole('link', { name: 'the wiki' });
+  const wiki = 'https://en.wikipedia.org/wiki/Cache';
+
+  // Alt+click is "download this link" in Chromium; each other way opens it too.
+  const clicks: Parameters<typeof link.click>[0][] = [
+    { modifiers: ['Alt'] },
+    { modifiers: ['Shift'] },
+    { modifiers: ['Meta'] },
+    // On a Mac, Control+click is a right click: no click at all.
+    ...(process.platform === 'darwin' ? [] : [{ modifiers: ['Control' as const] }]),
+    { button: 'middle' },
+  ];
+  const expected: string[] = [];
+  for (const click of clicks) {
+    await link.click(click);
+    expected.push(wiki);
+    await expect
+      .poll(() => externallyOpened(app), { message: JSON.stringify(click) })
+      .toEqual(expected);
+  }
+
+  await win.waitForTimeout(500);
+  expect(await outsideTraffic(app)).toEqual({ requests: [], downloads: [] });
+  expect(win.url()).toBe(appUrl);
+  expect(await windowCount(app)).toBe(1);
+});
+
+test('main refuses every download', async () => {
+  const { app, win } = await launch();
+  // A download the page starts itself (replies can't make one; this is main's backstop).
+  await win.evaluate(() => {
+    const doc = (globalThis as unknown as { document: PageDocument }).document;
+    const a = doc.createElement('a');
+    a.href = 'data:text/plain,hello';
+    a.download = 'hello.txt';
+    doc.body.append(a);
+    a.click();
+  });
+  await expect
+    .poll(async () => (await outsideTraffic(app)).downloads)
+    .toEqual([{ url: 'data:text/plain,hello', refused: true }]);
+  expect(await windowCount(app)).toBe(1);
 });

@@ -52,6 +52,16 @@ describe('openWindowRequest', () => {
   });
 
   it.each([
+    ['HTTPS://Example.com/a', 'https://example.com/a'],
+    [' https://e.com ', 'https://e.com/'],
+    ['http://example.com', 'http://example.com/'],
+  ])('opens the normalized address for %j', async (url, href) => {
+    const { deps, opened } = setup();
+    await openWindowRequest(url, deps).done;
+    expect(opened).toEqual([href]);
+  });
+
+  it.each([
     'javascript:alert(1)',
     'data:text/html,hi',
     'file:///etc/passwd',

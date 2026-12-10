@@ -7,6 +7,7 @@ import {
   session,
   shell,
   webContents,
+  type Session,
 } from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -84,6 +85,15 @@ function lockDown(): void {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
     callback(false);
   });
+  // The app never downloads anything (an Alt+click on a link would; chat-06 review).
+  const refuseDownloads = (s: Session): void => {
+    s.on('will-download', (event) => {
+      event.preventDefault();
+      log.warn('app.download_refused');
+    });
+  };
+  refuseDownloads(session.defaultSession);
+  app.on('session-created', refuseDownloads);
   app.on('web-contents-created', (_event, contents) => {
     // After whatever code created it has run, its IPC surface must still be empty.
     setImmediate(checkIpcSurface);
