@@ -142,6 +142,8 @@ export const SessionSendRequestSchema = z.strictObject({
   sessionId: UlidSchema,
   text: TurnTextSchema,
   via: z.enum(VIA),
+  /** An image from attachment:add, sent before the text (chat-05). */
+  attachmentId: UlidSchema.optional(),
 });
 export type SessionSendRequest = z.input<typeof SessionSendRequestSchema>;
 
@@ -168,6 +170,8 @@ export const MessageViewSchema = z.strictObject({
   role: z.enum(MESSAGE_ROLES),
   text: z.string(),
   interrupted: z.boolean(),
+  /** The image sent with it, shown through query:attachment. */
+  attachmentId: UlidSchema.optional(),
 });
 export type MessageView = z.infer<typeof MessageViewSchema>;
 

@@ -1,5 +1,10 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { AttachmentStore } from '../../src/main/attachments/attachmentStore.js';
 import type {
   ClaudeClientDeps,
   ClaudeResult,
@@ -18,6 +23,7 @@ import {
   apiError,
   erroring,
   fakeTransport,
+  invalidMessages,
   hanging,
   streamed,
   type Respond,
@@ -106,9 +112,11 @@ function setup(
   const holder: ClientHolder = new ClientHolder(keys, deps, () => {
     turns.abortAll();
   });
+  const attachments = new AttachmentStore(db, mkdtempSync(join(tmpdir(), 'apoco-turns-')));
   const turns: TurnRunner = new TurnRunner({
     db,
     tracer: telemetry.tracer,
+    attachments,
     client: () => holder.get(),
     events: sink,
     log: {
@@ -131,6 +139,7 @@ function setup(
   return {
     db,
     turns,
+    attachments,
     holder,
     sink,
     events,
@@ -546,6 +555,7 @@ describe('Stop racing the end of the reply', () => {
       db,
       tracer: telemetry.tracer,
       client: () => Promise.resolve(client),
+      attachments: { imageBlock: () => null },
       events: {
         send: (channel, payload) => {
           events.push({ channel, payload: z.record(z.string(), z.unknown()).parse(payload) });
@@ -600,5 +610,98 @@ describe('Stop racing the end of the reply', () => {
     await r.turns.settled();
     expect(r.turns.stop(r.session.id, turnId)).toBe(false);
     expect(r.last()).toEqual({ text: 'all of it', interrupted: 0 });
+  });
+});
+
+describe('images (chat-05)', () => {
+  const Image = z.object({
+    type: z.literal('image'),
+    source: z.object({ type: z.literal('base64'), media_type: z.string(), data: z.string() }),
+  });
+  const UserTurn = z.object({ role: z.literal('user'), content: z.array(z.looseObject({ type: z.string() })) });
+
+  async function attach(s: ReturnType<typeof setup>, width = 3200, height = 1600) {
+    const png = await sharp({ create: { width, height, channels: 3, background: 'teal' } })
+      .png()
+      .toBuffer();
+    const r = await s.attachments.add(png);
+    if (!r.ok) throw new Error(r.error);
+    return r.image.id;
+  }
+
+  it('sends the image block before the text, resized, and replays it on later turns', async () => {
+    const s = setup([streamed(['first']), streamed(['second']), streamed(['third'])]);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    const attachmentId = await attach(s);
+    const started = await s.turns.send({ sessionId: s.session.id, text: SENT, via: 'typed', attachmentId });
+    expect(started).toMatchObject({ ok: true, message: { text: SENT, attachmentId } });
+    await s.turns.settled();
+    await send(s, 'SENT-2');
+    await s.turns.settled();
+
+    for (const request of s.seen.slice(1)) {
+      const messages = z.array(z.unknown()).parse(request.body['messages']);
+      const withImage = UserTurn.parse(messages[2]);
+      expect(withImage.content.map((b) => b.type)).toEqual(['image', 'text']);
+      const image = Image.parse(withImage.content[0]);
+      expect(image.source.media_type).toBe('image/png');
+      const meta = await sharp(Buffer.from(image.source.data, 'base64')).metadata();
+      expect([meta.width, meta.height]).toEqual([1568, 784]);
+    }
+    expect(s.messages().map((m) => m.text)).toEqual([QUESTION, 'first', SENT, 'second', 'SENT-2', 'third']);
+    const row = s.db.prepare('SELECT attachment_id, content_json FROM messages WHERE text = ?').get(SENT);
+    // content_json keeps the text only; the image is read from its file on each turn.
+    expect(row).toEqual({ attachment_id: attachmentId, content_json: JSON.stringify([{ type: 'text', text: SENT }]) });
+  });
+
+  it('refuses an attachment id that isn’t stored: nothing is stored or sent', async () => {
+    const s = setup([streamed(['unused'])]);
+    await expect(
+      s.turns.send({ sessionId: s.session.id, text: SENT, via: 'typed', attachmentId: '01J00000000000000000000000' }),
+    ).rejects.toThrow();
+    expect(s.messages().map((m) => m.text)).toEqual([QUESTION]);
+    expect(s.seen).toEqual([]);
+  });
+
+  it('an image whose file is gone is left out; the text still goes', async () => {
+    const s = setup([streamed(['first'])]);
+    const attachmentId = await attach(s, 20, 20);
+    s.db.prepare(`UPDATE messages SET attachment_id = ? WHERE role = 'user'`).run(attachmentId);
+    const row = z.object({ path: z.string() }).parse(s.db.prepare('SELECT path FROM attachments').get());
+    const dir = z.string().parse(Reflect.get(s.attachments, 'folder'));
+    rmSync(join(dir, '..', row.path));
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    const first = UserTurn.parse(z.array(z.unknown()).parse(s.seen[0]?.body['messages'])[0]);
+    expect(first.content.map((b) => b.type)).toEqual(['text']);
+  });
+
+  it('spans hold the attachment id, never its bytes', async () => {
+    const s = setup([streamed(['first'])]);
+    const attachmentId = await attach(s, 30, 30);
+    await s.turns.send({ sessionId: s.session.id, text: SENT, via: 'typed', attachmentId });
+    await s.turns.settled();
+    const turn = s.spans().find((sp) => sp.name === 'tutor.turn');
+    expect(JSON.parse(turn?.attributes ?? '{}')).toMatchObject({ 'turn.history_images': 1 });
+    for (const sp of s.spans()) expect(sp.attributes).not.toMatch(/iVBORw0KGgo|base64/);
+  });
+});
+
+describe('the fake API’s image rules', () => {
+  const user = (content: unknown[]) => ({ messages: [{ role: 'user', content }] });
+  const ok = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
+  it('accepts a base64 image of a supported type in a user turn, and nothing else', () => {
+    expect(invalidMessages(user([ok, { type: 'text', text: 'hi' }]))).toBeUndefined();
+    for (const bad of [
+      { ...ok, source: { ...ok.source, media_type: 'image/svg+xml' } },
+      { ...ok, source: { type: 'url', url: 'https://example.com/a.png' } },
+      { ...ok, source: { ...ok.source, data: 'not base64!' } },
+      { ...ok, extra: 1 },
+    ])
+      expect(invalidMessages(user([bad]))).toBe('messages: invalid image block');
+    expect(invalidMessages({ messages: [{ role: 'user', content: 'q' }, { role: 'assistant', content: [ok] }] })).toBe(
+      'messages: invalid image block',
+    );
   });
 });

@@ -16,6 +16,7 @@ import type { CallInput, CallMeta, ClaudeResult, StreamedText } from '../claude/
 import { TUTOR_SYSTEM } from '../claude/agents.js';
 import type { ClaudeError } from '../claude/errors.js';
 import { promptVersion } from '../claude/promptVersions.js';
+import type { AttachmentStore } from '../attachments/attachmentStore.js';
 import type { Db } from '../db/db.js';
 import type { EventSink } from '../ipcEvents.js';
 import type { Logger } from '../log/logger.js';
@@ -39,6 +40,8 @@ export interface TurnDeps {
   /** Where turn events go: every app window, each keeping its own session's (ipcEvents.ts). */
   readonly events: EventSink;
   readonly log: Pick<Logger, 'error'>;
+  /** Where the images sent with messages are read from, each turn. */
+  readonly attachments: Pick<AttachmentStore, 'imageBlock'>;
 }
 
 interface Turn {
@@ -80,7 +83,8 @@ export class TurnRunner {
       span?.setAttribute('turn.refused', refused ?? 'no-key');
       return { ok: false, error: refused ?? 'no-key' };
     }
-    const message = addUserMessage(this.deps.db, request.sessionId, request.text, request.via);
+    const { db } = this.deps;
+    const message = addUserMessage(db, request.sessionId, request.text, request.via, request.attachmentId);
     if (message === null) return { ok: false, error: 'closed' };
     const turnId = this.start(request.sessionId, client);
     span?.setAttributes({ 'turn.id': turnId, 'message.id': message.id });
@@ -196,8 +200,17 @@ export class TurnRunner {
     const { db, events } = this.deps;
     const ids = { sessionId: turn.sessionId, turnId: turn.turnId };
     const version = promptVersion(db, 'tutor', TUTOR_SYSTEM);
-    const messages = tutorHistory(db, turn.sessionId);
-    span.setAttributes({ 'turn.history_messages': messages.length, 'prompt.version': version });
+    let images = 0;
+    const messages = tutorHistory(db, turn.sessionId, (id) => {
+      const block = this.deps.attachments.imageBlock(id);
+      if (block !== null) images += 1;
+      return block;
+    });
+    span.setAttributes({
+      'turn.history_messages': messages.length,
+      'turn.history_images': images,
+      'prompt.version': version,
+    });
 
     const result = await client.streamText(
       { agent: 'tutor', promptVersion: version, sessionId: turn.sessionId },

@@ -1,3 +1,4 @@
+import { attachmentChannels } from '../../src/shared/attachmentIpc.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,6 +62,11 @@ function turns(): IpcDeps['turns'] {
   return { send: never, respond: never, stop: never, active: () => null };
 }
 
+const noAttachments = {
+  add: () => Promise.reject(new Error('not used')),
+  dataUrl: () => Promise.resolve(null),
+};
+
 const OK: KeyStatus = { state: 'ok', last4: 'WXYZ' };
 
 function setup() {
@@ -105,6 +111,7 @@ function setup() {
     notes: notes(),
     turns: turns(),
     usage: scratch,
+    attachments: { store: noAttachments, tracer: scratch.tracer },
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
     await Promise.resolve();
@@ -134,7 +141,7 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session, turn, notes and usage channel', () => {
+  it('the contract is every key, session, turn, notes, usage and attachment channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
       [
         ...ALL,
@@ -142,6 +149,7 @@ describe('registerIpc', () => {
         ...Object.values(turnChannels),
         ...Object.values(notesChannels),
         ...Object.values(usageChannels),
+        ...Object.values(attachmentChannels),
       ].sort(),
     );
     expect(contract.events).toEqual(Object.values(turnEvents));
@@ -214,6 +222,7 @@ describe('registerIpc', () => {
         notes: notes(),
         turns: turns(),
         usage: scratch,
+        attachments: { store: noAttachments, tracer: scratch.tracer },
       },
     );
     const status = listeners.get(channels.keyStatus);

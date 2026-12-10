@@ -27,6 +27,11 @@ import type {
 } from '../shared/sessionIpc.js';
 import type { NotesBridge, NotesPickResult, NotesView, notesChannels } from '../shared/notesIpc.js';
 import type { UsageMonth, usageChannels } from '../shared/usageIpc.js';
+import type {
+  AttachmentAddResult,
+  AttachmentBridge,
+  attachmentChannels,
+} from '../shared/attachmentIpc.js';
 
 // Sandboxed preloads can only require 'electron', so channel names are type-checked, not imported.
 const HEALTH: (typeof channels)['health'] = 'app:health';
@@ -92,6 +97,16 @@ const turns: TurnBridge = {
   },
 };
 
+const ATTACHMENT_ADD: (typeof attachmentChannels)['add'] = 'attachment:add';
+const QUERY_ATTACHMENT: (typeof attachmentChannels)['get'] = 'query:attachment';
+
+// Only the image's bytes cross; main checks, resizes and stores them.
+const attachments: AttachmentBridge = {
+  addAttachment: (bytes) =>
+    ipcRenderer.invoke(ATTACHMENT_ADD, bytes) as Promise<AttachmentAddResult>,
+  getAttachment: (id) => ipcRenderer.invoke(QUERY_ATTACHMENT, id) as Promise<string | null>,
+};
+
 const bridge: ApocoBridge = {
   health: () => ipcRenderer.invoke(HEALTH) as Promise<HealthReport>,
   keyStatus: () => ipcRenderer.invoke(KEY_STATUS) as Promise<KeyStatus>,
@@ -105,6 +120,7 @@ const bridge: ApocoBridge = {
   ...sessions,
   ...notes,
   ...turns,
+  ...attachments,
 };
 
 contextBridge.exposeInMainWorld('apoco', bridge);

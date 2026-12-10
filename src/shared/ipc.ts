@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AttachmentBridge, attachmentChannels } from './attachmentIpc.js';
 import type { NotesBridge, notesChannels } from './notesIpc.js';
 import type {
   SessionBridge,
@@ -153,6 +154,7 @@ type Notes = typeof notesChannels;
 type Turns = typeof turnChannels;
 type TurnEvents = typeof turnEvents;
 type Usage = typeof usageChannels;
+type Attachments = typeof attachmentChannels;
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
@@ -180,6 +182,8 @@ export const contract = {
     'session:stop' satisfies Turns['stop'],
     'query:thread' satisfies Turns['thread'],
     'query:usage' satisfies Usage['month'],
+    'attachment:add' satisfies Attachments['add'],
+    'query:attachment' satisfies Attachments['get'],
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ['session:draft-now' satisfies Sessions['draftNow']],
@@ -198,7 +202,8 @@ export type SyncChannel = (typeof contract.sync)[number];
 export type EventChannel = (typeof contract.events)[number];
 
 /** The API the preload script exposes as window.apoco. */
-export interface ApocoBridge extends SessionBridge, TurnBridge, NotesBridge, UsageBridge {
+export interface ApocoBridge
+  extends SessionBridge, TurnBridge, NotesBridge, UsageBridge, AttachmentBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */

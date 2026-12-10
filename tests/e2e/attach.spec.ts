@@ -1,0 +1,162 @@
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import sharp from 'sharp';
+import { APP_ARGS_WITH_KEYRING, startWithFakeKey } from './fakeKey';
+
+// Written from the chat-05 entry. APOCO_TEST_CLAUDE=fake: main's scripted transport checks each
+// request as the real API would and, for a message with an image, answers with the image's type
+// and size, so this test sees what was sent. The key is fake; nothing reaches the network.
+
+const opened: ElectronApplication[] = [];
+test.afterEach(async () => {
+  for (const app of opened.splice(0)) await app.close();
+});
+
+async function launch(dataDir: string): Promise<{ app: ElectronApplication; win: Page }> {
+  const app = await electron.launch({
+    args: APP_ARGS_WITH_KEYRING,
+    env: {
+      ...process.env,
+      APOCO_DATA_DIR: dataDir,
+      APOCO_ENV: 'ci',
+      APOCO_TEST_KEY_VERIFIER: 'accept',
+      APOCO_TEST_CLAUDE: 'fake',
+    },
+  });
+  opened.push(app);
+  const win = await app.firstWindow();
+  await expect(win.getByRole('heading', { level: 1 })).toBeVisible();
+  await startWithFakeKey(win);
+  await expect(win.getByRole('heading', { name: 'Apoco', level: 1 })).toBeVisible();
+  return { app, win };
+}
+
+async function openSession(win: Page, question: string) {
+  await win.getByLabel('What’s on your mind?').fill(question);
+  await win.getByLabel('What’s on your mind?').press('Enter');
+  await expect(win.getByTestId('message-tutor')).toHaveCount(1, { timeout: 15_000 });
+}
+
+/**
+ * Pastes (or drops) one file into the composer, as the OS would: a File in a DataTransfer.
+ * `kind: 'png'` draws a width × height PNG in the page; `kind: 'text'` is text named photo.png.
+ */
+async function put(
+  win: Page,
+  how: 'paste' | 'drop',
+  file: { kind: 'png'; width: number; height: number } | { kind: 'text' },
+) {
+  await win.evaluate(
+    async ({ how, file }) => {
+      let blob: Blob;
+      if (file.kind === 'png') {
+        const canvas = document.createElement('canvas');
+        canvas.width = file.width;
+        canvas.height = file.height;
+        const ctx = canvas.getContext('2d');
+        if (ctx === null) throw new Error('no 2d context');
+        ctx.fillStyle = '#2a9d8f';
+        ctx.fillRect(0, 0, file.width, file.height);
+        blob = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob((b) => (b === null ? reject(new Error('no blob')) : resolve(b)), 'image/png');
+        });
+      } else {
+        blob = new Blob(['these are my notes, not a picture'], { type: 'image/png' });
+      }
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], 'photo.png', { type: 'image/png' }));
+      const target = document.getElementById('reply');
+      if (target === null) throw new Error('no composer');
+      const init = { bubbles: true, cancelable: true };
+      target.dispatchEvent(
+        how === 'paste'
+          ? new ClipboardEvent('paste', { ...init, clipboardData: dt })
+          : new DragEvent('drop', { ...init, dataTransfer: dt }),
+      );
+    },
+    { how, file },
+  );
+}
+
+function attachmentsIn(dataDir: string) {
+  const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
+  try {
+    return {
+      rows: db.prepare('SELECT id, sha256, mime, path, bytes FROM attachments').all() as unknown as {
+        id: string;
+        sha256: string;
+        mime: string;
+        path: string;
+        bytes: number;
+      }[],
+      linked: db
+        .prepare(`SELECT attachment_id FROM messages WHERE attachment_id IS NOT NULL`)
+        .all() as unknown as { attachment_id: string }[],
+    };
+  } finally {
+    db.close();
+  }
+}
+
+test('a pasted image is resized, stored by hash, sent as an image block, and shown in the thread', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await openSession(win, 'Why is my diagram wrong?');
+
+  await put(win, 'paste', { kind: 'png', width: 3000, height: 1500 });
+  await expect(win.getByTestId('attachment-pending').locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  const reply = win.getByLabel('Reply in your own words');
+  await reply.fill('Here is my sketch');
+  await reply.press('Enter');
+
+  const mine = win.getByTestId('message-user');
+  await expect(mine.locator('.message-text')).toHaveText('Here is my sketch');
+  await expect(mine.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await expect(win.getByTestId('attachment-pending')).toHaveCount(0);
+  // The scripted API saw an image block whose image is 1568 px on the long edge.
+  await expect(win.getByTestId('message-tutor').nth(1)).toHaveText(
+    'I see your image/png image, 1568×784 px.',
+    { timeout: 15_000 },
+  );
+
+  opened.splice(0);
+  await app.close();
+  const { rows, linked } = attachmentsIn(dataDir);
+  expect(rows).toHaveLength(1);
+  const [row] = rows;
+  if (row === undefined) throw new Error('no attachment row');
+  expect(linked).toEqual([{ attachment_id: row.id }]);
+  expect(row.path).toBe(`attachments/${row.sha256}.png`);
+  const file = join(dataDir, row.path);
+  const bytes = readFileSync(file);
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(row.sha256);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(await sharp(bytes).metadata()).toMatchObject({ format: 'png', width: 1568, height: 784 });
+});
+
+test('a dropped image attaches too; a disguised non-image is refused and nothing is stored', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await openSession(win, 'What does this chart show?');
+
+  await put(win, 'paste', { kind: 'text' });
+  await expect(win.getByRole('alert')).toHaveText('Only PNG, JPEG, WebP or GIF images can be attached.');
+  await expect(win.getByTestId('attachment-pending')).toHaveCount(0);
+
+  await put(win, 'drop', { kind: 'png', width: 200, height: 100 });
+  await expect(win.getByTestId('attachment-pending').locator('img')).toBeVisible();
+  await expect(win.getByRole('alert')).toHaveCount(0);
+  await win.getByRole('button', { name: 'Remove image' }).click();
+  await expect(win.getByTestId('attachment-pending')).toHaveCount(0);
+
+  opened.splice(0);
+  await app.close();
+  // The dropped one was stored (and removed only from the composer); the text file never was.
+  const { rows, linked } = attachmentsIn(dataDir);
+  expect(rows.map((r) => r.mime)).toEqual(['image/png']);
+  expect(linked).toEqual([]);
+});

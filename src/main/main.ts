@@ -11,6 +11,7 @@ import {
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
+import { AttachmentStore } from './attachments/attachmentStore.js';
 import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { ClientHolder } from './claude/clientHolder.js';
 import { selectClaudeTransport } from './claude/selectTransport.js';
@@ -140,8 +141,10 @@ function wireIpc(c: Core): void {
       turns?.abortAll();
     },
   );
+  const attachments = new AttachmentStore(c.db, dataDir(c.env));
   turns = new TurnRunner({
     db: c.db,
+    attachments,
     tracer: c.telemetry.tracer,
     client: () => claude.get(),
     // A turn outlives the window that started it: its events go to every app window open now.
@@ -174,6 +177,7 @@ function wireIpc(c: Core): void {
     voice: { models: voiceModels, pickFile: pickModelFile },
     notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
     usage: { db: c.db, tracer: c.telemetry.tracer },
+    attachments: { store: attachments, tracer: c.telemetry.tracer },
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.
   void voiceModels.verify();

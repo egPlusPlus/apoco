@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { invalidMessages } from '../../../src/main/claude/requestShape.js';
+
+export { invalidMessages };
 
 // A fake Anthropic for ClaudeClient's fetch: canned SSE streams and errors, never the network.
 
@@ -8,33 +11,6 @@ export interface Seen {
 }
 
 export type Respond = (init: RequestInit | undefined) => Response | Promise<Response>;
-
-const Block = z.looseObject({ type: z.string(), text: z.unknown().optional() });
-const Messages = z.array(
-  z.object({ role: z.string(), content: z.union([z.string(), z.array(Block)]) }),
-);
-
-/**
- * What the real API refuses in a request's messages that a fake would otherwise accept: an
- * empty or whitespace-only text block, an empty content list, or two turns in a row from the
- * same role. Undefined when the messages are fine.
- */
-export function invalidMessages(body: Record<string, unknown>): string | undefined {
-  const parsed = Messages.safeParse(body['messages']);
-  if (!parsed.success) return 'messages: not a list of messages';
-  let previous: string | undefined;
-  for (const m of parsed.data) {
-    if (m.role === previous) return 'messages: roles must alternate';
-    previous = m.role;
-    const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
-    if (blocks.length === 0) return 'messages: empty content';
-    for (const b of blocks) {
-      if (b.type === 'text' && (typeof b.text !== 'string' || b.text.trim() === ''))
-        return 'messages: text content blocks must contain non-whitespace text';
-    }
-  }
-  return undefined;
-}
 
 /**
  * A fetch that serves the queued responses in order and records each request body. A request

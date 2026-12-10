@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
 import {
@@ -82,6 +83,32 @@ describe('the scripted transport', () => {
     );
     expect(result).toMatchObject({ ok: false, error: { kind: 'aborted' } });
     expect(deltas).toEqual(['a ', 'b ']);
+  });
+
+  it('refuses what the real API refuses, as a 400 (chat-05)', async () => {
+    const bad = { type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } };
+    const result = await client(scriptedTutorFetch('never', 1)).streamText(
+      meta,
+      { ...input, messages: [{ role: 'user', content: [bad as never, { type: 'text', text: 'Q' }] }] },
+      () => undefined,
+    );
+    expect(result).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
+  });
+
+  it('answers a message with an image by naming its type and size (chat-05)', async () => {
+    const png = await sharp({ create: { width: 1568, height: 523, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer();
+    const image = {
+      type: 'image' as const,
+      source: { type: 'base64' as const, media_type: 'image/png' as const, data: png.toString('base64') },
+    };
+    const result = await client(scriptedTutorFetch('unused', 1)).streamText(
+      meta,
+      { ...input, messages: [{ role: 'user', content: [image, { type: 'text', text: 'Q' }] }] },
+      () => undefined,
+    );
+    expect(result).toMatchObject({ ok: true, value: { text: 'I see your image/png image, 1568×523 px.' } });
   });
 
   it('offline fails as a connection error', async () => {

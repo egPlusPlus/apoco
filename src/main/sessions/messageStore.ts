@@ -1,5 +1,6 @@
 import type {
   BetaContentBlockParam,
+  BetaImageBlockParam,
   BetaMessageParam,
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { ulid } from 'ulid';
@@ -19,6 +20,7 @@ const MessageRow = z.object({
   role: z.enum(MESSAGE_ROLES),
   text: z.string(),
   content_json: z.string().nullable(),
+  attachment_id: z.string().nullable(),
   interrupted: z.union([z.literal(0), z.literal(1)]),
 });
 type MessageRow = z.infer<typeof MessageRow>;
@@ -29,6 +31,7 @@ const toView = (r: MessageRow): MessageView =>
     role: r.role,
     text: r.text,
     interrupted: r.interrupted === 1,
+    ...(r.attachment_id === null ? {} : { attachmentId: r.attachment_id }),
   });
 
 /** Claude content blocks as stored: an array of objects that each name their type. */
@@ -38,7 +41,7 @@ function rows(db: Db, sessionId: string): MessageRow[] {
   return z.array(MessageRow).parse(
     db
       .prepare(
-        `SELECT id, role, text, content_json, interrupted FROM messages
+        `SELECT id, role, text, content_json, attachment_id, interrupted FROM messages
            WHERE session_id = ? ORDER BY created_at, rowid`,
       )
       .all(sessionId),
@@ -58,14 +61,16 @@ export function isOpen(db: Db, sessionId: string): boolean {
 
 /**
  * Stores a message you sent as text with content_json [{type:'text'}] (as chat-01 stores the
- * question), and clears the session's draft, in one transaction. Null when the session is
- * unknown or not open; then nothing is written.
+ * question), and its image's attachment id, and clears the session's draft, in one
+ * transaction. Null when the session is unknown or not open; then nothing is written. Throws,
+ * writing nothing, for an attachment id that isn't stored (the foreign key).
  */
 export function addUserMessage(
   db: Db,
   sessionId: string,
   text: string,
   via: (typeof VIA)[number],
+  attachmentId?: string,
   now = Date.now(),
 ): MessageView | null {
   const id = ulid(now);
@@ -76,12 +81,14 @@ export function addUserMessage(
       .run(now, sessionId);
     if (changes !== 1) return false;
     db.prepare(
-      `INSERT INTO messages (id, session_id, role, text, content_json, via, created_at)
-       VALUES (?, ?, 'user', ?, ?, ?, ?)`,
-    ).run(id, sessionId, text, content, via, now);
+      `INSERT INTO messages (id, session_id, role, text, content_json, attachment_id, via,
+         created_at)
+       VALUES (?, ?, 'user', ?, ?, ?, ?, ?)`,
+    ).run(id, sessionId, text, content, attachmentId ?? null, via, now);
     return true;
   })();
-  return stored ? { id, role: 'user', text, interrupted: false } : null;
+  if (!stored) return null;
+  return { id, role: 'user', text, interrupted: false, ...(attachmentId && { attachmentId }) };
 }
 
 export interface TutorReply {
@@ -132,14 +139,20 @@ export function lastRole(db: Db, sessionId: string): (typeof MESSAGE_ROLES)[numb
 
 /**
  * The thread as the tutor is sent it: each message's content_json unchanged (thinking blocks
- * included), or its text when content_json is missing. A message with neither (a reply
- * stopped before any text) is left out, and neighbours from the same role are joined, since
- * the API takes alternating turns.
+ * included), or its text when content_json is missing, after its image block if it has one
+ * (read from its file, or left out if that is gone). A message with neither (a reply stopped
+ * before any text) is left out, and neighbours from the same role are joined, since the API
+ * takes alternating turns.
  */
-export function tutorHistory(db: Db, sessionId: string): BetaMessageParam[] {
+export function tutorHistory(
+  db: Db,
+  sessionId: string,
+  image: (attachmentId: string) => BetaImageBlockParam | null,
+): BetaMessageParam[] {
   const history: BetaMessageParam[] = [];
   for (const row of rows(db, sessionId)) {
-    const content = contentOf(row);
+    const attached = row.attachment_id === null ? null : image(row.attachment_id);
+    const content = [...(attached === null ? [] : [attached]), ...contentOf(row)];
     if (content.length === 0) continue;
     const role = row.role === 'user' ? 'user' : 'assistant';
     const last = history.at(-1);

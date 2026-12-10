@@ -1,5 +1,8 @@
+import sharp from 'sharp';
+import { z } from 'zod';
 import type { AppEnv } from '../../shared/env.js';
 import type { Fetch } from '../key/claudeSdk.js';
+import { invalidMessages, lastImages } from './requestShape.js';
 
 /** How ClaudeClient reaches Anthropic: the SDK's own fetch unless set. */
 export interface ClaudeTransport {
@@ -84,15 +87,40 @@ export function replyEvents(chunks: readonly string[]): string[] {
 }
 
 /**
- * A fetch that answers every request with SCRIPTED_TUTOR_REPLY as a stream, one word each
- * SCRIPTED_CHUNK_MS, and stops when the request is aborted. It never touches the network.
+ * What the scripted transport answers: a 400 for messages the real API would refuse, a line
+ * naming the type and size of the images in the last message (so e2e can see what was sent),
+ * or `reply`.
+ */
+async function scriptedAnswer(body: unknown, reply: string): Promise<string | Response> {
+  const parsed = z.record(z.string(), z.unknown()).safeParse(
+    typeof body === 'string' ? JSON.parse(body) : undefined,
+  );
+  if (!parsed.success || invalidMessages(parsed.data) !== undefined) {
+    const error = { type: 'error', error: { type: 'invalid_request_error', message: 'scripted' } };
+    return new Response(JSON.stringify(error), { status: 400 });
+  }
+  const images = await Promise.all(
+    lastImages(parsed.data).map(async ({ mime, bytes }) => {
+      const meta = await sharp(bytes).metadata();
+      return `I see your ${mime} image, ${meta.width}×${meta.height} px.`;
+    }),
+  );
+  return images.length === 0 ? reply : images.join(' ');
+}
+
+/**
+ * A fetch that answers every request with SCRIPTED_TUTOR_REPLY (or see scriptedAnswer) as a
+ * stream, one word each SCRIPTED_CHUNK_MS, and stops when the request is aborted. It never
+ * touches the network.
  */
 export function scriptedTutorFetch(
   reply = SCRIPTED_TUTOR_REPLY,
   chunkMs = SCRIPTED_CHUNK_MS,
 ): Fetch {
-  return (_input, init) => {
-    const words = reply.split(/(?<= )/);
+  return async (_input, init) => {
+    const answer = await scriptedAnswer(init?.body, reply);
+    if (answer instanceof Response) return answer;
+    const words = answer.split(/(?<= )/);
     const events = replyEvents(words);
     const encoder = new TextEncoder();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -127,8 +155,6 @@ export function scriptedTutorFetch(
         if (timer !== undefined) clearTimeout(timer);
       },
     });
-    return Promise.resolve(
-      new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
-    );
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   };
 }

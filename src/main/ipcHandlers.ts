@@ -14,6 +14,7 @@ import {
   type KeyStatus,
   type KeyTestResult,
 } from '../shared/ipc.js';
+import { registerAttachmentIpc, type AttachmentIpcDeps } from './attachments/attachmentIpc.js';
 import { guarded, type IpcLike, type IpcListener, type IpcSyncListener } from './ipcGuard.js';
 import type { Registered } from './ipcSurface.js';
 import { registerNotesIpc, type NotesIpcDeps } from './notes/notesIpc.js';
@@ -36,6 +37,7 @@ export interface IpcDeps {
   readonly notes: NotesIpcDeps;
   readonly turns: TurnIpcDeps['turns'];
   readonly usage: UsageIpcDeps;
+  readonly attachments: AttachmentIpcDeps;
 }
 
 /** No arguments, or one undefined (what invoke(channel, undefined) sends). */
@@ -91,5 +93,6 @@ export function registerIpc(target: IpcLike, deps: IpcDeps): Registered {
   registerNotesIpc(ipc, deps.notes);
   registerTurnIpc(ipc, { ...deps.sessions, turns: deps.turns });
   registerUsageIpc(ipc, deps.usage);
+  registerAttachmentIpc(ipc, deps.attachments);
   return { invoke, sync };
 }
