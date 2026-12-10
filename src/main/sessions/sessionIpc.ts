@@ -71,6 +71,9 @@ function guarded<A extends unknown[], R>(
  * The sendSync form of guarded(). The renderer is blocked until it returns, so it always
  * answers: `refused` unless the sender, the arguments and the work all check out. fn runs
  * synchronously inside the span, before the listener returns.
+ *
+ * Electron sends the reply on the first assignment to returnValue, so it is assigned once,
+ * after the work, never as an early default.
  */
 function guardedSync<A extends unknown[], R>(
   ipc: IpcRegistrar,
@@ -83,7 +86,7 @@ function guardedSync<A extends unknown[], R>(
   fn: (span: Span, ...parsed: A) => R,
 ): void {
   ipc.on(channel, (event, ...raw) => {
-    event.returnValue = refused;
+    let reply = refused;
     inSpan(
       deps.tracer,
       spanName,
@@ -91,10 +94,11 @@ function guardedSync<A extends unknown[], R>(
         if (!isAppSender(event.senderFrame?.url)) throw new Error('unknown sender');
         const parsed = args.safeParse(raw);
         if (!parsed.success) throw new Error('malformed payload');
-        event.returnValue = result.parse(fn(span, ...parsed.data));
+        reply = result.parse(fn(span, ...parsed.data));
       },
       { 'ipc.channel': channel },
     ).catch(() => undefined);
+    event.returnValue = reply;
   });
 }
 

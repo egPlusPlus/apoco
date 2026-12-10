@@ -8,6 +8,7 @@ import {
   registerSessionIpc,
   type IpcRegistrar,
   type IpcListener,
+  type IpcSyncEvent,
   type IpcSyncListener,
 } from '../../src/main/sessions/sessionIpc.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
@@ -45,13 +46,24 @@ function setup() {
     if (h === undefined) throw new Error(`no handler for ${channel}`);
     return await h(event as Parameters<IpcListener>[0], ...args);
   };
-  /** Like ipcRenderer.sendSync: the listener must set returnValue before it returns. */
+  /**
+   * Like Electron's sendSync: the first assignment to returnValue is the reply, sent at once,
+   * so a second assignment would never reach the window. The fake throws on it instead.
+   */
   const sendSync = (channel: string, frame: unknown, ...args: unknown[]) => {
     const h = syncHandlers.get(channel);
     if (h === undefined) throw new Error(`no sync handler for ${channel}`);
-    const event = { ...(frame as object), returnValue: undefined as unknown };
+    let reply: { value: unknown } | undefined;
+    const event = Object.defineProperty({ ...(frame as object) }, 'returnValue', {
+      get: () => reply?.value,
+      set: (value: unknown) => {
+        if (reply !== undefined) throw new Error('returnValue assigned twice');
+        reply = { value };
+      },
+    }) as IpcSyncEvent;
     h(event, ...args);
-    return event.returnValue;
+    if (reply === undefined) throw new Error('no reply');
+    return reply.value;
   };
   const count = (table: 'sessions' | 'messages') =>
     z.object({ n: z.number() }).parse(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).n;

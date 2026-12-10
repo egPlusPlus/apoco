@@ -19,6 +19,7 @@ interface Bridge {
   setKey(key: string): Promise<{ ok: boolean }>;
   openQuestions(): Promise<{ id: string; originText: string }[]>;
   getSession(id: string): Promise<{ draft: string } | null>;
+  saveDraftNow(request: { sessionId: string; draft: string }): { saved: boolean };
 }
 
 const opened: ElectronApplication[] = [];
@@ -181,6 +182,27 @@ for (const how of ['app.close()', 'app.quit()'] as const) {
     );
   });
 }
+
+test('the unload save answers saved for an open session, and the draft is stored', async () => {
+  const { win } = await launchWithKey(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
+  await askOnHome(win, 'Is the sync save answered?');
+  const [row] = await openQuestions(win);
+  const id = row?.id ?? '';
+  const reply = await win.evaluate(
+    (sid) =>
+      (globalThis as unknown as { apoco: Bridge }).apoco.saveDraftNow({
+        sessionId: sid,
+        draft: 'yes',
+      }),
+    id,
+  );
+  expect(reply).toEqual({ saved: true });
+  const session = await win.evaluate(
+    (sid) => (globalThis as unknown as { apoco: Bridge }).apoco.getSession(sid),
+    id,
+  );
+  expect(session?.draft).toBe('yes');
+});
 
 test('text typed just before leaving the session is there when it is reopened', async () => {
   const { win } = await launchWithKey(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
