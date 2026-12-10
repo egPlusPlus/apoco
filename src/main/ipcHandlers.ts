@@ -16,6 +16,7 @@ import {
 } from '../shared/ipc.js';
 import { guarded, type IpcLike, type IpcListener, type IpcSyncListener } from './ipcGuard.js';
 import type { Registered } from './ipcSurface.js';
+import { registerNotesIpc, type NotesIpcDeps } from './notes/notesIpc.js';
 import { registerSessionIpc, type SessionIpcDeps } from './sessions/sessionIpc.js';
 import { registerTurnIpc, type TurnIpcDeps } from './sessions/turnIpc.js';
 import { registerUsageIpc, type UsageIpcDeps } from './usage/usageIpc.js';
@@ -32,6 +33,7 @@ export interface IpcDeps {
   };
   readonly sessions: SessionIpcDeps;
   readonly voice: VoiceIpcDeps;
+  readonly notes: NotesIpcDeps;
   readonly turns: TurnIpcDeps['turns'];
   readonly usage: UsageIpcDeps;
 }
@@ -86,6 +88,7 @@ export function registerIpc(target: IpcLike, deps: IpcDeps): Registered {
   });
   registerSessionIpc(ipc, deps.sessions);
   registerVoiceIpc(ipc, deps.voice);
+  registerNotesIpc(ipc, deps.notes);
   registerTurnIpc(ipc, { ...deps.sessions, turns: deps.turns });
   registerUsageIpc(ipc, deps.usage);
   return { invoke, sync };
