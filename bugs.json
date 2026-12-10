@@ -141,5 +141,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-012",
+    "title": "Short one-word spoken answers may be dropped by the 0.5 s voiced-time minimum",
+    "expected": "A spoken 'yes' or 'no' reaches whisper and is transcribed",
+    "saw": "Unproven: MIN_UTTERANCE_MS counts only voiced 20 ms frames above -40 dBFS, so a short word with quiet gaps may fall under 0.5 s",
+    "repro": "Run recorded short words through PauseDetector/Listener and check whether they are transcribed",
+    "severity": "medium",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
