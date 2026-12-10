@@ -1,0 +1,99 @@
+import type { Span, Tracer } from '@opentelemetry/api';
+import { z } from 'zod';
+import {
+  OpenQuestionsResultSchema,
+  SessionCreateRequestSchema,
+  SessionDraftRequestSchema,
+  SessionDraftResultSchema,
+  SessionGetResultSchema,
+  SessionViewSchema,
+  UlidSchema,
+  sessionChannels,
+  type SessionDraftRequest,
+  type SessionDraftResult,
+} from '../../shared/sessionIpc.js';
+import type { Db } from '../db/db.js';
+import { guarded, guardedSync, type IpcLike } from '../ipcGuard.js';
+import { createAskSession, getSession, listOpenQuestions, saveDraft } from './sessionStore.js';
+
+export type {
+  IpcLike as IpcRegistrar,
+  IpcListener,
+  IpcSyncEvent,
+  IpcSyncListener,
+} from '../ipcGuard.js';
+
+export interface SessionIpcDeps {
+  readonly db: Db;
+  readonly tracer: Tracer;
+}
+
+/**
+ * The session channels, each behind registerIpc's guard (src/main/ipcGuard.ts) and in a span
+ * that holds ids and sizes, never text. registerIpc calls this; nothing else does.
+ */
+export function registerSessionIpc(ipc: IpcLike, deps: SessionIpcDeps): void {
+  const { db, tracer } = deps;
+  const trace = (span: string) => ({ tracer, span });
+
+  guarded(ipc, sessionChannels.create, {
+    args: z.tuple([SessionCreateRequestSchema]),
+    result: SessionViewSchema,
+    trace: trace('session.create'),
+    run: (span, request) => {
+      const view = createAskSession(db, request.originText);
+      span?.setAttributes({
+        'session.kind': view.kind,
+        'session.id': view.id,
+        'session.origin_chars': view.originText.length,
+      });
+      return view;
+    },
+  });
+
+  const draft = (span: Span | undefined, request: SessionDraftRequest): SessionDraftResult => {
+    const saved = saveDraft(db, request.sessionId, request.draft);
+    span?.setAttributes({
+      'session.id': request.sessionId,
+      'session.draft_chars': request.draft.length,
+      'session.draft_saved': saved,
+    });
+    return { saved };
+  };
+  const draftArgs = z.tuple([SessionDraftRequestSchema]);
+  guarded(ipc, sessionChannels.draft, {
+    args: draftArgs,
+    result: SessionDraftResultSchema,
+    trace: trace('session.draft'),
+    run: draft,
+  });
+  guardedSync(ipc, sessionChannels.draftNow, {
+    args: draftArgs,
+    result: SessionDraftResultSchema,
+    refused: { saved: false },
+    trace: trace('session.draft_now'),
+    run: draft,
+  });
+
+  guarded(ipc, sessionChannels.get, {
+    args: z.tuple([UlidSchema]),
+    result: SessionGetResultSchema,
+    trace: trace('query.session'),
+    run: (span, sessionId) => {
+      const view = getSession(db, sessionId);
+      span?.setAttributes({ 'session.id': sessionId, 'session.found': view !== null });
+      return view;
+    },
+  });
+
+  guarded(ipc, sessionChannels.questions, {
+    args: z.tuple([]),
+    result: OpenQuestionsResultSchema,
+    trace: trace('query.questions'),
+    run: (span) => {
+      const rows = listOpenQuestions(db);
+      span?.setAttribute('session.count', rows.length);
+      return rows;
+    },
+  });
+}

@@ -1,10 +1,10 @@
-import type { AppEnv } from '../shared/env.js';
-import { channels } from '../shared/ipc.js';
+import { contract } from '../shared/ipc.js';
 import type { Logger } from './log/logger.js';
 
 /**
  * The runtime half of "every handler goes through registerIpc": lint catches the plain ways
- * around it, and this catches the rest by looking at what is actually registered.
+ * around it, and this catches the rest by looking at what is actually registered. It runs at
+ * startup and whenever a webContents or frame appears; main's own later code is trusted.
  */
 
 /** Invoke channels Electron registers itself (seen in Electron 45). Recheck on upgrade. */
@@ -16,92 +16,125 @@ const ELECTRON_EVENTS: readonly string[] = ['error'];
 /** webContents events that deliver ipcRenderer.send messages; app code must not listen. */
 const MESSAGE_EVENTS = ['ipc-message', 'ipc-message-sync'] as const;
 
-/** ipcMain or webContents.ipc: an EventEmitter that also keeps its invoke handlers. */
-export interface RegistryLike {
-  eventNames(): (string | symbol)[];
+/** What registerIpc registered: the exact listener function for each channel. */
+export interface Registered {
+  readonly invoke: ReadonlyMap<string, unknown>;
+  readonly sync: ReadonlyMap<string, unknown>;
 }
 
-export interface ContentsLike {
-  listenerCount(event: string): number;
+/** ipcMain, webContents.ipc or a frame's ipc: an EventEmitter that also keeps invoke handlers. */
+export interface RegistryLike {
+  eventNames(): (string | symbol)[];
+  listeners(event: string): unknown[];
+}
+
+interface HasIpc {
   readonly ipc: RegistryLike;
 }
+
+export interface ContentsLike extends HasIpc {
+  isDestroyed(): boolean;
+  listenerCount(event: string): number;
+  /** framesInSubtree includes the main frame itself. */
+  readonly mainFrame: { readonly framesInSubtree: readonly HasIpc[] };
+}
+
+// eslint-disable-next-line no-restricted-syntax -- reads an ipc registry only to check it is empty
+const ipcOf = (owner: HasIpc): RegistryLike => owner.ipc;
 
 /**
  * Electron's handler map is private (_invokeHandlers); there is no public list. If it ever
  * disappears the check reports that, so an upgrade can't silently turn it off.
  */
-function invokeChannels(registry: RegistryLike): string[] | undefined {
+function invokeHandlers(registry: RegistryLike): Map<unknown, unknown> | undefined {
   const handlers: unknown = Reflect.get(registry, '_invokeHandlers');
-  if (!(handlers instanceof Map)) return undefined;
-  return [...handlers.keys()].map(String);
+  return handlers instanceof Map ? handlers : undefined;
 }
 
+const NOTHING: Registered = { invoke: new Map(), sync: new Map() };
+
+/**
+ * Problems with one registry: it must hold, for each channel of `want`, exactly the function
+ * registerIpc registered (as handler, or as the one listener), and nothing else but Electron's own.
+ */
 function registryProblems(
   name: string,
   registry: RegistryLike,
-  expected: readonly string[],
+  channels: { readonly invoke: readonly string[]; readonly sync: readonly string[] },
+  want: Registered,
 ): string[] {
   const problems: string[] = [];
-  const invoke = invokeChannels(registry);
-  if (invoke === undefined) {
+  const handlers = invokeHandlers(registry);
+  if (handlers === undefined) {
     problems.push(
       `${name}: cannot see invoke handlers (_invokeHandlers is gone; recheck for this Electron)`,
     );
   } else {
-    const extra = invoke.filter(
-      (c) => !expected.includes(c) && !ELECTRON_INVOKE_CHANNELS.includes(c),
-    );
+    const extra = [...handlers.keys()]
+      .map(String)
+      .filter((c) => !channels.invoke.includes(c) && !ELECTRON_INVOKE_CHANNELS.includes(c));
     if (extra.length > 0)
       problems.push(`${name}: invoke handlers outside the contract: ${extra.join(', ')}`);
-    for (const c of expected)
-      if (!invoke.includes(c)) problems.push(`${name}: no handler for ${c}`);
+    for (const c of channels.invoke) {
+      const handler = handlers.get(c);
+      if (handler === undefined) problems.push(`${name}: no handler for ${c}`);
+      else if (handler !== want.invoke.get(c))
+        problems.push(`${name}: ${c} is not registerIpc’s handler`);
+    }
   }
   const events = registry
     .eventNames()
     .map(String)
-    .filter((e) => !ELECTRON_EVENTS.includes(e));
+    .filter((e) => !ELECTRON_EVENTS.includes(e) && !channels.sync.includes(e));
   if (events.length > 0) problems.push(`${name}: message listeners: ${events.join(', ')}`);
+  for (const c of channels.sync) {
+    const listeners = registry.listeners(c);
+    if (listeners.length !== 1 || listeners[0] !== want.sync.get(c))
+      problems.push(`${name}: ${c} is not registerIpc’s listener`);
+  }
   return problems;
 }
 
 /**
- * Everything wrong with the IPC surface: ipcMain must hold exactly the contract's invoke
- * channels (what registerIpc reported registering) and no on/once listeners; each webContents
- * must have no ipc-message listeners and nothing on its own ipc registry.
+ * Everything wrong with the IPC surface: ipcMain must hold exactly the contract's channels, each
+ * with the function registerIpc registered and nothing more; each live webContents must have no
+ * ipc-message listeners, and its ipc registry and every frame's must be empty.
  */
 export function ipcSurfaceProblems(
   main: RegistryLike,
-  registered: readonly string[],
+  registered: Registered,
   contents: readonly ContentsLike[],
 ): string[] {
-  const contract: readonly string[] = Object.values(channels);
   const problems: string[] = [];
-  const same =
-    registered.length === contract.length && contract.every((c) => registered.includes(c));
-  if (!same) problems.push('registerIpc registered a different set than the contract');
-  problems.push(...registryProblems('ipcMain', main, contract));
+  const same = (have: ReadonlyMap<string, unknown>, want: readonly string[]) =>
+    have.size === want.length && want.every((c) => have.has(c));
+  if (!same(registered.invoke, contract.invoke) || !same(registered.sync, contract.sync))
+    problems.push('registerIpc registered a different set than the contract');
+  problems.push(...registryProblems('ipcMain', main, contract, registered));
+  const none = { invoke: [], sync: [] };
   for (const wc of contents) {
+    if (wc.isDestroyed()) continue;
     for (const event of MESSAGE_EVENTS) {
       if (wc.listenerCount(event) > 0) problems.push(`webContents: ${event} listeners`);
     }
-    // eslint-disable-next-line no-restricted-syntax -- reads webContents.ipc only to check it is empty
-    problems.push(...registryProblems('webContents.ipc', wc.ipc, []));
+    problems.push(...registryProblems('webContents.ipc', ipcOf(wc), none, NOTHING));
+    for (const frame of wc.mainFrame.framesInSubtree)
+      problems.push(...registryProblems('frame.ipc', ipcOf(frame), none, NOTHING));
   }
   return [...new Set(problems)];
 }
 
 /**
- * In dev and ci an unexpected surface throws. In prod it is logged (a fixed message, and the
- * problems, which name only channels and events) and the app quits rather than run with it.
+ * An unexpected surface is logged (a fixed message, and the problems, which name only channels
+ * and events) and the app quits, in every env: fail closed. It never throws, since it runs from
+ * timers and event handlers, where a throw would leave the app running.
  */
 export function enforceIpcSurface(
   problems: readonly string[],
-  env: AppEnv['APOCO_ENV'],
   log: Pick<Logger, 'error'>,
   quit: (code: number) => void,
 ): void {
   if (problems.length === 0) return;
-  if (env !== 'prod') throw new Error(`unexpected IPC surface: ${problems.join('; ')}`);
   log.error('ipc.surface_unexpected', { problems });
   quit(1);
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SessionBridge, sessionChannels } from './sessionIpc.js';
 
 /** Every channel the window may use. main validates each payload with these schemas. */
 export const HealthReportSchema = z.object({
@@ -84,8 +85,34 @@ export const channels = {
   keyRemove: 'key:remove',
 } as const;
 
+type Sessions = typeof sessionChannels;
+
+/**
+ * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
+ * these, and main's runtime check refuses to run with anything else. Session names are typed
+ * literals because Turbopack can't resolve a './x.js' value import between shared files.
+ */
+export const contract = {
+  /** ipcRenderer.invoke channels: ipcMain.handle. */
+  invoke: [
+    channels.health,
+    channels.keyStatus,
+    channels.keySet,
+    channels.keyTest,
+    channels.keyRemove,
+    'session:create' satisfies Sessions['create'],
+    'session:draft' satisfies Sessions['draft'],
+    'query:session' satisfies Sessions['get'],
+    'query:questions' satisfies Sessions['questions'],
+  ],
+  /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
+  sync: ['session:draft-now' satisfies Sessions['draftNow']],
+} as const;
+export type InvokeChannel = (typeof contract.invoke)[number];
+export type SyncChannel = (typeof contract.sync)[number];
+
 /** The API the preload script exposes as window.apoco. */
-export interface ApocoBridge {
+export interface ApocoBridge extends SessionBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */

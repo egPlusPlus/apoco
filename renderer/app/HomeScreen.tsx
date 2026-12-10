@@ -1,5 +1,18 @@
 import { useEffect, useState } from 'react';
+import { composerKeyAction } from '../../src/shared/composer';
 import { HealthReportSchema, type ApocoBridge, type HealthReport } from '../../src/shared/ipc';
+import {
+  MAX_TURN_TEXT,
+  OpenQuestionsResultSchema,
+  TOO_LONG_TO_ASK,
+  lengthNote,
+  questionTooLong,
+  SessionGetResultSchema,
+  SessionViewSchema,
+  type OpenQuestion,
+  type SessionView,
+} from '../../src/shared/sessionIpc';
+import { SessionScreen } from './SessionScreen';
 
 declare global {
   interface Window {
@@ -9,13 +22,19 @@ declare global {
 
 const NO_BRIDGE = 'Open Apoco from the Mac app, not a browser.';
 const NO_DB = 'The app could not reach its database.';
+const NOT_STARTED = 'Couldn’t start that question. It’s still here; press Enter to try again.';
+const NOT_OPENED = 'Couldn’t open that question. Try again.';
 
 class NoBridgeError extends Error {}
 
+function bridge(): ApocoBridge {
+  const b = window.apoco;
+  if (b === undefined) throw new NoBridgeError();
+  return b;
+}
+
 async function loadHealth(): Promise<HealthReport> {
-  const bridge = window.apoco;
-  if (bridge === undefined) throw new NoBridgeError();
-  return HealthReportSchema.parse(await bridge.health());
+  return HealthReportSchema.parse(await bridge().health());
 }
 
 type State =
@@ -23,7 +42,7 @@ type State =
   | { kind: 'ready'; report: HealthReport }
   | { kind: 'error'; message: string };
 
-export function HomeScreen() {
+function Health() {
   const [state, setState] = useState<State>({ kind: 'loading' });
 
   useEffect(() => {
@@ -43,8 +62,6 @@ export function HomeScreen() {
 
   return (
     <>
-      <h1>Apoco</h1>
-      <p className="muted">A tutor that asks until you work it out.</p>
       {state.kind === 'loading' && <p className="muted">Checking…</p>}
       {state.kind === 'ready' && (
         <p className="status" data-testid="health">
@@ -52,6 +69,144 @@ export function HomeScreen() {
         </p>
       )}
       {state.kind === 'error' && <p role="alert">{state.message}</p>}
+    </>
+  );
+}
+
+/** Enter asks (opens an ask session), Shift+Enter adds a line, blank input does nothing. */
+function AskComposer({ onOpen }: { onOpen: (session: SessionView) => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const note = lengthNote(text.length);
+
+  async function ask(question: string) {
+    if (questionTooLong(question)) {
+      setError(TOO_LONG_TO_ASK);
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      const session = SessionViewSchema.parse(
+        await bridge().createSession({ kind: 'ask', originText: question }),
+      );
+      onOpen(session);
+    } catch (e: unknown) {
+      setError(e instanceof NoBridgeError ? NO_BRIDGE : NOT_STARTED);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="composer">
+      <label htmlFor="ask" className="visually-hidden">
+        What’s on your mind?
+      </label>
+      <textarea
+        id="ask"
+        rows={2}
+        placeholder="What’s on your mind?"
+        maxLength={MAX_TURN_TEXT}
+        value={text}
+        readOnly={busy}
+        aria-describedby="ask-hint"
+        onChange={(e) => {
+          setText(e.target.value);
+          if (error === TOO_LONG_TO_ASK && !questionTooLong(e.target.value)) setError(undefined);
+        }}
+        onKeyDown={(e) => {
+          const action = composerKeyAction(
+            { key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing },
+            e.currentTarget.value,
+          );
+          if (action === 'type') return;
+          e.preventDefault();
+          if (action === 'send' && !busy) void ask(e.currentTarget.value);
+        }}
+      />
+      <p id="ask-hint" className="muted small">
+        Enter to ask · Shift+Enter for a new line
+      </p>
+      {note !== undefined && (
+        <p className="muted small count" data-testid="ask-count">
+          {note}
+        </p>
+      )}
+      {error !== undefined && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/** Open ask sessions to come back to, with whatever was left unsent in them. */
+function OpenQuestions({ onOpen }: { onOpen: (session: SessionView) => void }) {
+  const [rows, setRows] = useState<OpenQuestion[]>([]);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    Promise.resolve()
+      .then(async () => OpenQuestionsResultSchema.parse(await bridge().openQuestions()))
+      .then((r) => {
+        if (live) setRows(r);
+      })
+      .catch(() => {
+        // Health already says when the bridge or database is missing.
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  async function open(id: string) {
+    setError(false);
+    try {
+      const session = SessionGetResultSchema.parse(await bridge().getSession(id));
+      if (session === null) setError(true);
+      else onOpen(session);
+    } catch {
+      setError(true);
+    }
+  }
+
+  if (rows.length === 0) return null;
+  return (
+    <section className="questions" aria-labelledby="questions-h">
+      <h2 id="questions-h">Your questions</h2>
+      <ul>
+        {rows.map((row) => (
+          <li key={row.id}>
+            <button type="button" onClick={() => void open(row.id)}>
+              {row.originText}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert">{NOT_OPENED}</p>}
+    </section>
+  );
+}
+
+export function HomeScreen() {
+  const [session, setSession] = useState<SessionView | undefined>();
+
+  if (session !== undefined)
+    return (
+      <SessionScreen
+        session={session}
+        onBack={() => {
+          setSession(undefined);
+        }}
+      />
+    );
+
+  return (
+    <>
+      <h1>Apoco</h1>
+      <p className="muted">A tutor that asks until you work it out.</p>
+      <Health />
+      <AskComposer onOpen={setSession} />
+      <OpenQuestions onOpen={setSession} />
     </>
   );
 }

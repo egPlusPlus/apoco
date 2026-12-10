@@ -5,7 +5,7 @@ import { channels } from '../shared/ipc.js';
 import { boot, openLog, type Core } from './boot.js';
 import { checkHealth } from './health.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
-import { enforceIpcSurface } from './ipcSurface.js';
+import { enforceIpcSurface, type Registered } from './ipcSurface.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
@@ -31,7 +31,7 @@ protocol.registerSchemesAsPrivileged([
 
 let core: Core | undefined;
 /** What registerIpc registered; the runtime surface check compares against it. */
-let registered: readonly string[] | undefined;
+let registered: Registered | undefined;
 const log = openLog();
 
 function rendererRoot(): string {
@@ -62,6 +62,7 @@ function lockDown(): void {
   app.on('web-contents-created', (_event, contents) => {
     // After whatever code created it has run, its IPC surface must still be empty.
     setImmediate(checkIpcSurface);
+    contents.on('did-frame-finish-load', checkIpcSurface);
     contents.on('will-navigate', (event, url) => {
       if (!isAppSender(url)) event.preventDefault();
     });
@@ -73,12 +74,19 @@ function lockDown(): void {
 }
 
 /**
- * Refuses to run with an IPC surface other than the contract: throws in dev and ci, logs and
- * quits in prod. Runs after startup and for each new webContents.
+ * Refuses to run with an IPC surface other than the contract: logs and quits, in every env.
+ * Runs after startup and as webContents and frames appear. If the surface can't even be read,
+ * that counts as a problem too.
  */
 function checkIpcSurface(): void {
   if (core === undefined || registered === undefined) return;
-  enforceIpcSurface(ipcSurfaceNow(registered), core.env.APOCO_ENV, log, (code) => {
+  let problems: string[];
+  try {
+    problems = ipcSurfaceNow(registered);
+  } catch {
+    problems = ['the IPC surface could not be read'];
+  }
+  enforceIpcSurface(problems, log, (code) => {
     app.exit(code);
   });
 }
@@ -99,6 +107,7 @@ function wireIpc(c: Core): void {
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
     keys,
+    sessions: { db: c.db, tracer: c.telemetry.tracer },
   });
 }
 

@@ -1,19 +1,45 @@
-import { describe, expect, it } from 'vitest';
-import { registerIpc, type InvokeEvent, type IpcLike } from '../../src/main/ipcHandlers.js';
-import { channels, type KeyStatus } from '../../src/shared/ipc.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { migrate, openDb } from '../../src/main/db/db.js';
+import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ipcGuard.js';
+import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
+import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
+import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
+import { sessionChannels } from '../../src/shared/sessionIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
 // payload the channel expects. Nothing behind the guard runs when it refuses.
 
-type Listener = (event: InvokeEvent, ...args: unknown[]) => unknown;
+type Listener = (event: IpcSenderEvent, ...args: unknown[]) => Promise<unknown>;
+type InvokeEvent = IpcSenderEvent;
+
+let telemetry: Telemetry | undefined;
+afterEach(async () => {
+  await telemetry?.shutdown();
+  telemetry = undefined;
+});
+
+/** Session deps on a scratch database; the session channels' behavior is sessionIpc.test.ts's. */
+function sessions(): IpcDeps['sessions'] {
+  const db = openDb(join(mkdtempSync(join(tmpdir(), 'apoco-ipch-')), 'tutor.db'));
+  migrate(db);
+  telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
+  return { db, tracer: telemetry.tracer };
+}
 
 const OK: KeyStatus = { state: 'ok', last4: 'WXYZ' };
 
 function setup() {
   const listeners = new Map<string, Listener>();
+  const syncListeners = new Map<string, IpcSyncListener>();
   const ipc: IpcLike = {
     handle(channel, listener) {
       listeners.set(channel, listener);
+    },
+    on(channel, listener) {
+      syncListeners.set(channel, listener);
     },
   };
   const calls: string[] = [];
@@ -40,6 +66,7 @@ function setup() {
         return Promise.resolve({ ok: true, status: { state: 'missing' } });
       },
     },
+    sessions: sessions(),
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
     await Promise.resolve();
@@ -48,18 +75,30 @@ function setup() {
     const event: InvokeEvent = { senderFrame: url === undefined ? null : { url } };
     return listener(event, ...args);
   };
-  return { listeners, calls, invoke, registered };
+  return { listeners, syncListeners, calls, invoke, registered };
 }
 
 const APP = 'app://apoco/';
 const ALL = Object.values(channels);
+const INVOKE: readonly string[] = contract.invoke;
+const SYNC: readonly string[] = contract.sync;
 const NO_PAYLOAD = [channels.health, channels.keyStatus, channels.keyTest, channels.keyRemove];
 
 describe('registerIpc', () => {
   it('registers exactly the channels in the contract, and says so', () => {
-    const { listeners, registered } = setup();
-    expect([...listeners.keys()].sort()).toEqual([...ALL].sort());
-    expect([...registered].sort()).toEqual([...ALL].sort());
+    const { listeners, syncListeners, registered } = setup();
+    expect([...listeners.keys()].sort()).toEqual([...INVOKE].sort());
+    expect([...syncListeners.keys()]).toEqual([...SYNC]);
+    // It reports the very functions it registered, so main can check nothing replaced them.
+    expect(registered.invoke).toEqual(listeners);
+    for (const [c, l] of listeners) expect(registered.invoke.get(c)).toBe(l);
+    for (const [c, l] of syncListeners) expect(registered.sync.get(c)).toBe(l);
+    expect(registered.sync.size).toBe(SYNC.length);
+  });
+
+  it('the contract is every key channel and every session channel', () => {
+    expect([...INVOKE, ...SYNC].sort()).toEqual([...ALL, ...Object.values(sessionChannels)].sort());
+    expect(SYNC).toEqual([sessionChannels.draftNow]);
   });
 
   it.each(ALL)('%s refuses a foreign or missing sender and runs nothing', async (channel) => {
@@ -74,9 +113,9 @@ describe('registerIpc', () => {
   it.each(NO_PAYLOAD)('%s refuses any payload and runs nothing', async (channel) => {
     const { calls, invoke } = setup();
     for (const bad of ['x', null, {}, 0]) {
-      await expect(invoke(channel, APP, bad)).rejects.toThrow('unexpected payload');
+      await expect(invoke(channel, APP, bad)).rejects.toThrow('malformed payload');
     }
-    await expect(invoke(channel, APP, undefined, 'extra')).rejects.toThrow('unexpected payload');
+    await expect(invoke(channel, APP, undefined, 'extra')).rejects.toThrow('malformed payload');
     expect(calls).toEqual([]);
   });
 
@@ -109,7 +148,10 @@ describe('registerIpc', () => {
   it('refuses a result that breaks the contract instead of sending it', async () => {
     const listeners = new Map<string, Listener>();
     registerIpc(
-      { handle: (c, l) => listeners.set(c, l) },
+      {
+        handle: (c, l) => listeners.set(c, l),
+        on: () => undefined,
+      },
       {
         health: () => Promise.resolve({ db: 'ok', schemaVersion: 2, version: '0.1.0' }),
         keys: {
@@ -119,6 +161,7 @@ describe('registerIpc', () => {
           test: () => Promise.resolve({ ok: true, status: OK }),
           remove: () => Promise.resolve({ ok: true, status: { state: 'missing' } }),
         },
+        sessions: sessions(),
       },
     );
     const status = listeners.get(channels.keyStatus);

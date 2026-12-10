@@ -188,11 +188,12 @@ ERRORS = [
 IPC = [
  ('key:status','invoke','→ {state: ok · missing · invalid, last4}'),('key:set','invoke','key text → ok or error. The only time the key crosses IPC'),
  ('key:test · key:remove','invoke','→ ok or error'),('session:create','invoke','{kind, courseId?, caseId?, originText, attachmentId?} → session'),
+ ('session:draft','invoke','{sessionId, draft} → {saved}. The composer’s unsent text, saved when typing pauses'),('session:draft-now','sendSync','{sessionId, draft} → {saved}. The same save while the window unloads, so it lands before quitting'),
  ('session:send','invoke','{sessionId, text, attachmentId?, via} → turnId'),('session:stop','invoke','{turnId}. Aborts the stream; the partial reply is kept'),
  ('turn:delta · turn:done · turn:error','event','{turnId, text} · {messageId} · {kind, retryAfter?}'),('evidence:updated','event','{claimIds}. Screens re-query strength'),
  ('attachment:add','invoke','image bytes → attachmentId (resized to ≤ 1568 px)'),('voice:model:add','invoke','{kind, path} → model or error'),
  ('voice:pcm','send','16 kHz PCM frames while listening'),('voice:transcript','event','{text, final}'),('tts:audio','event','{turnId, seq, pcm}'),
- ('query:*','invoke','read-only screen queries: course, graph, notes, review'),
+ ('query:*','invoke','read-only screen queries: session, questions (open asks), course, graph, notes, review'),
 ]
 DISK = [
  ('tutor.db, tutor.db-wal','Everything in the schema below'),('secrets/anthropic.key','The encrypted key, mode 0600'),
