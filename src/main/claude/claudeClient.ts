@@ -11,7 +11,7 @@ import type { z } from 'zod';
 import type { Db } from '../db/db.js';
 import type { ApiKey } from '../key/apiKey.js';
 import { createClaudeSdk, type Fetch } from '../key/claudeSdk.js';
-import { recordAgentRun, type StopReason } from './agentRuns.js';
+import { recordAgentRun, type AgentRun, type StopReason } from './agentRuns.js';
 import { CLAUDE_MODEL, effortFor, STOP_REASONS, type AgentName } from './agents.js';
 import { classifyThrown, errorClassName, PARSE_ERROR_NAME, type ClaudeError } from './errors.js';
 
@@ -37,9 +37,14 @@ export interface CallInput {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * runId is the agent_runs row for this call. It is null only with error kind 'unrecorded':
+ * every call yields exactly one row or that typed error, never a throw.
+ */
 export type ClaudeResult<T> =
   | { readonly ok: true; readonly value: T; readonly runId: string }
-  | { readonly ok: false; readonly error: ClaudeError; readonly runId: string };
+  | { readonly ok: false; readonly error: ClaudeError; readonly runId: string }
+  | { readonly ok: false; readonly error: { readonly kind: 'unrecorded' }; readonly runId: null };
 
 export interface ClaudeClientDeps {
   readonly db: Db;
@@ -200,7 +205,7 @@ export class ClaudeClient {
             cacheRead: usage?.cache_read_input_tokens ?? 0,
             cacheWrite: usage?.cache_creation_input_tokens ?? 0,
           };
-          const runId = recordAgentRun(this.deps.db, {
+          const run: AgentRun = {
             agent: meta.agent,
             model: message?.model ?? CLAUDE_MODEL,
             effort,
@@ -208,12 +213,10 @@ export class ClaudeClient {
             promptVersion: meta.promptVersion,
             ...tokens,
             stopReason,
-            // The row needs a stop_reason or an error; a reply without one is itself the error.
-            error: outcome.ok
-              ? null
-              : (outcome.errorName ?? (stopReason === null ? 'MissingStopReason' : null)),
+            error: outcome.ok ? null : outcome.errorName,
             latencyMs,
-          });
+          };
+          const runId = this.record(run);
 
           span.setAttributes({
             'claude.input_tokens': tokens.inputTokens,
@@ -223,12 +226,16 @@ export class ClaudeClient {
           });
           if (stopReason !== null) span.setAttribute('claude.stop_reason', stopReason);
 
+          if (!outcome.ok && outcome.error.kind === 'auth') this.notifyKeyRejected();
+          if (runId === null) {
+            span.setStatus({ code: SpanStatusCode.ERROR, message: 'unrecorded' });
+            return { ok: false, error: { kind: 'unrecorded' }, runId: null };
+          }
           if (outcome.ok) {
             span.setStatus({ code: SpanStatusCode.OK });
             return { ok: true, value: outcome.value, runId };
           }
           span.setStatus({ code: SpanStatusCode.ERROR, message: outcome.error.kind });
-          if (outcome.error.kind === 'auth') this.deps.onKeyRejected?.();
           return { ok: false, error: outcome.error, runId };
         } catch (error: unknown) {
           span.setStatus({ code: SpanStatusCode.ERROR, message: errorClassName(error) });
@@ -239,7 +246,44 @@ export class ClaudeClient {
       },
     );
   }
+
+  /**
+   * Writes the call's row. If it breaks a constraint (say a session id that doesn't exist),
+   * a minimal row still records the spend and is marked AgentRunRecordError. If even that
+   * can't be written, null: the caller gets the typed 'unrecorded' error, never a throw.
+   */
+  private record(run: AgentRun): string | null {
+    try {
+      return recordAgentRun(this.deps.db, run);
+    } catch {
+      try {
+        return recordAgentRun(this.deps.db, {
+          ...run,
+          sessionId: null,
+          promptVersion:
+            Number.isSafeInteger(run.promptVersion) && run.promptVersion >= 0
+              ? run.promptVersion
+              : 0,
+          error: RECORD_ERROR_NAME,
+        });
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  /** The 401 hook must not turn an auth result into a throw, so its failures are dropped. */
+  private notifyKeyRejected(): void {
+    try {
+      this.deps.onKeyRejected?.();
+    } catch {
+      // Deliberately ignored: nothing about the key or the error is logged.
+    }
+  }
 }
+
+/** agent_runs.error for a row whose full form broke a constraint and was written minimal. */
+const RECORD_ERROR_NAME = 'AgentRunRecordError';
 
 function requestOptions(input: CallInput): { signal?: AbortSignal } {
   return input.signal === undefined ? {} : { signal: input.signal };
@@ -253,9 +297,13 @@ function textOf(message: BetaMessage): string {
   return message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('');
 }
 
-/** Turns a stop_reason other than end_turn / stop_sequence into its ClaudeError. */
+/**
+ * Turns a stop_reason other than end_turn / stop_sequence into its ClaudeError. The API can
+ * send a value newer than the SDK's types; it is unexpected_stop, and the row records it as
+ * error UnknownStopReason (its stop_reason column stays null, which the CHECK allows).
+ */
 function interpretStop(message: BetaMessage): Outcome<never> | undefined {
-  const reason = message.stop_reason;
+  const reason: string | null = message.stop_reason;
   switch (reason) {
     case 'end_turn':
     case 'stop_sequence':
@@ -277,8 +325,19 @@ function interpretStop(message: BetaMessage): Outcome<never> | undefined {
     case 'tool_use':
     case 'pause_turn':
     case 'compaction':
-    case null:
       return { ok: false, error: { kind: 'unexpected_stop', stopReason: reason }, errorName: null };
+    case null:
+      return {
+        ok: false,
+        error: { kind: 'unexpected_stop', stopReason: null },
+        errorName: 'MissingStopReason',
+      };
+    default:
+      return {
+        ok: false,
+        error: { kind: 'unexpected_stop', stopReason: reason },
+        errorName: 'UnknownStopReason',
+      };
   }
 }
 

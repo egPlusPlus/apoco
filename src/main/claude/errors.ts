@@ -7,6 +7,7 @@ import {
   PermissionDeniedError,
   RateLimitError,
 } from '@anthropic-ai/sdk';
+import type { ErrorType } from '@anthropic-ai/sdk/resources/shared';
 
 /**
  * Why a Claude call didn't produce a usable reply (architecture: "When a call fails").
@@ -35,8 +36,8 @@ export type ClaudeError =
   | { readonly kind: 'parse' }
   /** The caller's AbortSignal fired. */
   | { readonly kind: 'aborted' }
-  /** Any other 4xx: a bug in the request, not something retrying fixes. */
-  | { readonly kind: 'invalid_request'; readonly status: number }
+  /** Any other 4xx (status null when it arrived mid-stream): a bug, not something retrying fixes. */
+  | { readonly kind: 'invalid_request'; readonly status: number | null }
   /** Anything else thrown. */
   | { readonly kind: 'unknown' };
 
@@ -52,11 +53,42 @@ export function classifyThrown(error: unknown): ClaudeError {
   if (error instanceof RateLimitError)
     return { kind: 'rate_limit', retryAfterSeconds: retryAfterSeconds(error.headers) };
   if (error instanceof InternalServerError) return { kind: 'overloaded' };
-  if (error instanceof APIError && typeof error.status === 'number') {
-    if (error.status >= 500) return { kind: 'overloaded' };
-    return { kind: 'invalid_request', status: error.status };
+  if (error instanceof APIError) {
+    if (typeof error.status === 'number') {
+      if (error.status >= 500) return { kind: 'overloaded' };
+      return { kind: 'invalid_request', status: error.status };
+    }
+    // A mid-stream SSE `event: error` arrives after a 200, so there is no status: map its type.
+    return classifyStreamError(
+      error.type,
+      error.headers instanceof Headers ? error.headers : undefined,
+    );
   }
   return { kind: 'unknown' };
+}
+
+function classifyStreamError(type: ErrorType | null, headers: Headers | undefined): ClaudeError {
+  switch (type) {
+    case 'overloaded_error':
+    case 'api_error':
+    case 'timeout_error':
+      return { kind: 'overloaded' };
+    case 'rate_limit_error':
+      return { kind: 'rate_limit', retryAfterSeconds: retryAfterSeconds(headers) };
+    case 'authentication_error':
+      return { kind: 'auth' };
+    case 'permission_error':
+    case 'billing_error':
+      return { kind: 'permission' };
+    case 'invalid_request_error':
+    case 'not_found_error':
+    case 'conflict_error':
+    case 'memory_precondition_failed_error':
+    case 'memory_path_conflict_error':
+      return { kind: 'invalid_request', status: null };
+    case null:
+      return { kind: 'unknown' };
+  }
 }
 
 /**

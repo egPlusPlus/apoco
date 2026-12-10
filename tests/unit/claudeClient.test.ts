@@ -151,6 +151,18 @@ function streamed(deltas: readonly string[], stopReason = 'end_turn'): Respond {
     });
 }
 
+/** Sends message_start and one delta, then an SSE `event: error` of the given type. */
+function erroringStream(errorType: string): Respond {
+  return () =>
+    new Response(
+      sse([
+        ...streamEvents(['partial']).slice(0, 3),
+        ['error', { type: 'error', error: { type: errorType, message: `fake ${errorType}` } }],
+      ]),
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    );
+}
+
 /** Sends message_start and the first delta, then holds the connection open until aborted. */
 function hangingStream(): Respond {
   return (init) => {
@@ -528,6 +540,102 @@ describe('ClaudeClient privacy', () => {
     const { client, spans } = setup([apiError(403, 'permission_error')]);
     await client.structured(meta(), input, Answer);
     expect(spans()).toEqual([expect.objectContaining({ status: 'error' })]);
+  });
+});
+
+describe('ClaudeClient review findings', () => {
+  it('records the session the call belongs to', async () => {
+    const { db, client, runs } = setup([json(200, message('{"answer":1}', 'end_turn'))]);
+    const session = '01J00000000000000000000SES';
+    db.prepare(
+      "INSERT INTO sessions (id, kind, origin_text, status, updated_at) VALUES (?, 'ask', 'o', 'open', 1)",
+    ).run(session);
+    await client.structured({ ...meta('tutor'), sessionId: session }, input, Answer);
+    expect(runs()).toEqual([expect.objectContaining({ session_id: session })]);
+  });
+
+  it.each([
+    ['a JSON', (reason: string) => json(200, message('{"answer":1}', reason))],
+    ['a streamed', (reason: string) => streamed(['x'], reason)],
+  ])(
+    '%s reply with a stop_reason the SDK does not know is unexpected_stop, with one row',
+    async (_name, reply) => {
+      const { client, runs } = setup([reply('some_new_reason')]);
+      const result = await client.structured(meta(), input, Answer, {
+        stream: _name === 'a streamed',
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: { kind: 'unexpected_stop', stopReason: 'some_new_reason' },
+      });
+      expect(runs()).toEqual([
+        expect.objectContaining({
+          stop_reason: null,
+          error: 'UnknownStopReason',
+          input_tokens: 120,
+        }),
+      ]);
+    },
+  );
+
+  it.each([
+    ['overloaded_error', 'overloaded'],
+    ['api_error', 'overloaded'],
+    ['timeout_error', 'overloaded'],
+    ['rate_limit_error', 'rate_limit'],
+    ['authentication_error', 'auth'],
+    ['permission_error', 'permission'],
+    ['invalid_request_error', 'invalid_request'],
+  ])('a mid-stream %s event maps to %s and records the tokens so far', async (type, kind) => {
+    const onKeyRejected = vi.fn();
+    const { client, runs } = setup([erroringStream(type)], { onKeyRejected });
+    const deltas: string[] = [];
+    const result = await client.streamText(meta('tutor'), input, (d) => {
+      deltas.push(d);
+    });
+    expect(deltas).toEqual(['partial']);
+    expect(result).toMatchObject({ ok: false, error: { kind } });
+    expect(runs()).toEqual([
+      expect.objectContaining({ stop_reason: null, error: 'APIError', input_tokens: 120 }),
+    ]);
+    expect(onKeyRejected).toHaveBeenCalledTimes(kind === 'auth' ? 1 : 0);
+  });
+
+  it('a 401 still returns auth when the onKeyRejected hook throws', async () => {
+    const { client, runs } = setup([apiError(401, 'authentication_error')], {
+      onKeyRejected: () => {
+        throw new Error('hook failed');
+      },
+    });
+    const result = await client.structured(meta(), input, Answer);
+    expect(result).toMatchObject({ ok: false, error: { kind: 'auth' } });
+    expect(runs()).toHaveLength(1);
+  });
+
+  it('a row that fails its constraints is replaced by a minimal row, and the reply still returns', async () => {
+    const { client, runs } = setup([json(200, message('{"answer":5}', 'end_turn'))]);
+    const result = await client.structured(
+      { agent: 'grader', promptVersion: 1, sessionId: '01J0000000000000000NOSUCH1' },
+      input,
+      Answer,
+    );
+    expect(result).toMatchObject({ ok: true, value: { answer: 5 } });
+    expect(runs()).toEqual([
+      expect.objectContaining({
+        session_id: null,
+        stop_reason: 'end_turn',
+        error: 'AgentRunRecordError',
+        input_tokens: 120,
+      }),
+    ]);
+    expect(result.runId).toBe(runs()[0]?.id);
+  });
+
+  it('when no row can be written at all, the call returns a typed error instead of throwing', async () => {
+    const { db, client } = setup([json(200, message('{"answer":5}', 'end_turn'))]);
+    db.exec('DROP TABLE agent_runs');
+    const result = await client.structured(meta(), input, Answer);
+    expect(result).toEqual({ ok: false, error: { kind: 'unrecorded' }, runId: null });
   });
 });
 
