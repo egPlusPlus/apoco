@@ -24,6 +24,7 @@ import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
+import { registerSessionIpc } from './sessions/sessionIpc.js';
 import { dataDir } from './paths.js';
 import { pickModelFile } from './voice/modelDialog.js';
 import { registerVoiceIpc } from './voice/voiceIpc.js';
@@ -149,6 +150,7 @@ app
     log.info('app.boot', { version: app.getVersion(), env: core.env.APOCO_ENV });
     serveRenderer();
     registerIpc(core);
+    registerSessionIpc(ipcMain, { db: core.db, tracer: core.telemetry.tracer });
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

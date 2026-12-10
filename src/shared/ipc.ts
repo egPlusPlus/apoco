@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SessionBridge } from './sessionIpc.js';
 
 /** Every channel the window may use. main validates each payload with these schemas. */
 export const HealthReportSchema = z.object({
@@ -104,7 +105,7 @@ export const channels = {
 } as const;
 
 /** The API the preload script exposes as window.apoco. */
-export interface ApocoBridge {
+export interface ApocoBridge extends SessionBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */
