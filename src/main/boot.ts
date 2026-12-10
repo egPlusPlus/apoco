@@ -1,5 +1,5 @@
 import { parseEnv, type AppEnv } from '../shared/env.js';
-import { migrate, openDb, type Db } from './db/db.js';
+import { migrate, openDb, schemaVersion, type Db } from './db/db.js';
 import { dataDir, dbPath } from './paths.js';
 import { pruneSpans } from './telemetry/sqliteSpanExporter.js';
 import { inSpan, startTelemetry, type Telemetry } from './telemetry/tracing.js';
@@ -17,10 +17,13 @@ export const SPAN_RETENTION_DAYS = 7;
 export async function boot(rawEnv: NodeJS.ProcessEnv = process.env): Promise<Core> {
   const env = parseEnv(rawEnv);
   const db = openDb(dbPath(dataDir(env)));
-  migrate(db);
+  const applied = migrate(db);
   pruneSpans(db, SPAN_RETENTION_DAYS);
   const telemetry = startTelemetry(db, env);
-  await inSpan(telemetry.tracer, 'app.boot', () => undefined);
+  await inSpan(telemetry.tracer, 'app.boot', () => undefined, {
+    'db.schema_version': schemaVersion(db),
+    'db.migrations_applied': applied,
+  });
   return {
     env,
     db,

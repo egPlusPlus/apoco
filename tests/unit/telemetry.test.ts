@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
+import { migrations } from '../../src/main/db/migrations.js';
 import { checkHealth } from '../../src/main/health.js';
 import {
   MAX_ATTRIBUTE_STRING,
@@ -35,7 +36,7 @@ describe('local span store', () => {
   it('records the health action as a root span with a child db span in one trace', async () => {
     const { db, t } = setup();
     const report = await checkHealth(db, t.tracer, 'test', { 'smoke.run_id': 'run-1' });
-    expect(report).toEqual({ db: 'ok', schemaVersion: 1, version: 'test' });
+    expect(report).toEqual({ db: 'ok', schemaVersion: migrations.at(-1)?.id, version: 'test' });
 
     const rows = z.array(Row).parse(db.prepare('SELECT * FROM spans ORDER BY start_ms').all());
     const root = rows.find((r) => r.name === 'app.health');
