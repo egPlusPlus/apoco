@@ -2,12 +2,12 @@ import { _electron as electron, expect, test } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startWithFakeKey } from './fakeKey';
+import { APP_ARGS_WITH_KEYRING, startWithFakeKey } from './fakeKey';
 
 test('the app opens and its health check reaches the database', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   const app = await electron.launch({
-    args: ['.'],
+    args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,
       APOCO_DATA_DIR: dataDir,

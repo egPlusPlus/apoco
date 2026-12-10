@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication } from '@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startWithFakeKey } from './fakeKey';
+import { APP_ARGS_WITH_KEYRING, startWithFakeKey } from './fakeKey';
 
 // Written from the ui-01 entry, not from the implementation: sidebar item -> its screen's heading.
 // Each test starts with a fake key saved (scripted verifier), since key-02 gates the screens.
@@ -21,7 +21,7 @@ let app: ElectronApplication;
 test.beforeEach(async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   app = await electron.launch({
-    args: ['.'],
+    args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,
       APOCO_DATA_DIR: dataDir,

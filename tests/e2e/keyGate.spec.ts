@@ -9,7 +9,7 @@ import {
 import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FAKE_KEY } from './fakeKey';
+import { APP_ARGS_WITH_KEYRING, FAKE_KEY } from './fakeKey';
 
 // Written from the key-02 entry. The verifier is scripted (APOCO_TEST_KEY_VERIFIER=accept), so
 // nothing here reaches Anthropic, and the key is fake.
@@ -23,7 +23,7 @@ let dataDir: string;
 test.beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   app = await electron.launch({
-    args: ['.'],
+    args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,
       APOCO_DATA_DIR: dataDir,
