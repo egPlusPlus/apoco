@@ -26,6 +26,7 @@ import type {
   turnChannels,
   turnEvents,
 } from '../shared/sessionIpc.js';
+import type { NotesBridge, NotesPickResult, NotesView, notesChannels } from '../shared/notesIpc.js';
 import type { UsageMonth, usageChannels } from '../shared/usageIpc.js';
 
 // Sandboxed preloads can only require 'electron', so channel names are type-checked, not imported.
@@ -44,6 +45,15 @@ const SESSION_DRAFT_NOW: (typeof sessionChannels)['draftNow'] = 'session:draft-n
 const QUERY_SESSION: (typeof sessionChannels)['get'] = 'query:session';
 const QUERY_QUESTIONS: (typeof sessionChannels)['questions'] = 'query:questions';
 const QUERY_USAGE: (typeof usageChannels)['month'] = 'query:usage';
+
+const NOTES_PICK: (typeof notesChannels)['pick'] = 'notes:folder:pick';
+const QUERY_NOTES: (typeof notesChannels)['get'] = 'query:notes';
+
+// Nothing but the channel crosses: main opens the folder dialog and reads the folder itself.
+const notes: NotesBridge = {
+  notes: () => ipcRenderer.invoke(QUERY_NOTES) as Promise<NotesView>,
+  pickNotesFolder: () => ipcRenderer.invoke(NOTES_PICK) as Promise<NotesPickResult>,
+};
 
 const sessions: SessionBridge = {
   createSession: (request) => ipcRenderer.invoke(SESSION_CREATE, request) as Promise<SessionView>,
@@ -103,6 +113,7 @@ const bridge: ApocoBridge = {
   },
   usageThisMonth: () => ipcRenderer.invoke(QUERY_USAGE) as Promise<UsageMonth>,
   ...sessions,
+  ...notes,
   ...turns,
 };
 

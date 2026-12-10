@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { NotesBridge, notesChannels } from './notesIpc.js';
 import type {
   SessionBridge,
   TurnBridge,
@@ -156,6 +157,7 @@ export const keyEvents = {
 } as const;
 
 type Sessions = typeof sessionChannels;
+type Notes = typeof notesChannels;
 type Turns = typeof turnChannels;
 type TurnEvents = typeof turnEvents;
 type Usage = typeof usageChannels;
@@ -179,6 +181,8 @@ export const contract = {
     'session:draft' satisfies Sessions['draft'],
     'query:session' satisfies Sessions['get'],
     'query:questions' satisfies Sessions['questions'],
+    'notes:folder:pick' satisfies Notes['pick'],
+    'query:notes' satisfies Notes['get'],
     'session:send' satisfies Turns['send'],
     'session:respond' satisfies Turns['respond'],
     'session:stop' satisfies Turns['stop'],
@@ -203,7 +207,7 @@ export type SyncChannel = (typeof contract.sync)[number];
 export type EventChannel = (typeof contract.events)[number];
 
 /** The API the preload script exposes as window.apoco. */
-export interface ApocoBridge extends SessionBridge, TurnBridge, UsageBridge {
+export interface ApocoBridge extends SessionBridge, TurnBridge, NotesBridge, UsageBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */

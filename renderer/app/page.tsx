@@ -10,12 +10,13 @@ import {
 } from '../../src/shared/keyGate';
 import { HomeScreen } from './HomeScreen';
 import { KeyGate, watchKeyChanges, watchKeyView } from './KeyGate';
+import { NotesScreen } from './NotesScreen';
 import { HOME, screenLabel, type Screen } from './screens';
 import { SettingsScreen } from './SettingsScreen';
 import { Sidebar } from './Sidebar';
 
 /** A titled, empty screen; later features fill each one in. */
-function Placeholder({ screen }: { screen: Exclude<Screen, 'home' | 'settings'> }) {
+function Placeholder({ screen }: { screen: Exclude<Screen, 'home' | 'settings' | 'notes'> }) {
   return <h1>{screenLabel(screen)}</h1>;
 }
 
@@ -38,6 +39,8 @@ function Current({ screen, keyView, onKeyStatus, onSelect }: CurrentProps) {
       );
     case 'settings':
       return <SettingsScreen keyView={keyView} onKeyStatus={onKeyStatus} />;
+    case 'notes':
+      return <NotesScreen />;
     default:
       return <Placeholder screen={screen} />;
   }

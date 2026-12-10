@@ -6,10 +6,11 @@ import { z } from 'zod';
 import { boot, type Core } from '../../src/main/boot.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 
-/** The 23 tables in architecture/gen.py SCHEMA, by group. */
+/** The 24 tables in architecture/gen.py SCHEMA, by group. */
 const DESIGN_TABLES = [
   // Knowledge graph
   'sources',
+  'extraction_queue',
   'passages',
   'concepts',
   'claims',
@@ -73,6 +74,7 @@ function seed(db: Db): void {
     SHA,
     T,
   );
+  run('INSERT INTO extraction_queue VALUES (?, ?, ?)', id(1), SHA, T);
   run("INSERT INTO passages VALUES (?, ?, '07 Caching › Eviction', 0, 'LRU evicts')", id(2), id(1));
   run("INSERT INTO concepts VALUES (?, 'cache-aside', 'read through', 'verified', 'notes')", id(3));
   run(
@@ -156,12 +158,12 @@ afterEach(async () => {
 });
 
 describe('schema on launch', () => {
-  it('creates tutor.db with exactly the 23 design tables, passages_fts and spans', async () => {
+  it('creates tutor.db with exactly the 24 design tables, passages_fts and spans', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'apoco-schema-'));
     core = await boot({ APOCO_DATA_DIR: dir, APOCO_ENV: 'ci' });
     expect(core.db.name).toBe(join(dir, 'tutor.db'));
     expect(tables(core.db, 'table')).toEqual([...DESIGN_TABLES, 'spans'].sort());
-    expect(DESIGN_TABLES).toHaveLength(23);
+    expect(DESIGN_TABLES).toHaveLength(24);
     expect(tables(core.db, 'virtual')).toEqual(['passages_fts']);
   });
 
@@ -172,8 +174,8 @@ describe('schema on launch', () => {
       .object({ attributes: z.string() })
       .parse(core.db.prepare("SELECT attributes FROM spans WHERE name = 'app.boot'").get());
     expect(JSON.parse(row.attributes)).toMatchObject({
-      'db.schema_version': 4,
-      'db.migrations_applied': 4,
+      'db.schema_version': 5,
+      'db.migrations_applied': 5,
     });
   });
 

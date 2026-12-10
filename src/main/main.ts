@@ -23,6 +23,8 @@ import { keyService } from './key/keyService.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
+import { pickNotesFolder } from './notes/folderDialog.js';
+import { NotesLibrary } from './notes/notesLibrary.js';
 import { dataDir } from './paths.js';
 import { DraftRevisions } from './sessions/draftRevisions.js';
 import { TurnRunner } from './sessions/turns.js';
@@ -57,6 +59,8 @@ if (!ownsDataDir) app.quit();
 let core: Core | undefined;
 /** What registerIpc registered; the runtime surface check compares against it. */
 let registered: Registered | undefined;
+/** The notes folder's watcher; stopped on quit. */
+let notes: NotesLibrary | undefined;
 let turns: TurnRunner | undefined;
 const log = openLog();
 
@@ -161,6 +165,12 @@ function wireIpc(c: Core): void {
     log,
   });
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
+  notes = new NotesLibrary({
+    db: c.db,
+    tracer: c.telemetry.tracer,
+    log,
+    appDataDir: dataDir(c.env),
+  });
   registered = wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
@@ -168,10 +178,13 @@ function wireIpc(c: Core): void {
     sessions: { db: c.db, tracer: c.telemetry.tracer, drafts },
     turns,
     voice: { models: voiceModels, pickFile: pickModelFile },
+    notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
     usage: { db: c.db, tracer: c.telemetry.tracer },
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.
   void voiceModels.verify();
+  // Watch the folder chosen on an earlier run, if any; query:notes says 'scanning' meanwhile.
+  void notes.resume();
 }
 
 function createWindow(): void {
@@ -255,6 +268,9 @@ let closing: Promise<void> | undefined;
  * and span, then flushes telemetry and closes the database. Never rejects.
  */
 async function closeDown(): Promise<void> {
+  // Stop watching first: a pass that is still hashing then drops its result instead of
+  // writing to a database that is about to close.
+  notes?.close();
   const running = turns;
   if (running !== undefined) {
     running.abortAll();
