@@ -25,8 +25,11 @@ export const MAX_IMAGE_STORED_BYTES = 5 * 1024 * 1024;
  * or a RIFF…WEBP container. Null for anything else.
  */
 export function sniffImage(b: Uint8Array): ImageMime | null {
-  const at = (offset: number, ascii: string) =>
-    [...ascii].every((c, i) => b[offset + i] === c.charCodeAt(0));
+  const at = (offset: number, ascii: string) => {
+    for (let i = 0; i < ascii.length; i += 1)
+      if (b[offset + i] !== ascii.charCodeAt(i)) return false;
+    return true;
+  };
   if (b.length >= 8 && at(0, '\x89PNG\r\n\x1a\n')) return 'image/png';
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
   if (b.length >= 6 && (at(0, 'GIF87a') || at(0, 'GIF89a'))) return 'image/gif';
@@ -49,7 +52,10 @@ export const AttachmentErrorSchema = z.enum([
 export type AttachmentError = z.infer<typeof AttachmentErrorSchema>;
 
 export const AttachmentAddResultSchema = z.discriminatedUnion('ok', [
-  z.strictObject({ ok: z.literal(true), attachmentId: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/) }),
+  z.strictObject({
+    ok: z.literal(true),
+    attachmentId: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/),
+  }),
   z.strictObject({ ok: z.literal(false), error: AttachmentErrorSchema }),
 ]);
 export type AttachmentAddResult = z.infer<typeof AttachmentAddResultSchema>;

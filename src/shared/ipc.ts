@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AttachmentBridge, attachmentChannels } from './attachmentIpc.js';
+import type { ListenBridge, listenChannels } from './listenIpc.js';
 import type { NotesBridge, notesChannels } from './notesIpc.js';
 import type {
   SessionBridge,
@@ -149,12 +150,21 @@ export const channels = {
   keyRemove: 'key:remove',
 } as const;
 
+/**
+ * main → window key events. status carries a KeyStatus, sent to every app window when it
+ * changes without the window asking: a 401 mid-session made the key invalid (key-04).
+ */
+export const keyEvents = {
+  status: 'key:changed',
+} as const;
+
 type Sessions = typeof sessionChannels;
 type Notes = typeof notesChannels;
 type Turns = typeof turnChannels;
 type TurnEvents = typeof turnEvents;
 type Usage = typeof usageChannels;
 type Attachments = typeof attachmentChannels;
+type Listen = typeof listenChannels;
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
@@ -184,6 +194,9 @@ export const contract = {
     'query:usage' satisfies Usage['month'],
     'attachment:add' satisfies Attachments['add'],
     'query:attachment' satisfies Attachments['get'],
+    'voice:listen:start' satisfies Listen['start'],
+    'voice:pcm' satisfies Listen['pcm'],
+    'voice:listen:stop' satisfies Listen['stop'],
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ['session:draft-now' satisfies Sessions['draftNow']],
@@ -192,6 +205,7 @@ export const contract = {
    * for these in main; they are listed so every name crossing IPC is in one place.
    */
   events: [
+    keyEvents.status,
     'turn:delta' satisfies TurnEvents['delta'],
     'turn:done' satisfies TurnEvents['done'],
     'turn:error' satisfies TurnEvents['error'],
@@ -203,7 +217,7 @@ export type EventChannel = (typeof contract.events)[number];
 
 /** The API the preload script exposes as window.apoco. */
 export interface ApocoBridge
-  extends SessionBridge, TurnBridge, NotesBridge, UsageBridge, AttachmentBridge {
+  extends SessionBridge, TurnBridge, NotesBridge, UsageBridge, ListenBridge, AttachmentBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */
@@ -215,4 +229,6 @@ export interface ApocoBridge
   testKey(): Promise<KeyTestResult>;
   /** Deletes the saved key. The window confirms with the learner first. */
   removeKey(): Promise<KeyRemoveResult>;
+  /** Calls listener with each key status main pushes, unparsed; returns unsubscribe. */
+  onKeyStatus(listener: (status: unknown) => void): () => void;
 }

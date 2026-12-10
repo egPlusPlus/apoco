@@ -2,7 +2,9 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
 import {
+  SCRIPTED_MARKDOWN_REPLY,
   offlineFetch,
+  SCRIPTED_REVOKED_MARKER,
   scriptedTutorFetch,
   selectClaudeTransport,
 } from '../../src/main/claude/selectTransport.js';
@@ -43,6 +45,19 @@ describe('selectClaudeTransport', () => {
     expect(fake.fetch).toBeDefined();
     expect(fake.fetch).not.toBe(offlineFetch);
     expect(fake.maxRetries).toBe(0);
+  });
+
+  // chat-06: an e2e run can ask for a reply written in Markdown, with HTML and links in it.
+  it('streams the Markdown reply for fake-markdown, under the same rules', async () => {
+    const env = { APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake-markdown' } as const;
+    expect(selectClaudeTransport({ ...env, APOCO_ENV: 'dev' }, unpackaged)).toEqual({});
+    expect(selectClaudeTransport(env, packaged)).toEqual({ fetch: offlineFetch, maxRetries: 0 });
+    const fake = selectClaudeTransport(env, unpackaged);
+    if (fake.fetch === undefined) throw new Error('expected the scripted transport');
+    const result = await client(fake.fetch).streamText(meta, input, () => undefined);
+    expect(result).toMatchObject({ ok: true, value: { text: SCRIPTED_MARKDOWN_REPLY } });
+    expect(SCRIPTED_MARKDOWN_REPLY).toContain('<script>');
+    expect(SCRIPTED_MARKDOWN_REPLY).toContain('](https://');
   });
 });
 
@@ -89,26 +104,65 @@ describe('the scripted transport', () => {
     const bad = { type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } };
     const result = await client(scriptedTutorFetch('never', 1)).streamText(
       meta,
-      { ...input, messages: [{ role: 'user', content: [bad as never, { type: 'text', text: 'Q' }] }] },
+      {
+        ...input,
+        messages: [{ role: 'user', content: [bad as never, { type: 'text', text: 'Q' }] }],
+      },
       () => undefined,
     );
     expect(result).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
   });
 
   it('answers a message with an image by naming its type and size (chat-05)', async () => {
-    const png = await sharp({ create: { width: 1568, height: 523, channels: 3, background: 'red' } })
+    const png = await sharp({
+      create: { width: 1568, height: 523, channels: 3, background: 'red' },
+    })
       .png()
       .toBuffer();
     const image = {
       type: 'image' as const,
-      source: { type: 'base64' as const, media_type: 'image/png' as const, data: png.toString('base64') },
+      source: {
+        type: 'base64' as const,
+        media_type: 'image/png' as const,
+        data: png.toString('base64'),
+      },
     };
     const result = await client(scriptedTutorFetch('unused', 1)).streamText(
       meta,
       { ...input, messages: [{ role: 'user', content: [image, { type: 'text', text: 'Q' }] }] },
       () => undefined,
     );
-    expect(result).toMatchObject({ ok: true, value: { text: 'I see your image/png image, 1568×523 px.' } });
+    expect(result).toMatchObject({
+      ok: true,
+      value: { text: 'I see your image/png image, 1568×523 px.' },
+    });
+  });
+
+  it('answers 401 to a key marked revoked, so e2e can exercise key-04 without a real key', async () => {
+    const revoked = ApiKey.parse(`sk-ant-fake${SCRIPTED_REVOKED_MARKER}0123456789-WXYZ`);
+    if (revoked === undefined) throw new Error('fixture key should parse');
+    const db = openDb(':memory:');
+    migrate(db);
+    telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
+    let rejected = 0;
+    const c = new ClaudeClient(revoked, {
+      db,
+      tracer: telemetry.tracer,
+      fetch: scriptedTutorFetch('one two', 1, 5),
+      maxRetries: 0,
+      onKeyRejected: () => {
+        rejected += 1;
+      },
+    });
+    const deltas: string[] = [];
+    const result = await c.streamText(meta, input, (d) => deltas.push(d));
+    expect(result).toMatchObject({ ok: false, error: { kind: 'auth' } });
+    expect(deltas).toEqual([]);
+    expect(rejected).toBe(1);
+    // Any other key still gets the scripted reply.
+    expect(
+      await client(scriptedTutorFetch('one two', 1)).streamText(meta, input, () => undefined),
+    ).toMatchObject({ ok: true });
   });
 
   it('offline fails as a connection error', async () => {

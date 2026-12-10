@@ -49,7 +49,12 @@ export function lastImages(body: Record<string, unknown>): { mime: string; bytes
   return last.flatMap((b) => {
     const image = ImageBlock.safeParse(b);
     return image.success
-      ? [{ mime: image.data.source.media_type, bytes: Buffer.from(image.data.source.data, 'base64') }]
+      ? [
+          {
+            mime: image.data.source.media_type,
+            bytes: Buffer.from(image.data.source.data, 'base64'),
+          },
+        ]
       : [];
   });
 }

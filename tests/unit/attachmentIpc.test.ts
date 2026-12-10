@@ -35,7 +35,8 @@ function setup() {
     if (h === undefined) throw new Error(`no handler for ${channel}`);
     return h(event as Parameters<IpcListener>[0], ...args);
   };
-  const count = () => z.object({ n: z.number() }).parse(db.prepare('SELECT count(*) AS n FROM attachments').get()).n;
+  const count = () =>
+    z.object({ n: z.number() }).parse(db.prepare('SELECT count(*) AS n FROM attachments').get()).n;
   const spans = () =>
     z
       .array(z.object({ name: z.string(), attributes: z.string() }))
@@ -44,7 +45,9 @@ function setup() {
 }
 
 const png = (w: number, h: number) =>
-  sharp({ create: { width: w, height: h, channels: 4, background: 'white' } }).png().toBuffer();
+  sharp({ create: { width: w, height: h, channels: 4, background: 'white' } })
+    .png()
+    .toBuffer();
 
 describe('attachment:add', () => {
   it('stores bytes from the app window and answers the id, which query:attachment serves', async () => {
@@ -60,7 +63,9 @@ describe('attachment:add', () => {
   it('refuses another sender, and any payload that isn’t one byte array within the cap', async () => {
     const s = setup();
     const bytes = new Uint8Array(await png(4, 4));
-    await expect(s.invoke(attachmentChannels.add, { senderFrame: { url: 'https://evil.example/' } }, bytes)).rejects.toThrow('unknown sender');
+    await expect(
+      s.invoke(attachmentChannels.add, { senderFrame: { url: 'https://evil.example/' } }, bytes),
+    ).rejects.toThrow('unknown sender');
     await expect(s.invoke(attachmentChannels.get, APP, '../../etc/passwd')).rejects.toThrow();
     for (const args of [
       ['iVBORw0KGgo='],
@@ -69,14 +74,20 @@ describe('attachment:add', () => {
       [new Uint8Array()],
       [new Uint8Array(MAX_IMAGE_INPUT_BYTES + 1)],
     ])
-      expect(await s.invoke(attachmentChannels.add, APP, ...args)).toEqual({ ok: false, error: 'unsupported' });
+      expect(await s.invoke(attachmentChannels.add, APP, ...args)).toEqual({
+        ok: false,
+        error: 'unsupported',
+      });
     expect(s.count()).toBe(0);
   });
 
   it('a disguised non-image is refused and nothing is stored', async () => {
     const s = setup();
     const text = new TextEncoder().encode('these are my notes, renamed to photo.png');
-    expect(await s.invoke(attachmentChannels.add, APP, text)).toEqual({ ok: false, error: 'unsupported' });
+    expect(await s.invoke(attachmentChannels.add, APP, text)).toEqual({
+      ok: false,
+      error: 'unsupported',
+    });
     expect(s.count()).toBe(0);
   });
 

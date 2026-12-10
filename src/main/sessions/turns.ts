@@ -11,6 +11,7 @@ import {
   type SessionSendRequest,
   type SessionSendResult,
   type TurnErrorKind,
+  type Unsent,
 } from '../../shared/sessionIpc.js';
 import type { CallInput, CallMeta, ClaudeResult, StreamedText } from '../claude/claudeClient.js';
 import { TUTOR_SYSTEM } from '../claude/agents.js';
@@ -21,7 +22,15 @@ import type { Db } from '../db/db.js';
 import type { EventSink } from '../ipcEvents.js';
 import type { Logger } from '../log/logger.js';
 import { inSpan } from '../telemetry/tracing.js';
-import { addTutorMessage, addUserMessage, isOpen, lastRole, tutorHistory } from './messageStore.js';
+import type { DraftRevisions } from './draftRevisions.js';
+import {
+  addTutorMessage,
+  addUserMessage,
+  isOpen,
+  lastRole,
+  returnToDraft,
+  tutorHistory,
+} from './messageStore.js';
 
 /** The part of ClaudeClient a turn uses. Tests pass a ClaudeClient on a fake transport. */
 export interface TutorClient {
@@ -37,6 +46,13 @@ export interface TurnDeps {
   readonly tracer: Tracer;
   /** The client for the saved key, or undefined when there is no usable key. */
   client(): Promise<TutorClient | undefined>;
+  /**
+   * After a 401: whether it was for the key saved now (ClientHolder.rejection). Only then does
+   * the message go back to the draft; a 401 for a key since replaced keeps it, like any error.
+   */
+  rejectedCurrentKey(client: TutorClient): Promise<boolean>;
+  /** Draft revisions, shared with the session:draft handler (draftRevisions.ts). */
+  readonly drafts: DraftRevisions;
   /** Where turn events go: every app window, each keeping its own session's (ipcEvents.ts). */
   readonly events: EventSink;
   readonly log: Pick<Logger, 'error'>;
@@ -56,6 +72,8 @@ interface Turn {
   stopped: boolean;
   /** The call has returned and its reply is being stored: too late to stop. */
   settling: boolean;
+  /** The message this turn answers, when the turn came from send(): a 401 returns it to the draft. */
+  readonly sent: { readonly id: string; readonly text: string } | undefined;
 }
 
 /**
@@ -84,9 +102,16 @@ export class TurnRunner {
       return { ok: false, error: refused ?? 'no-key' };
     }
     const { db } = this.deps;
-    const message = addUserMessage(db, request.sessionId, request.text, request.via, request.attachmentId);
+    const message = addUserMessage(
+      db,
+      request.sessionId,
+      request.text,
+      request.via,
+      Date.now(),
+      request.attachmentId,
+    );
     if (message === null) return { ok: false, error: 'closed' };
-    const turnId = this.start(request.sessionId, client);
+    const turnId = this.start(request.sessionId, client, { id: message.id, text: message.text });
     span?.setAttributes({ 'turn.id': turnId, 'message.id': message.id });
     return { ok: true, turnId, message };
   }
@@ -136,6 +161,38 @@ export class TurnRunner {
     while (this.running.size > 0) await Promise.all([...this.running]);
   }
 
+  /**
+   * After a 401 for the key saved now, the message this turn sent goes back to the session's
+   * draft (key-04): the gate is about to cover the session, and the message was never answered.
+   * Undefined, keeping the message like any failed turn, when the turn didn't send one (a first
+   * reply: its message is the session's question), the 401 was for a key since replaced, or
+   * the message can't be returned (no longer last, session closed, or the write failed).
+   */
+  private async unsend(turn: Turn, client: TutorClient): Promise<Unsent | undefined> {
+    const { sent } = turn;
+    if (sent === undefined) return undefined;
+    let current: boolean;
+    try {
+      current = await this.deps.rejectedCurrentKey(client);
+    } catch {
+      current = false;
+    }
+    if (!current) return undefined;
+    try {
+      const draft = returnToDraft(this.deps.db, turn.sessionId, sent.id);
+      if (draft === null) return undefined;
+      const rev = this.deps.drafts.bump(turn.sessionId);
+      return { messageId: sent.id, text: sent.text, draft, rev };
+    } catch (error: unknown) {
+      this.deps.log.error('turn.unsend_failed', {
+        sessionId: turn.sessionId,
+        turnId: turn.turnId,
+        error: error instanceof Error ? error.constructor.name : 'UnknownError',
+      });
+      return undefined;
+    }
+  }
+
   private refusal(
     sessionId: string,
     client: TutorClient | undefined,
@@ -146,7 +203,7 @@ export class TurnRunner {
     return undefined;
   }
 
-  private start(sessionId: string, client: TutorClient): string {
+  private start(sessionId: string, client: TutorClient, sent?: Turn['sent']): string {
     const turn: Turn = {
       turnId: ulid(),
       sessionId,
@@ -155,6 +212,7 @@ export class TurnRunner {
       deltas: 0,
       stopped: false,
       settling: false,
+      sent,
     };
     this.bySession.set(sessionId, turn);
     const done = this.run(turn, client).finally(() => {
@@ -251,7 +309,12 @@ export class TurnRunner {
     } else {
       const failure = turnError(result.error);
       span.setAttribute('turn.error_kind', failure.kind);
-      events.send(turnEvents.error, TurnErrorSchema.parse({ ...ids, ...failure }));
+      const unsent = result.error.kind === 'auth' ? await this.unsend(turn, client) : undefined;
+      if (failure.kind === 'auth') span.setAttribute('turn.unsent_restored', unsent !== undefined);
+      events.send(
+        turnEvents.error,
+        TurnErrorSchema.parse({ ...ids, ...failure, ...(unsent === undefined ? {} : { unsent }) }),
+      );
       return failure.kind;
     }
     events.send(turnEvents.done, TurnDoneSchema.parse({ ...ids, message }));

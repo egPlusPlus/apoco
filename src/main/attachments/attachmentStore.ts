@@ -1,3 +1,5 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- every path is attachments/<sha256>.<ext> under the data folder: a checked hex hash and a fixed extension */
+/* eslint-disable security/detect-object-injection -- FORMAT and EXT are indexed only by ImageMime, a closed union of their keys */
 import type { BetaImageBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -20,8 +22,18 @@ import type { Db } from '../db/db.js';
 /** More pixels than this, by the image's own header, and it is never decoded (decompression bombs). */
 export const MAX_INPUT_PIXELS = 40_000_000;
 
-const FORMAT = { 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/webp': 'webp', 'image/gif': 'gif' } as const;
-const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' } as const;
+const FORMAT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpeg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+} as const;
+const EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+} as const;
 
 export interface Dims {
   readonly width: number;
@@ -116,7 +128,11 @@ export class AttachmentStore {
     } catch {
       return null;
     }
-    const source = { type: 'base64', media_type: found.mime, data: data.toString('base64') } as const;
+    const source = {
+      type: 'base64',
+      media_type: found.mime,
+      data: data.toString('base64'),
+    } as const;
     return { type: 'image', source };
   }
 
@@ -158,3 +174,5 @@ export class AttachmentStore {
     })();
   }
 }
+/* eslint-enable security/detect-object-injection -- end of file */
+/* eslint-enable security/detect-non-literal-fs-filename -- end of file */

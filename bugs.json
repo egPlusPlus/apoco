@@ -128,5 +128,44 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-011",
+    "title": "notesLibrary 'switching folders mid-pass' unit test times out under heavy load",
+    "expected": "Passes reliably regardless of machine load",
+    "saw": "Hit the 5 s vitest timeout in 2 of 4 scripts/check runs at load average 33-53; passes alone",
+    "repro": "Run scripts/check while several other test suites run in parallel",
+    "severity": "low",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-012",
+    "title": "Short one-word spoken answers may be dropped by the 0.5 s voiced-time minimum",
+    "expected": "A spoken 'yes' or 'no' reaches whisper and is transcribed",
+    "saw": "Unproven: MIN_UTTERANCE_MS counts only voiced 20 ms frames above -40 dBFS, so a short word with quiet gaps may fall under 0.5 s",
+    "repro": "Run recorded short words through PauseDetector/Listener and check whether they are transcribed",
+    "severity": "medium",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-013",
+    "title": "keyRejected e2e 'draft starts with the answer' check failed once",
+    "expected": "tests/e2e/keyRejected.spec.ts:65 passes every run",
+    "saw": "Failed once in a full run on the notes-02a branch (which doesn't touch that code); passed 3 of 3 on a repeat and in a full rerun",
+    "repro": "Run the full e2e suite repeatedly (--repeat-each) under load and watch keyRejected.spec.ts:65",
+    "severity": "low",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]

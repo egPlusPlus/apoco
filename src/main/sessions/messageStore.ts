@@ -6,6 +6,7 @@ import type {
 import { ulid } from 'ulid';
 import { z } from 'zod';
 import {
+  MAX_TURN_TEXT,
   MESSAGE_ROLES,
   MessageViewSchema,
   type MessageView,
@@ -70,8 +71,8 @@ export function addUserMessage(
   sessionId: string,
   text: string,
   via: (typeof VIA)[number],
-  attachmentId?: string,
   now = Date.now(),
+  attachmentId?: string,
 ): MessageView | null {
   const id = ulid(now);
   const content = JSON.stringify([{ type: 'text', text }]);
@@ -89,6 +90,51 @@ export function addUserMessage(
   })();
   if (!stored) return null;
   return { id, role: 'user', text, interrupted: false, ...(attachmentId && { attachmentId }) };
+}
+
+/**
+ * Takes a message you sent back out of the thread and makes it the session's draft (key-04: a
+ * 401 keeps the unsent turn as a draft). Text typed into the composer since stays, after it,
+ * cut to what the composer accepts. All or nothing, and only while the message is still the
+ * session's last and the session is open; returns the draft, or null when nothing changed.
+ * The call's agent_runs row is not touched: the 401 is still recorded against the session.
+ */
+export function returnToDraft(
+  db: Db,
+  sessionId: string,
+  messageId: string,
+  now = Date.now(),
+): string | null {
+  return db.transaction((): string | null => {
+    const last = z
+      .object({ id: z.string(), role: z.enum(MESSAGE_ROLES), text: z.string() })
+      .optional()
+      .parse(
+        db
+          .prepare(
+            `SELECT id, role, text FROM messages WHERE session_id = ?
+               ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+          )
+          .get(sessionId),
+      );
+    const session = z
+      .object({ draft: z.string() })
+      .optional()
+      .parse(
+        db.prepare(`SELECT draft FROM sessions WHERE id = ? AND status = 'open'`).get(sessionId),
+      );
+    if (last?.id !== messageId || last.role !== 'user' || session === undefined) return null;
+    const draft = (
+      session.draft.trim() === '' ? last.text : `${last.text}\n\n${session.draft}`
+    ).slice(0, MAX_TURN_TEXT);
+    db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
+    db.prepare('UPDATE sessions SET draft = ?, updated_at = ? WHERE id = ?').run(
+      draft,
+      now,
+      sessionId,
+    );
+    return draft;
+  })();
 }
 
 export interface TutorReply {

@@ -4,13 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { migrate, openDb } from '../../src/main/db/db.js';
+import { DraftRevisions } from '../../src/main/sessions/draftRevisions.js';
 import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ipcGuard.js';
 import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
-import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
+import { channels, contract, keyEvents, type KeyStatus } from '../../src/shared/ipc.js';
 import { notesChannels } from '../../src/shared/notesIpc.js';
 import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
 import { usageChannels } from '../../src/shared/usageIpc.js';
+import { listenChannels } from '../../src/shared/listenIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
 // payload the channel expects. Nothing behind the guard runs when it refuses.
@@ -29,7 +31,7 @@ function sessions(): IpcDeps['sessions'] {
   const db = openDb(join(mkdtempSync(join(tmpdir(), 'apoco-ipch-')), 'tutor.db'));
   migrate(db);
   telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
-  return { db, tracer: telemetry.tracer };
+  return { db, tracer: telemetry.tracer, drafts: new DraftRevisions() };
 }
 
 /** Voice deps that never touch a file; the voice channels' behavior is voiceIpc.test.ts's. */
@@ -41,6 +43,14 @@ function voice(): IpcDeps['voice'] {
     },
     pickFile: () => Promise.resolve(undefined),
   };
+}
+
+/** Listen deps that never hear anything; the listen channels' behavior is listenIpc.test.ts's. */
+function listen(): IpcDeps['listen'] {
+  const never = () => {
+    throw new Error('no listen should start here');
+  };
+  return { listener: { start: never, push: never, stop: never } };
 }
 
 /** Notes deps that never open a dialog; the notes channels' behavior is notesIpc.test.ts's. */
@@ -108,6 +118,7 @@ function setup() {
     // query:usage reads the same scratch database; its behavior is usageIpc.test.ts's.
     sessions: scratch,
     voice: voice(),
+    listen: listen(),
     notes: notes(),
     turns: turns(),
     usage: scratch,
@@ -141,7 +152,7 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session, turn, notes, usage and attachment channel', () => {
+  it('the contract is every key, session, turn, notes, usage, listen and attachment channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
       [
         ...ALL,
@@ -150,9 +161,10 @@ describe('registerIpc', () => {
         ...Object.values(notesChannels),
         ...Object.values(usageChannels),
         ...Object.values(attachmentChannels),
+        ...Object.values(listenChannels),
       ].sort(),
     );
-    expect(contract.events).toEqual(Object.values(turnEvents));
+    expect(contract.events).toEqual([...Object.values(keyEvents), ...Object.values(turnEvents)]);
     expect(SYNC).toEqual([sessionChannels.draftNow]);
   });
 
@@ -219,6 +231,7 @@ describe('registerIpc', () => {
         },
         sessions: scratch,
         voice: voice(),
+        listen: listen(),
         notes: notes(),
         turns: turns(),
         usage: scratch,

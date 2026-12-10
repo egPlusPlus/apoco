@@ -11,8 +11,11 @@ const EnvSchema = z.object({
   /**
    * e2e only: 'fake' streams a scripted tutor reply instead of calling Anthropic. Ignored unless
    * APOCO_ENV=ci and the app is unpackaged; with APOCO_ENV=ci Claude is never called anyway.
+   * 'fake-markdown' streams a scripted reply written in Markdown, with HTML and links in it.
    */
-  APOCO_TEST_CLAUDE: z.enum(['fake']).optional(),
+  APOCO_TEST_CLAUDE: z.enum(['fake', 'fake-markdown']).optional(),
+  /** e2e only: 'fake' answers every utterance with a fixed line. Same gating as APOCO_TEST_CLAUDE. */
+  APOCO_TEST_WHISPER: z.enum(['fake']).optional(),
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;
@@ -25,6 +28,7 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
     OTEL_EXPORTER_OTLP_ENDPOINT: blank(raw['OTEL_EXPORTER_OTLP_ENDPOINT']),
     APOCO_TEST_KEY_VERIFIER: blank(raw['APOCO_TEST_KEY_VERIFIER']),
     APOCO_TEST_CLAUDE: blank(raw['APOCO_TEST_CLAUDE']),
+    APOCO_TEST_WHISPER: blank(raw['APOCO_TEST_WHISPER']),
   });
 }
 

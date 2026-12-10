@@ -1,4 +1,11 @@
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+/* eslint-disable security/detect-non-literal-fs-filename -- paths are fresh mkdtemp folders made by this test */
+import {
+  _electron as electron,
+  expect,
+  test,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,49 +51,46 @@ async function openSession(win: Page, question: string) {
 /**
  * Pastes (or drops) one file into the composer, as the OS would: a File in a DataTransfer.
  * `kind: 'png'` draws a width × height PNG in the page; `kind: 'text'` is text named photo.png.
+ * The page script is a string because this project's e2e types have no DOM.
  */
 async function put(
   win: Page,
   how: 'paste' | 'drop',
   file: { kind: 'png'; width: number; height: number } | { kind: 'text' },
 ) {
-  await win.evaluate(
-    async ({ how, file }) => {
-      let blob: Blob;
-      if (file.kind === 'png') {
-        const canvas = document.createElement('canvas');
-        canvas.width = file.width;
-        canvas.height = file.height;
-        const ctx = canvas.getContext('2d');
-        if (ctx === null) throw new Error('no 2d context');
-        ctx.fillStyle = '#2a9d8f';
-        ctx.fillRect(0, 0, file.width, file.height);
-        blob = await new Promise<Blob>((resolve, reject) => {
-          canvas.toBlob((b) => (b === null ? reject(new Error('no blob')) : resolve(b)), 'image/png');
-        });
-      } else {
-        blob = new Blob(['these are my notes, not a picture'], { type: 'image/png' });
-      }
-      const dt = new DataTransfer();
-      dt.items.add(new File([blob], 'photo.png', { type: 'image/png' }));
-      const target = document.getElementById('reply');
-      if (target === null) throw new Error('no composer');
-      const init = { bubbles: true, cancelable: true };
-      target.dispatchEvent(
-        how === 'paste'
-          ? new ClipboardEvent('paste', { ...init, clipboardData: dt })
-          : new DragEvent('drop', { ...init, dataTransfer: dt }),
-      );
-    },
-    { how, file },
-  );
+  const args = JSON.stringify({ how, file });
+  await win.evaluate(`(async ({ how, file }) => {
+    let blob;
+    if (file.kind === 'png') {
+      const canvas = document.createElement('canvas');
+      canvas.width = file.width;
+      canvas.height = file.height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#2a9d8f';
+      ctx.fillRect(0, 0, file.width, file.height);
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    } else {
+      blob = new Blob(['these are my notes, not a picture'], { type: 'image/png' });
+    }
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], 'photo.png', { type: 'image/png' }));
+    const target = document.getElementById('reply');
+    const init = { bubbles: true, cancelable: true };
+    target.dispatchEvent(
+      how === 'paste'
+        ? new ClipboardEvent('paste', { ...init, clipboardData: dt })
+        : new DragEvent('drop', { ...init, dataTransfer: dt }),
+    );
+  })(${args})`);
 }
 
 function attachmentsIn(dataDir: string) {
   const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
   try {
     return {
-      rows: db.prepare('SELECT id, sha256, mime, path, bytes FROM attachments').all() as unknown as {
+      rows: db
+        .prepare('SELECT id, sha256, mime, path, bytes FROM attachments')
+        .all() as unknown as {
         id: string;
         sha256: string;
         mime: string;
@@ -108,7 +112,10 @@ test('a pasted image is resized, stored by hash, sent as an image block, and sho
   await openSession(win, 'Why is my diagram wrong?');
 
   await put(win, 'paste', { kind: 'png', width: 3000, height: 1500 });
-  await expect(win.getByTestId('attachment-pending').locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await expect(win.getByTestId('attachment-pending').locator('img')).toHaveAttribute(
+    'src',
+    /^data:image\/png;base64,/,
+  );
   const reply = win.getByLabel('Reply in your own words');
   await reply.fill('Here is my sketch');
   await reply.press('Enter');
@@ -144,12 +151,14 @@ test('a dropped image attaches too; a disguised non-image is refused and nothing
   await openSession(win, 'What does this chart show?');
 
   await put(win, 'paste', { kind: 'text' });
-  await expect(win.getByRole('alert')).toHaveText('Only PNG, JPEG, WebP or GIF images can be attached.');
+  await expect(win.getByTestId('attachment-problem')).toHaveText(
+    'Only PNG, JPEG, WebP or GIF images can be attached.',
+  );
   await expect(win.getByTestId('attachment-pending')).toHaveCount(0);
 
   await put(win, 'drop', { kind: 'png', width: 200, height: 100 });
   await expect(win.getByTestId('attachment-pending').locator('img')).toBeVisible();
-  await expect(win.getByRole('alert')).toHaveCount(0);
+  await expect(win.getByTestId('attachment-problem')).toHaveCount(0);
   await win.getByRole('button', { name: 'Remove image' }).click();
   await expect(win.getByTestId('attachment-pending')).toHaveCount(0);
 
@@ -160,3 +169,4 @@ test('a dropped image attaches too; a disguised non-image is refused and nothing
   expect(rows.map((r) => r.mime)).toEqual(['image/png']);
   expect(linked).toEqual([]);
 });
+/* eslint-enable security/detect-non-literal-fs-filename -- end of file */

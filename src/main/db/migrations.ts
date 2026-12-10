@@ -2,11 +2,18 @@
  * Numbered migrations, applied in order inside one transaction at launch.
  * Never edit a shipped migration; add a new one.
  */
+import { z } from 'zod';
+import type { Db } from './db.js';
+
 export interface Migration {
   readonly id: number;
   readonly name: string;
   readonly sql: string;
+  /** Runs right after sql, in the same transaction, for a step SQL can't express. */
+  readonly after?: (db: Db) => void;
 }
+
+const LegacyPassage = z.object({ id: z.string(), text: z.string() });
 
 export const migrations: readonly Migration[] = [
   {
@@ -429,5 +436,56 @@ export const migrations: readonly Migration[] = [
         queued_at INTEGER NOT NULL
       ) STRICT;
     `,
+  },
+  {
+    id: 6,
+    name: 'passages: offsets, and superseded passages kept for what cites them',
+    // notes-02a. Code splits a note into passages (src/main/notes/passageSplit.ts); each records
+    // where it sits in the note's text: [start_offset, end_offset) in UTF-16 code units. When a
+    // note is split again, a passage a claim or finding still points at is kept with
+    // superseded_at set, so (source_id, ord) is unique only among current passages. That needs
+    // a rebuild (12-step, like migration 4); dropping the table drops its index triggers, so
+    // they are made again. Rows from before had no offsets: they span their own text, measured
+    // in JS (after), because SQLite's length() counts code points, not UTF-16 units.
+    // length() is only a valid placeholder. The empty span 0..0 is allowed only for such a row
+    // with empty text; new passages are never empty (replaceSourcePassages refuses them).
+    sql: `
+      CREATE TABLE passages_new (
+        id            TEXT PRIMARY KEY CHECK (length(id) = 26),
+        source_id     TEXT NOT NULL REFERENCES sources (id),
+        heading       TEXT NOT NULL,
+        ord           INTEGER NOT NULL CHECK (ord >= 0),
+        text          TEXT NOT NULL,
+        start_offset  INTEGER NOT NULL CHECK (start_offset >= 0),
+        end_offset    INTEGER NOT NULL,
+        superseded_at INTEGER,
+        -- A passage spans text; only a legacy row with empty text has the empty span 0..0.
+        CHECK ((text <> '' AND end_offset > start_offset)
+            OR (text = '' AND start_offset = 0 AND end_offset = 0))
+      ) STRICT;
+      INSERT INTO passages_new (id, source_id, heading, ord, text, start_offset, end_offset)
+        SELECT id, source_id, heading, ord, text, 0, length(text) FROM passages;
+      DROP TABLE passages;
+      ALTER TABLE passages_new RENAME TO passages;
+      CREATE UNIQUE INDEX passages_current_ord ON passages (source_id, ord)
+        WHERE superseded_at IS NULL;
+      CREATE INDEX passages_source ON passages (source_id);
+
+      CREATE TRIGGER passages_fts_insert AFTER INSERT ON passages BEGIN
+        INSERT INTO passages_fts (passage_id, heading, text) VALUES (NEW.id, NEW.heading, NEW.text);
+      END;
+      CREATE TRIGGER passages_fts_update AFTER UPDATE OF id, heading, text ON passages BEGIN
+        DELETE FROM passages_fts WHERE passage_id = OLD.id;
+        INSERT INTO passages_fts (passage_id, heading, text) VALUES (NEW.id, NEW.heading, NEW.text);
+      END;
+      CREATE TRIGGER passages_fts_delete AFTER DELETE ON passages BEGIN
+        DELETE FROM passages_fts WHERE passage_id = OLD.id;
+      END;
+    `,
+    after: (db) => {
+      const setEnd = db.prepare('UPDATE passages SET end_offset = ? WHERE id = ?');
+      const rows = z.array(LegacyPassage).parse(db.prepare('SELECT id, text FROM passages').all());
+      for (const row of rows) setEnd.run(row.text.length, row.id);
+    },
   },
 ];

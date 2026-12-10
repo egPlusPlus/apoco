@@ -9,6 +9,7 @@ import type {
   VoiceStatus,
   KeyTestResult,
   channels,
+  keyEvents,
 } from '../shared/ipc.js';
 import type {
   OpenQuestion,
@@ -32,6 +33,12 @@ import type {
   AttachmentBridge,
   attachmentChannels,
 } from '../shared/attachmentIpc.js';
+import type {
+  ListenBridge,
+  ListenResult,
+  ListenStartResult,
+  listenChannels,
+} from '../shared/listenIpc.js';
 
 // Sandboxed preloads can only require 'electron', so channel names are type-checked, not imported.
 const HEALTH: (typeof channels)['health'] = 'app:health';
@@ -41,6 +48,7 @@ const VOICE_STATUS: (typeof channels)['voiceStatus'] = 'voice:status';
 const VOICE_PICK: (typeof channels)['voicePick'] = 'voice:model:pick';
 const KEY_TEST: (typeof channels)['keyTest'] = 'key:test';
 const KEY_REMOVE: (typeof channels)['keyRemove'] = 'key:remove';
+const KEY_CHANGED: (typeof keyEvents)['status'] = 'key:changed';
 
 const SESSION_CREATE: (typeof sessionChannels)['create'] = 'session:create';
 const SESSION_DRAFT: (typeof sessionChannels)['draft'] = 'session:draft';
@@ -107,6 +115,18 @@ const attachments: AttachmentBridge = {
   getAttachment: (id) => ipcRenderer.invoke(QUERY_ATTACHMENT, id) as Promise<string | null>,
 };
 
+const LISTEN_START: (typeof listenChannels)['start'] = 'voice:listen:start';
+const LISTEN_PCM: (typeof listenChannels)['pcm'] = 'voice:pcm';
+const LISTEN_STOP: (typeof listenChannels)['stop'] = 'voice:listen:stop';
+
+// Audio goes to main only while the mic is held; transcripts come back as the replies.
+const listen: ListenBridge = {
+  startListening: () => ipcRenderer.invoke(LISTEN_START) as Promise<ListenStartResult>,
+  sendPcm: (chunk) => ipcRenderer.invoke(LISTEN_PCM, chunk) as Promise<ListenResult>,
+  stopListening: (listenId) =>
+    ipcRenderer.invoke(LISTEN_STOP, { listenId }) as Promise<ListenResult>,
+};
+
 const bridge: ApocoBridge = {
   health: () => ipcRenderer.invoke(HEALTH) as Promise<HealthReport>,
   keyStatus: () => ipcRenderer.invoke(KEY_STATUS) as Promise<KeyStatus>,
@@ -116,11 +136,20 @@ const bridge: ApocoBridge = {
   pickVoiceModel: (kind) => ipcRenderer.invoke(VOICE_PICK, { kind }) as Promise<VoicePickResult>,
   testKey: () => ipcRenderer.invoke(KEY_TEST) as Promise<KeyTestResult>,
   removeKey: () => ipcRenderer.invoke(KEY_REMOVE) as Promise<KeyRemoveResult>,
+  // Only the payload is handed over, never the IpcRendererEvent; the window parses it.
+  onKeyStatus: (listener) => {
+    const handler = (_event: IpcRendererEvent, payload: unknown) => {
+      listener(payload);
+    };
+    ipcRenderer.on(KEY_CHANGED, handler);
+    return () => ipcRenderer.removeListener(KEY_CHANGED, handler);
+  },
   usageThisMonth: () => ipcRenderer.invoke(QUERY_USAGE) as Promise<UsageMonth>,
   ...sessions,
   ...notes,
   ...turns,
   ...attachments,
+  ...listen,
 };
 
 contextBridge.exposeInMainWorld('apoco', bridge);

@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- paths are fresh mkdtemp folders made by this test */
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ import {
 // Written from the chat-05 entry and architecture/index.html (attachments table, attachments/
 // folder named by SHA-256, attachment:add "resized to ≤ 1568 px").
 
-const ascii = (s: string) => new Uint8Array([...s].map((c) => c.charCodeAt(0)));
+const ascii = (s: string) => new Uint8Array(Buffer.from(s, 'latin1'));
 
 function image(width: number, height: number, format: 'png' | 'jpeg' | 'webp' | 'gif') {
   return sharp({ create: { width, height, channels: 3, background: '#c0392b' } })
@@ -47,6 +48,46 @@ function pngClaiming(width: number, height: number): Buffer {
   ]);
 }
 
+/** GIF LZW data with min code size 2 that clears before every pixel, so every code is 3 bits. */
+function lzwLiterals(indices: readonly number[]): Buffer {
+  const out: number[] = [];
+  let bits = 0;
+  let n = 0;
+  for (const code of [...indices.flatMap((i) => [4, i]), 5]) {
+    bits |= code << n;
+    n += 3;
+    for (; n >= 8; n -= 8, bits >>= 8) out.push(bits & 0xff);
+  }
+  if (n > 0) out.push(bits & 0xff);
+  return Buffer.from(out);
+}
+
+/** A hand-made 2×2 GIF of two frames: all red, then all blue. */
+function twoFrameGif(): Buffer {
+  const frame = (index: number) => {
+    const data = lzwLiterals([index, index, index, index]);
+    return Buffer.concat([
+      Buffer.from([0x21, 0xf9, 4, 0, 10, 0, 0, 0]),
+      Buffer.from([0x2c, 0, 0, 0, 0, 2, 0, 2, 0, 0]),
+      Buffer.from([2, data.length]),
+      data,
+      Buffer.from([0]),
+    ]);
+  };
+  return Buffer.concat([
+    Buffer.from('GIF89a', 'latin1'),
+    Buffer.from([2, 0, 2, 0, 0x80, 0, 0]),
+    Buffer.from([255, 0, 0, 0, 0, 255]),
+    frame(0),
+    frame(1),
+    Buffer.from([0x3b]),
+  ]);
+}
+
+const firstPixel = async (bytes: Buffer, page = 0) => [
+  ...(await sharp(bytes, { page }).removeAlpha().raw().toBuffer()).subarray(0, 3),
+];
+
 function setup() {
   const db = openDb(':memory:');
   migrate(db);
@@ -54,7 +95,15 @@ function setup() {
   const store = new AttachmentStore(db, dir);
   const rows = () =>
     z
-      .array(z.object({ id: z.string(), sha256: z.string(), mime: z.string(), path: z.string(), bytes: z.number() }))
+      .array(
+        z.object({
+          id: z.string(),
+          sha256: z.string(),
+          mime: z.string(),
+          path: z.string(),
+          bytes: z.number(),
+        }),
+      )
       .parse(db.prepare('SELECT id, sha256, mime, path, bytes FROM attachments').all());
   const files = () => {
     try {
@@ -87,8 +136,12 @@ describe('sniffImage', () => {
 describe('attachment:add payload', () => {
   it('takes bytes up to the input cap, nothing empty, bigger or not bytes', () => {
     expect(AttachmentAddRequestSchema.safeParse(new Uint8Array(1)).success).toBe(true);
-    expect(AttachmentAddRequestSchema.safeParse(new Uint8Array(MAX_IMAGE_INPUT_BYTES)).success).toBe(true);
-    expect(AttachmentAddRequestSchema.safeParse(new Uint8Array(MAX_IMAGE_INPUT_BYTES + 1)).success).toBe(false);
+    expect(
+      AttachmentAddRequestSchema.safeParse(new Uint8Array(MAX_IMAGE_INPUT_BYTES)).success,
+    ).toBe(true);
+    expect(
+      AttachmentAddRequestSchema.safeParse(new Uint8Array(MAX_IMAGE_INPUT_BYTES + 1)).success,
+    ).toBe(false);
     expect(AttachmentAddRequestSchema.safeParse(new Uint8Array()).success).toBe(false);
     expect(AttachmentAddRequestSchema.safeParse('iVBORw0KGgo=').success).toBe(false);
     expect(AttachmentAddRequestSchema.safeParse([137, 80, 78, 71]).success).toBe(false);
@@ -118,7 +171,11 @@ describe('AttachmentStore.add', () => {
       path: `attachments/${row.sha256}.png`,
       bytes: bytes.length,
     });
-    expect(await sharp(bytes).metadata()).toMatchObject({ width: 1568, height: 784, format: 'png' });
+    expect(await sharp(bytes).metadata()).toMatchObject({
+      width: 1568,
+      height: 784,
+      format: 'png',
+    });
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(statSync(join(dir, 'attachments')).mode & 0o777).toBe(0o700);
   });
@@ -129,6 +186,18 @@ describe('AttachmentStore.add', () => {
     const small = await store.add(await image(120, 80, 'webp'));
     expect(tall.ok && tall.image.stored).toEqual({ width: 314, height: 1568 });
     expect(small.ok && small.image.stored).toEqual({ width: 120, height: 80 });
+  });
+
+  it('keeps only the first frame of an animated GIF', async () => {
+    const { store, dir, rows } = setup();
+    const gif = twoFrameGif();
+    expect((await sharp(gif).metadata()).pages).toBe(2);
+    expect(await firstPixel(gif, 1)).toEqual([0, 0, 255]);
+    const r = await store.add(gif);
+    expect(r.ok && r.image).toMatchObject({ mime: 'image/gif', stored: { width: 2, height: 2 } });
+    const stored = readFileSync(join(dir, rows()[0]?.path ?? 'missing'));
+    expect((await sharp(stored).metadata()).pages ?? 1).toBe(1);
+    expect(await firstPixel(stored)).toEqual([255, 0, 0]);
   });
 
   it('stores each format as itself, under its own extension', async () => {
@@ -167,7 +236,10 @@ describe('AttachmentStore.add', () => {
   it('refuses a decompression bomb by its header, before decoding it', async () => {
     const { store, rows, files } = setup();
     const side = Math.ceil(Math.sqrt(MAX_INPUT_PIXELS)) + 1;
-    expect(await store.add(pngClaiming(side, side))).toEqual({ ok: false, error: 'too-many-pixels' });
+    expect(await store.add(pngClaiming(side, side))).toEqual({
+      ok: false,
+      error: 'too-many-pixels',
+    });
     expect(await store.add(pngClaiming(100_000, 100_000))).toEqual({
       ok: false,
       error: 'too-many-pixels',
@@ -211,3 +283,4 @@ describe('reading an attachment back', () => {
     expect(store.imageBlock(r.image.id)).toBeNull();
   });
 });
+/* eslint-enable security/detect-non-literal-fs-filename -- end of file */

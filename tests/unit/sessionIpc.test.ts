@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
+import { DraftRevisions } from '../../src/main/sessions/draftRevisions.js';
 import {
   registerSessionIpc,
   type IpcRegistrar,
@@ -40,7 +41,8 @@ function setup() {
       syncHandlers.set(channel, listener);
     },
   };
-  registerSessionIpc(ipc, { db, tracer: telemetry.tracer });
+  const drafts = new DraftRevisions();
+  registerSessionIpc(ipc, { db, tracer: telemetry.tracer, drafts });
   const invoke = async (channel: string, event: unknown, ...args: unknown[]) => {
     const h = handlers.get(channel);
     if (h === undefined) throw new Error(`no handler for ${channel}`);
@@ -71,7 +73,7 @@ function setup() {
     z
       .array(z.object({ name: z.string(), attributes: z.string(), status: z.string() }))
       .parse(db.prepare('SELECT name, attributes, status FROM spans ORDER BY start_ms').all());
-  return { db, handlers, syncHandlers, invoke, sendSync, count, spans };
+  return { db, drafts, handlers, syncHandlers, invoke, sendSync, count, spans };
 }
 
 const View = z.strictObject({
@@ -178,6 +180,33 @@ describe('session IPC', () => {
     await expect(invoke('session:create', APP, ...args)).rejects.toThrow('malformed payload');
     expect(count('sessions')).toBe(0);
     expect(count('messages')).toBe(0);
+  });
+
+  // key-04: a 401 restored the draft (revision 1); a save typed before it must not undo that.
+  it('a draft save typed against an older revision is superseded, sync or not', async () => {
+    const { invoke, sendSync, drafts, db } = setup();
+    const view = View.parse(await invoke('session:create', APP, { kind: 'ask', originText: 'q' }));
+    db.prepare('UPDATE sessions SET draft = ? WHERE id = ?').run('RESTORED', view.id);
+    drafts.bump(view.id);
+
+    expect(await invoke('session:draft', APP, { sessionId: view.id, draft: 'late' })).toEqual({
+      saved: false,
+      superseded: true,
+    });
+    expect(
+      sendSync('session:draft-now', APP, { sessionId: view.id, draft: 'late', rev: 0 }),
+    ).toEqual({ saved: false, superseded: true });
+    const after = z
+      .object({ draft: z.string(), draftRev: z.number() })
+      .parse(await invoke('query:session', APP, view.id));
+    expect(after).toEqual({ ...after, draft: 'RESTORED', draftRev: 1 });
+
+    expect(
+      await invoke('session:draft', APP, { sessionId: view.id, draft: 'RESTORED\n\nmore', rev: 1 }),
+    ).toEqual({ saved: true });
+    expect(
+      z.object({ draft: z.string() }).parse(await invoke('query:session', APP, view.id)).draft,
+    ).toBe('RESTORED\n\nmore');
   });
 
   it('session:draft saves unsent text and reports unknown sessions', async () => {

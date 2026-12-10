@@ -15,21 +15,41 @@ export const SCRIPTED_TUTOR_REPLY =
   'Before we go further, what do you think happens first when a reader asks for that data? ' +
   'Walk me through it one step at a time, in your own words, and tell me where you are unsure.';
 
+/**
+ * The reply APOCO_TEST_CLAUDE=fake-markdown streams: Markdown with raw HTML and links in it, so
+ * an e2e run can check what renders, what is dropped, and where links go (chat-06).
+ */
+export const SCRIPTED_MARKDOWN_REPLY = [
+  '## Cache-aside',
+  '',
+  'Reads go to the **cache** first, then the *database*. Read [the wiki](https://en.wikipedia.org/wiki/Cache) or [this](javascript:window.__apocoInjected=3).',
+  '',
+  '- a miss',
+  '- a fill',
+  '',
+  '`get(key)` <script>window.__apocoInjected=1</script><img src="x" onerror="window.__apocoInjected=2"> <iframe src="https://example.com/"></iframe>',
+  '',
+  'What happens on a write?',
+].join('\n');
+
 /** Time between the scripted reply's chunks: slow enough for an e2e test to press Stop. */
 export const SCRIPTED_CHUNK_MS = 120;
 
 /**
  * Real Anthropic, except with APOCO_ENV=ci, where nothing is ever sent: a scripted reply when
- * APOCO_TEST_CLAUDE=fake and the app is unpackaged, otherwise a transport that is always
- * offline. So CI and e2e runs can't spend tokens or send a test key anywhere.
+ * APOCO_TEST_CLAUDE=fake (or fake-markdown) and the app is unpackaged, otherwise a transport
+ * that is always offline. So CI and e2e runs can't spend tokens or send a test key anywhere.
  */
 export function selectClaudeTransport(
   env: AppEnv,
   app: { readonly isPackaged: boolean },
 ): ClaudeTransport {
   if (env.APOCO_ENV !== 'ci') return {};
-  if (env.APOCO_TEST_CLAUDE === 'fake' && !app.isPackaged)
-    return { fetch: scriptedTutorFetch(), maxRetries: 0 };
+  if (env.APOCO_TEST_CLAUDE !== undefined && !app.isPackaged) {
+    const reply =
+      env.APOCO_TEST_CLAUDE === 'fake-markdown' ? SCRIPTED_MARKDOWN_REPLY : SCRIPTED_TUTOR_REPLY;
+    return { fetch: scriptedTutorFetch(reply), maxRetries: 0 };
+  }
   return { fetch: offlineFetch, maxRetries: 0 };
 }
 
@@ -92,9 +112,9 @@ export function replyEvents(chunks: readonly string[]): string[] {
  * or `reply`.
  */
 async function scriptedAnswer(body: unknown, reply: string): Promise<string | Response> {
-  const parsed = z.record(z.string(), z.unknown()).safeParse(
-    typeof body === 'string' ? JSON.parse(body) : undefined,
-  );
+  const parsed = z
+    .record(z.string(), z.unknown())
+    .safeParse(typeof body === 'string' ? JSON.parse(body) : undefined);
   if (!parsed.success || invalidMessages(parsed.data) !== undefined) {
     const error = { type: 'error', error: { type: 'invalid_request_error', message: 'scripted' } };
     return new Response(JSON.stringify(error), { status: 400 });
@@ -102,22 +122,64 @@ async function scriptedAnswer(body: unknown, reply: string): Promise<string | Re
   const images = await Promise.all(
     lastImages(parsed.data).map(async ({ mime, bytes }) => {
       const meta = await sharp(bytes).metadata();
-      return `I see your ${mime} image, ${meta.width}×${meta.height} px.`;
+      return `I see your ${mime} image, ${String(meta.width)}×${String(meta.height)} px.`;
     }),
   );
   return images.length === 0 ? reply : images.join(' ');
 }
 
 /**
+ * A key holding this is one the scripted transport answers 401: a key Anthropic accepted when it
+ * was saved and has since revoked, for key-04's e2e test. Only fake keys are ever used there.
+ */
+export const SCRIPTED_REVOKED_MARKER = '-revoked-';
+
+function revoked(input: string | URL | Request, init: RequestInit | undefined): boolean {
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : {}));
+  return (headers.get('authorization') ?? '').includes(SCRIPTED_REVOKED_MARKER);
+}
+
+const REVOKED_BODY = JSON.stringify({
+  type: 'error',
+  error: { type: 'authentication_error', message: 'invalid x-api-key' },
+});
+
+/** How long the scripted 401 takes: long enough for an e2e test to type while it is pending. */
+export const SCRIPTED_REVOKED_MS = 1_500;
+
+/** A 401 after `ms`, or an AbortError if the request is aborted first. */
+function revokedAfter(ms: number, signal: AbortSignal | undefined): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve(
+        new Response(REVOKED_BODY, {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    }, ms);
+    if (signal?.aborted === true) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+/**
  * A fetch that answers every request with SCRIPTED_TUTOR_REPLY (or see scriptedAnswer) as a
- * stream, one word each SCRIPTED_CHUNK_MS, and stops when the request is aborted. It never
- * touches the network.
+ * stream, one word each SCRIPTED_CHUNK_MS, and stops when the request is aborted; or, when the key holds
+ * SCRIPTED_REVOKED_MARKER, with a 401 after revokedMs. It never touches the network.
  */
 export function scriptedTutorFetch(
   reply = SCRIPTED_TUTOR_REPLY,
   chunkMs = SCRIPTED_CHUNK_MS,
+  revokedMs = SCRIPTED_REVOKED_MS,
 ): Fetch {
-  return async (_input, init) => {
+  return async (input, init) => {
+    if (revoked(input, init)) return revokedAfter(revokedMs, init?.signal ?? undefined);
     const answer = await scriptedAnswer(init?.body, reply);
     if (answer instanceof Response) return answer;
     const words = answer.split(/(?<= )/);

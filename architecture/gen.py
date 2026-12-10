@@ -92,8 +92,9 @@ SCHEMA = [
     ('url','TEXT NULL',''),('sha256','TEXT','the file’s current hash; a change queues it for extraction again'),('status','TEXT','approved · pending · rejected. Suggested references start pending'),('added_at','INTEGER','unix ms')]),
   ('extraction_queue','A note’s bytes waiting for the extractor. A source is queued when it is new or its hash changes; the extractor deletes the row once it has read those bytes.',[
     ('source_id','TEXT PK → sources','kept if the file is deleted, so a file put back unread still waits'),('sha256','TEXT','the hash to extract'),('queued_at','INTEGER','unix ms')]),
-  ('passages','A section of a source. Claims cite passages, not whole files.',[
-    ('id','TEXT PK',''),('source_id','TEXT FK → sources',''),('heading','TEXT','“07 Caching › Eviction”'),('ord','INTEGER','order within the source'),('text','TEXT','also indexed in passages_fts (FTS5)')]),
+  ('passages','A section of a source. Claims cite passages, not whole files. Code, not the extractor, splits a note at its Markdown headings into passages of at most 4,000 characters, cutting long sections at a blank line, a line end or a space, so the same text always gives the same passages.',[
+    ('id','TEXT PK',''),('source_id','TEXT FK → sources',''),('heading','TEXT','the heading path, “07 Caching › Eviction”'),('ord','INTEGER','order within the source; unique among its current passages'),('text','TEXT','also indexed in passages_fts (FTS5); search quotes each word, so typed text is never FTS syntax'),
+    ('start_offset, end_offset','INTEGER','where the text sits in the note, in UTF-16 code units'),('superseded_at','INTEGER NULL','set when the note is split again but a claim or finding still cites this passage, which is kept for it')]),
   ('concepts','An idea: “cache-aside”, “consistent hashing”.',[
     ('id','TEXT PK',''),('name','TEXT UNIQUE',''),('summary','TEXT',''),('status','TEXT','verified · unverified. Unverified shows dashed and can’t be ringed'),('origin','TEXT','notes · explore')]),
   ('claims','One checkable statement about a concept, with its hidden rubric.',[
@@ -153,7 +154,7 @@ AGENTS = [
  ('Router','Each message you send','Decides: answer a direct question, probe a baseline first, or continue the case','low','JSON (output_config.format)'),
  ('Tutor','Every turn','Asks the next Socratic question; never gives the answer, never multiple choice','medium','Streamed text'),
  ('Grader','After each tutor turn, in the background','Scores the claims the turn touched against their rubrics','high','JSON: claim, result, hinted, note'),
- ('Extractor','A note file is added or changes','Splits it into passages, concepts, claims and rubrics','high','JSON'),
+ ('Extractor','A note file is added or changes','Turns the note’s passages (split by code) into concepts, claims and rubrics that cite them','high','JSON'),
  ('Verifier','After extraction, and in dispute chats','Checks claims against the passages; flags disputes, orphans, gaps','high','JSON findings, then text in chats'),
  ('Planner','A course is created or its outline changes','Lays out problems and their prerequisite graph','high','JSON'),
  ('Case writer','A problem is first opened','Writes its cases: app, symptom, culprit, red herring','high','JSON'),

@@ -89,9 +89,9 @@
     "behavior": "A 401 during a turn flips the key state to invalid, keeps the unsent turn as a draft, and shows the gate",
     "depends_on": ["key-02", "chat-02"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/key-04",
-    "verify": null,
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/keyRejected.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/16"
   },
   {
@@ -162,9 +162,9 @@
     "behavior": "Tutor replies render as Markdown with raw HTML stripped, and links open in the default browser, never in the app",
     "depends_on": ["chat-02"],
     "risky": false,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/chat-06",
-    "verify": null,
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/markdown.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/15"
   },
   {
@@ -188,19 +188,42 @@
     "pr": null
   },
   {
-    "id": "notes-02",
-    "behavior": "Extracting a note produces passages (searchable through FTS5), concepts and claims with rubrics that cite their passages",
-    "depends_on": ["notes-01", "claude-01"],
+    "id": "notes-02a",
+    "behavior": "Splitting a note gives deterministic passages (heading path, order, start/end offsets) that are searchable through passages_fts",
+    "depends_on": ["notes-01"],
+    "risky": true,
+    "status": "merged",
+    "branch": "feat/notes-02a",
+    "verify": "npx vitest run tests/unit/passageSplit.test.ts tests/unit/passageStore.test.ts tests/unit/passagesMigration.test.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/18",
+    "notes": "Approved split. Code splits passages, not the agent; offsets need migration 6 and a design edit via gen.py."
+  },
+  {
+    "id": "notes-02b",
+    "behavior": "The extractor agent turns a note's passages into concepts and claims with rubrics through structured output, citing only real passages",
+    "depends_on": ["notes-02a", "claude-01"],
     "risky": true,
     "status": "not_started",
     "branch": null,
     "verify": null,
-    "pr": null
+    "pr": null,
+    "notes": "Approved defaults: local passage refs mapped to real ids; uncited claims dropped; concepts merged by normalised name, starting unverified."
+  },
+  {
+    "id": "notes-02c",
+    "behavior": "Queued notes are extracted one at a time while a key exists, written in one transaction with the queue-row delete, and the Notes screen shows extracted and queued counts",
+    "depends_on": ["notes-02b"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "notes": "Approved defaults: re-extraction deletes claims without evidence and dismisses ones with evidence, keeping the passages they cite; PDFs stay queued; at most 2 tries per hash with backoff."
   },
   {
     "id": "notes-03",
     "behavior": "The verifier's findings (dispute, orphan, gap, conflict) appear on the Notes screen and can be accepted or dismissed; dismissed ones stay visible",
-    "depends_on": ["notes-02"],
+    "depends_on": ["notes-02c"],
     "risky": true,
     "status": "not_started",
     "branch": null,
@@ -221,7 +244,7 @@
   {
     "id": "course-01",
     "behavior": "Creating a course from notes runs the planner and shows the course page with Ready and Locked problems computed from problem_state",
-    "depends_on": ["notes-02", "db-02"],
+    "depends_on": ["notes-02c", "db-02"],
     "risky": true,
     "status": "not_started",
     "branch": null,
@@ -295,10 +318,32 @@
     "reference": "prototype/Main.dc.html (review screen)"
   },
   {
-    "id": "voice-02",
-    "behavior": "Holding the mic streams 16 kHz audio to whisper.cpp, the transcript appears in the composer, and it sends after the pause unless review-first is on",
-    "depends_on": ["voice-01", "chat-01"],
-    "risky": false,
+    "id": "voice-02a",
+    "behavior": "Main turns held-mic audio (16 kHz PCM chunks) into text with whisper.cpp and returns the transcript to the asking window",
+    "depends_on": ["voice-01"],
+    "risky": true,
+    "status": "merged",
+    "branch": "feat/voice-02a",
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/listen.spec.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/19",
+    "notes": "Approved split. Voice channels are invoke, with the transcript as the reply. Check https://github.com/egPlusPlus/Talk-To-Me for reusable code."
+  },
+  {
+    "id": "voice-02b",
+    "behavior": "Holding the mic puts the transcript in the composer and sends it after the pause unless review-first is on",
+    "depends_on": ["voice-02a", "chat-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "notes": "Approved: a media permission handler for audio only, on app pages only; a separate Hold to talk control."
+  },
+  {
+    "id": "voice-04",
+    "behavior": "The packaged app ships whisper-cli and asks for microphone access (NSMicrophoneUsageDescription and the audio entitlement)",
+    "depends_on": ["voice-02b", "ship-01"],
+    "risky": true,
     "status": "not_started",
     "branch": null,
     "verify": null,
@@ -307,7 +352,7 @@
   {
     "id": "voice-03",
     "behavior": "While voice is on, Piper speaks each reply sentence by sentence as it streams, skipping Markdown, code and diagrams",
-    "depends_on": ["voice-02", "chat-02"],
+    "depends_on": ["voice-02b", "chat-02"],
     "risky": false,
     "status": "not_started",
     "branch": null,
@@ -319,10 +364,10 @@
     "behavior": "Builder mode lists each agent's prompt, saves edits as new prompt_versions, and each agent_run records which version ran",
     "depends_on": ["claude-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/agents-01",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/17",
     "reference": "prototype/Main.dc.html (agents screen, 00-engine.md)"
   },
   {
