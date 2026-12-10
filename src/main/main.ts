@@ -20,13 +20,14 @@ import {
 } from '../shared/ipc.js';
 import { boot, type Core } from './boot.js';
 import { checkHealth } from './health.js';
+import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
 import { dataDir } from './paths.js';
 
 const SCHEME = 'app';
-const ORIGIN = `${SCHEME}://apoco`;
+const ORIGIN = APP_ORIGIN;
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
@@ -71,7 +72,7 @@ function lockDown(): void {
   });
   app.on('web-contents-created', (_event, contents) => {
     contents.on('will-navigate', (event, url) => {
-      if (!url.startsWith(ORIGIN)) event.preventDefault();
+      if (!isAppSender(url)) event.preventDefault();
     });
     contents.setWindowOpenHandler(({ url }) => {
       if (url.startsWith('https://')) void shell.openExternal(url);
@@ -81,7 +82,7 @@ function lockDown(): void {
 }
 
 function assertFromApp(event: IpcMainInvokeEvent): void {
-  if (!event.senderFrame?.url.startsWith(ORIGIN)) throw new Error('unknown sender');
+  if (!isAppSender(event.senderFrame?.url)) throw new Error('unknown sender');
 }
 
 function registerIpc(c: Core): void {

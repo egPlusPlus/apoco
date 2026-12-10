@@ -12,6 +12,8 @@ const SAVE_ERROR: Record<KeySaveError, string> = {
   unreachable:
     'Couldn’t reach Anthropic, so nothing was saved. Check your connection and try again.',
   failed: 'Anthropic couldn’t check that key right now. Nothing was saved; try again.',
+  'storage-failed':
+    'Couldn’t write the key on this Mac. Nothing was saved; any earlier key is kept.',
   'encryption-unavailable':
     'This Mac can’t encrypt the key right now, so it wasn’t saved. Apoco never stores it unencrypted.',
 };

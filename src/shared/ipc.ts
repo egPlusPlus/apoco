@@ -31,6 +31,7 @@ export const KeySaveErrorSchema = z.enum([
   'unreachable', // no answer from Anthropic
   'failed', // Anthropic answered with some other error
   'encryption-unavailable', // the OS can't encrypt it, and there is no plaintext fallback
+  'storage-failed', // encrypting or writing it failed; any earlier key is untouched
 ]);
 export type KeySaveError = z.infer<typeof KeySaveErrorSchema>;
 

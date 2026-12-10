@@ -64,6 +64,9 @@ function saveError(outcome: Exclude<VerifyOutcome, 'ok'>): KeySaveError {
  * all the window may learn. Nothing here returns or logs the key.
  */
 export class KeyStore {
+  /** The tail of the save queue. Never rejects. */
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly deps: KeyStoreDeps) {}
 
   status(): KeyStatus {
@@ -82,13 +85,21 @@ export class KeyStore {
     return ApiKey.parse(await this.deps.encryptor.decrypt(readFileSync(file)));
   }
 
-  /** Saves the pasted key if Anthropic accepts it. On any failure nothing is written. */
+  /**
+   * Saves the pasted key if Anthropic accepts it. On any failure nothing changes: an earlier
+   * key stays on disk and in status(). Saves run one at a time, in the order they were asked
+   * for, so a slow check of an older key can't land after a newer one.
+   */
   save(raw: unknown): Promise<KeySetResult> {
-    return inSpan(this.deps.tracer, 'key.set', async (span) => {
-      const result = await this.trySave(raw);
-      span.setAttribute('key.set.outcome', result.ok ? 'ok' : result.error);
-      return result;
-    });
+    const run = () =>
+      inSpan(this.deps.tracer, 'key.set', async (span) => {
+        const result = await this.trySave(raw);
+        span.setAttribute('key.set.outcome', result.ok ? 'ok' : result.error);
+        return result;
+      });
+    const result = this.queue.then(run, run);
+    this.queue = result.catch(() => undefined);
+    return result;
   }
 
   private async trySave(raw: unknown): Promise<KeySetResult> {
@@ -101,12 +112,11 @@ export class KeyStore {
     const outcome = await this.verify(key);
     if (outcome !== 'ok') return { ok: false, error: saveError(outcome) };
 
-    this.write(await this.deps.encryptor.encrypt(key.reveal()));
-    this.deps.db
-      .prepare(
-        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      )
-      .run(LAST4_SETTING, JSON.stringify(key.last4));
+    try {
+      this.commit(await this.deps.encryptor.encrypt(key.reveal()), key.last4);
+    } catch {
+      return { ok: false, error: 'storage-failed' };
+    }
     return { ok: true, status: this.status() };
   }
 
@@ -123,20 +133,37 @@ export class KeyStore {
     });
   }
 
-  /** Writes a temp file at 0600 beside the target, then renames it, so no reader sees half a file. */
-  private write(cipher: Buffer): void {
+  /**
+   * Puts the ciphertext and last4 in place together or not at all. The ciphertext goes to a
+   * 0600 temp file first; then, in one transaction, last4 is recorded and the temp file is
+   * renamed over the key. If the row fails the rename never happens; if the rename fails the
+   * row rolls back; if the commit itself fails after the rename, the earlier file is put back.
+   */
+  private commit(cipher: Buffer, last4: string): void {
     const secrets = join(this.deps.dir, 'secrets');
     const target = keyFile(this.deps.dir);
-    const temp = join(secrets, `.anthropic.key.${randomBytes(6).toString('hex')}.tmp`);
     /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */
     mkdirSync(secrets, { recursive: true, mode: 0o700 });
     chmodSync(secrets, 0o700);
+    const previous = existsSync(target) ? readFileSync(target) : undefined;
+    const temp = writePrivate(secrets, cipher);
+    const done = { rename: false };
     try {
-      writeFileSync(temp, cipher, { mode: 0o600, flag: 'wx' });
-      chmodSync(temp, 0o600);
-      renameSync(temp, target);
+      this.deps.db.transaction(() => {
+        this.deps.db
+          .prepare(
+            'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+          )
+          .run(LAST4_SETTING, JSON.stringify(last4));
+        renameSync(temp, target);
+        done.rename = true;
+      })();
     } catch (error: unknown) {
       rmSync(temp, { force: true });
+      if (done.rename) {
+        if (previous === undefined) rmSync(target, { force: true });
+        else renameSync(writePrivate(secrets, previous), target);
+      }
       throw error;
     }
     /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
@@ -151,4 +178,19 @@ export class KeyStore {
     const last4 = Last4.safeParse(JSON.parse(parsed.data.value));
     return last4.success ? last4.data : undefined;
   }
+}
+
+/** Writes bytes to a new 0600 temp file in dir and returns its path. */
+function writePrivate(dir: string, bytes: Buffer): string {
+  const temp = join(dir, `.anthropic.key.${randomBytes(6).toString('hex')}.tmp`);
+  /* eslint-disable security/detect-non-literal-fs-filename -- a fresh name under the app's data folder */
+  try {
+    writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
+    chmodSync(temp, 0o600);
+  } catch (error: unknown) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+  /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
+  return temp;
 }

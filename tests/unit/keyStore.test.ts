@@ -234,4 +234,91 @@ describe('KeyStore.status', () => {
     expect(store.status()).toEqual({ state: 'missing' });
   });
 });
+
+const KEY_A = 'sk-ant-fake-first-0123456789-AAAA';
+const KEY_B = 'sk-ant-fake-second-0123456789-BBBB';
+
+/** A verifier whose answers the test releases by hand, to make saves overlap. */
+class GatedVerifier implements KeyVerifier {
+  readonly pending: { last4: string; release: () => void }[] = [];
+  verify(key: ApiKey): Promise<VerifyOutcome> {
+    return new Promise((resolve) => {
+      this.pending.push({
+        last4: key.last4,
+        release: () => {
+          resolve('ok');
+        },
+      });
+    });
+  }
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('KeyStore.save is all-or-nothing', () => {
+  it('keeps the old key on disk when recording last4 fails, and reports a failure', async () => {
+    const { dir, store, db } = setup();
+    expect((await store.save(KEY_A)).ok).toBe(true);
+    db.exec(
+      "CREATE TRIGGER t BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'disk I/O'); END;",
+    );
+
+    expect(await store.save(KEY_B)).toEqual({ ok: false, error: 'storage-failed' });
+    expect(decode(readFileSync(keyFile(dir)))).toBe(KEY_A);
+    expect(store.status()).toEqual({ state: 'ok', last4: 'AAAA' });
+    expect(readdirSync(join(dir, 'secrets'))).toEqual(['anthropic.key']);
+  });
+
+  it('writes no file when recording last4 fails on the first save', async () => {
+    const { dir, store, db } = setup();
+    db.exec(
+      "CREATE TRIGGER t BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'disk I/O'); END;",
+    );
+    expect(await store.save(KEY_A)).toEqual({ ok: false, error: 'storage-failed' });
+    nothingWritten(dir);
+    expect(store.status()).toEqual({ state: 'missing' });
+  });
+
+  it('reports a failure, and writes nothing, when encryption throws', async () => {
+    const throwing: Encryptor = {
+      isAvailable: () => Promise.resolve(true),
+      encrypt: () => Promise.reject(new Error('keychain locked')),
+      decrypt: () => Promise.reject(new Error('unused')),
+    };
+    const { dir, store } = setup({ encryptor: throwing });
+    expect(await store.save(KEY_A)).toEqual({ ok: false, error: 'storage-failed' });
+    nothingWritten(dir);
+  });
+
+  it('runs overlapping saves one at a time, so the last key typed wins', async () => {
+    const { dir, db, tracer } = setup();
+    const verifier = new GatedVerifier();
+    const store = new KeyStore({ dir, db, encryptor: new FakeEncryptor(), verifier, tracer });
+
+    const first = store.save(KEY_A);
+    const second = store.save(KEY_B);
+    const state = { settled: false };
+    void Promise.all([first, second]).then(() => (state.settled = true));
+    // Always release the newest pending check first: without serialization A would finish last.
+    for (let i = 0; i < 50 && !state.settled; i += 1) {
+      await tick();
+      verifier.pending
+        .splice(0)
+        .reverse()
+        .forEach((p) => {
+          p.release();
+        });
+    }
+    expect(await first).toEqual({ ok: true, status: { state: 'ok', last4: 'AAAA' } });
+    expect(await second).toEqual({ ok: true, status: { state: 'ok', last4: 'BBBB' } });
+    expect(decode(readFileSync(keyFile(dir)))).toBe(KEY_B);
+    expect(store.status()).toEqual({ state: 'ok', last4: 'BBBB' });
+  });
+
+  it('a failed save does not block the next one', async () => {
+    const { store } = setup({ verifier: new FakeVerifier(new Error('boom')) });
+    expect((await store.save(KEY_A)).ok).toBe(false);
+    expect((await store.save(KEY_B)).ok).toBe(false);
+  });
+});
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */
