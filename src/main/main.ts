@@ -18,7 +18,7 @@ import {
   KeySetResultSchema,
   KeyStatusSchema,
 } from '../shared/ipc.js';
-import { boot, type Core } from './boot.js';
+import { boot, openLog, type Core } from './boot.js';
 import { checkHealth } from './health.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
@@ -47,6 +47,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let core: Core | undefined;
+const log = openLog();
 
 function rendererRoot(): string {
   return join(app.getAppPath(), 'renderer', 'out');
@@ -145,6 +146,7 @@ app
   .then(async () => {
     lockDown();
     core = await boot();
+    log.info('app.boot', { version: app.getVersion(), env: core.env.APOCO_ENV });
     serveRenderer();
     registerIpc(core);
     createWindow();
@@ -153,7 +155,7 @@ app
     });
   })
   .catch((error: unknown) => {
-    console.error('apoco failed to start', error);
+    log.error('app.start_failed', { error });
     app.exit(1);
   });
 
