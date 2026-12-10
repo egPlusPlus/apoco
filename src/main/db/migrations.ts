@@ -414,9 +414,9 @@ export const migrations: readonly Migration[] = [
   {
     id: 5,
     name: 'notes folder: one source per file, and the extraction queue',
-    // notes-01. architecture/ says a note is re-extracted only when its SHA-256 changes, but has
-    // nowhere to keep "this hash still needs extracting": sources.sha256 is the file's current
-    // hash, recorded as soon as it is seen. A queue row is the hash waiting for the extractor;
+    // notes-01, and architecture/'s extraction_queue (the 24th table, added with it).
+    // sources.sha256 is the file's current hash, recorded as soon as it is seen; a queue row is
+    // the hash waiting for the extractor;
     // the extractor deletes it when it has read those bytes. Rows outlive a deleted file, so a
     // file put back before it was extracted is still waiting.
     sql: `

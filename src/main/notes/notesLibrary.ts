@@ -1,7 +1,4 @@
-/* eslint-disable security/detect-non-literal-fs-filename -- the folder main's own dialog picked, and the app's data folder; both only read */
 import type { Tracer } from '@opentelemetry/api';
-import { watch as fsWatch } from 'node:fs';
-import { opendir, realpath, stat } from 'node:fs/promises';
 import { basename, sep } from 'node:path';
 import { ulid } from 'ulid';
 import {
@@ -14,6 +11,7 @@ import {
 import type { Db } from '../db/db.js';
 import type { Logger } from '../log/logger.js';
 import { inSpan } from '../telemetry/tracing.js';
+import type { Hasher } from '../voice/modelFiles.js';
 import { hashNote, walkNotes, type Hashed, type NoteLimits } from './noteFiles.js';
 import {
   applyScan,
@@ -23,6 +21,7 @@ import {
   type ScannedNote,
 } from './noteSources.js';
 import type { NotesStore } from './notesIpc.js';
+import { opendir, realpath, stat, watch as fsWatch } from './readOnlyFs.js';
 
 /** Something watching a folder; close() stops it. */
 export interface Watching {
@@ -67,6 +66,8 @@ export interface NotesLibraryDeps {
   /** How long an unavailable folder waits before it is tried again. */
   readonly retryMs?: number;
   readonly limits?: Partial<NoteLimits>;
+  /** Hashes an open note; injected in tests to hold a pass part-way. */
+  readonly hash?: Hasher;
 }
 
 const DEBOUNCE_MS = 300;
@@ -206,7 +207,7 @@ export class NotesLibrary implements NotesStore {
       if (this.timer !== undefined) {
         clearTimeout(this.timer);
         this.timer = undefined;
-        void this.sync();
+        void this.rescan();
       }
       if (this.running === undefined) return;
       await this.running;
@@ -245,7 +246,7 @@ export class NotesLibrary implements NotesStore {
     } catch (error: unknown) {
       this.watchFailed(error);
     }
-    void this.sync();
+    void this.rescan();
   }
 
   private watchFailed(error: unknown): void {
@@ -277,11 +278,11 @@ export class NotesLibrary implements NotesStore {
     const wait = Math.max(0, Math.min(this.debounceMs, this.burstStart + this.maxWaitMs - now));
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.sync();
+      void this.rescan();
     }, wait);
   }
 
-  private sync(): Promise<void> {
+  private rescan(): Promise<void> {
     if (this.running !== undefined) {
       this.again = true;
       return this.running;
@@ -329,6 +330,7 @@ export class NotesLibrary implements NotesStore {
           ...(this.deps.limits?.maxBytes === undefined
             ? {}
             : { maxBytes: this.deps.limits.maxBytes }),
+          ...(this.deps.hash === undefined ? {} : { hasher: this.deps.hash }),
         });
         if (!result.ok) {
           failed++;
@@ -347,7 +349,8 @@ export class NotesLibrary implements NotesStore {
       this.recorded = recorded;
       this.hashes = hashes;
       const s = walk.skipped;
-      this.skipped = s.hidden + s.symlink + s.special + s.unsupported + s.unreadable + failed;
+      this.skipped =
+        s.hidden + s.symlink + s.special + s.unsupported + s.unreadable + s.deep + failed;
       if (this.watching !== undefined) this.state = 'watching';
       else if (this.state === 'scanning') this.state = 'unavailable';
       span.setAttributes({
@@ -366,4 +369,3 @@ export class NotesLibrary implements NotesStore {
     this.onSynced?.();
   }
 }
-/* eslint-enable security/detect-non-literal-fs-filename -- end of file */

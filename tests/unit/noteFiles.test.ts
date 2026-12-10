@@ -163,6 +163,8 @@ describe('walkNotes', () => {
     const result = await walkNotes(root, { maxDepth: 2 });
     if (!result.ok) throw new Error('walk failed');
     expect(result.notes.map((n) => n.rel)).toEqual(['a/shallow.md']);
+    // a/b/c is not walked, and says so.
+    expect(result.skipped.deep).toBe(1);
   });
 });
 

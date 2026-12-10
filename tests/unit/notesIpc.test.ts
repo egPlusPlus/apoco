@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { IpcSenderEvent } from '../../src/main/ipcGuard.js';
-import { registerNotesIpc, type NotesStore } from '../../src/main/notes/notesIpc.js';
+import { migrate, openDb } from '../../src/main/db/db.js';
+import {
+  registerNotesIpc,
+  type NotesIpcDeps,
+  type NotesStore,
+} from '../../src/main/notes/notesIpc.js';
+import { startTelemetry } from '../../src/main/telemetry/tracing.js';
 import { contract } from '../../src/shared/ipc.js';
 import { notesChannels, type NotesPickResult, type NotesView } from '../../src/shared/notesIpc.js';
 
@@ -15,7 +21,9 @@ const VIEW: NotesView = {
   skipped: 0,
 };
 
-function setup(opts: { picked?: string | undefined; view?: NotesView } = {}) {
+function setup(
+  opts: { picked?: string | undefined; view?: NotesView; tracer?: NotesIpcDeps['tracer'] } = {},
+) {
   const handlers = new Map<string, Listener>();
   const dialogs: number[] = [];
   const chosen: string[] = [];
@@ -42,6 +50,7 @@ function setup(opts: { picked?: string | undefined; view?: NotesView } = {}) {
         dialogs.push(1);
         return Promise.resolve('picked' in opts ? opts.picked : '/Users/someone/notes');
       },
+      ...(opts.tracer === undefined ? {} : { tracer: opts.tracer }),
     },
   );
   const call = (channel: string, url: string | undefined, ...args: unknown[]) => {
@@ -117,5 +126,29 @@ describe('notes IPC', () => {
     const leaky = { ...VIEW, folder: { name: 'notes', state: 'watching', path: '/Users/x' } };
     const { call } = setup({ view: leaky as NotesView });
     await expect(call(notesChannels.get, APP)).rejects.toThrow();
+  });
+
+  it('the window’s polling of query:notes writes no spans; a pick writes one, with no path', async () => {
+    const db = openDb(':memory:');
+    migrate(db);
+    const telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
+    try {
+      const { call } = setup({ tracer: telemetry.tracer });
+      for (let i = 0; i < 20; i++) await call(notesChannels.get, APP);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM spans').get()).toEqual({ n: 0 });
+      await call(notesChannels.pick, APP);
+      expect(db.prepare('SELECT name, attributes FROM spans').all()).toEqual([
+        {
+          name: 'notes.pick',
+          attributes: JSON.stringify({
+            'ipc.channel': 'notes:folder:pick',
+            'notes.pick_result': 'ok',
+          }),
+        },
+      ]);
+    } finally {
+      await telemetry.shutdown();
+      db.close();
+    }
   });
 });

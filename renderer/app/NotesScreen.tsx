@@ -133,7 +133,7 @@ export function NotesScreen() {
             <p className="muted small" data-testid="notes-count">
               {plural(view.total, 'note', 'notes')}
               {view.skipped > 0 &&
-                ` · ${plural(view.skipped, 'other file', 'other files')} passed over`}
+                ` · ${plural(view.skipped, 'other file or folder', 'other files or folders')} passed over`}
             </p>
           </div>
           {view.files.length > 0 && (

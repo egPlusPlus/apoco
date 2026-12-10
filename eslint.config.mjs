@@ -94,6 +94,61 @@ const NO_SHARED_VALUE_IMPORTS = [
 ].map((selector) => ({ selector, message: SHARED_IMPORT_MESSAGE }));
 const SHARED_FILES = ['src/shared/**/*.ts', 'tests/lint-fixtures/shared-imports/**/*.ts'];
 
+// The notes folder is read-only to the app (architecture "On disk"). In src/main/notes only
+// readOnlyFs.ts may import node:fs, and only read-only names; every file there may open only
+// with READ_FLAGS (O_RDONLY | O_NOFOLLOW | O_NONBLOCK), and may not call write-capable methods
+// (a FileHandle's write, say), load modules dynamically or spawn processes.
+// tests/unit/notesWriteLint.test.ts lints bypass samples in tests/lint-fixtures/notes-write.
+const NOTES_MESSAGE =
+  'The notes folder is read-only: reach the disk only through src/main/notes/readOnlyFs.ts.';
+const FS_MODULES = ['fs', 'node:fs', 'fs/promises', 'node:fs/promises', 'original-fs'];
+const NO_PROCESS_SPAWN = [
+  'node:child_process',
+  'child_process',
+  'worker_threads',
+  'node:worker_threads',
+].map((name) => ({ name, message: NOTES_MESSAGE }));
+const NOTES_IMPORTS = [
+  ...FS_MODULES.map((name) => ({ name, message: NOTES_MESSAGE })),
+  ...NO_PROCESS_SPAWN,
+  ...NO_STDIO_IMPORTS,
+  NO_IPC_MAIN_IMPORT,
+];
+/** readOnlyFs.ts: these names from these modules, and nothing else from fs. */
+const NOTES_OPENER_IMPORTS = [
+  {
+    name: 'node:fs',
+    allowImportNames: ['constants', 'watch', 'BigIntStats'],
+    message: NOTES_MESSAGE,
+  },
+  {
+    name: 'node:fs/promises',
+    allowImportNames: ['open', 'opendir', 'realpath', 'stat', 'FileHandle'],
+    message: NOTES_MESSAGE,
+  },
+  ...['fs', 'fs/promises', 'original-fs'].map((name) => ({ name, message: NOTES_MESSAGE })),
+  ...NO_PROCESS_SPAWN,
+  ...NO_STDIO_IMPORTS,
+  NO_IPC_MAIN_IMPORT,
+];
+const NOTES_SYNTAX = [
+  "CallExpression[callee.name='open']:not([arguments.length=2][arguments.1.name='READ_FLAGS'])",
+  "CallExpression[callee.property.name='open']",
+  "MemberExpression[object.name='constants']:not([property.name=/^O_(RDONLY|NOFOLLOW|NONBLOCK)$/])",
+  "VariableDeclarator[id.name='READ_FLAGS'] MemberExpression[object.name='constants']:not([property.name=/^O_(RDONLY|NOFOLLOW|NONBLOCK)$/])",
+  'CallExpression[callee.property.name=/^(write|writev|writeFile|appendFile|truncate|chmod|chown|utimes|createWriteStream|sync|datasync|rename|unlink|rm|rmdir|mkdir|copyFile|symlink|link|cp)(Sync)?$/]',
+  'CallExpression[callee.name=/^(write|writev|writeFile|appendFile|truncate|ftruncate|chmod|fchmod|chown|utimes|futimes|createWriteStream|rename|unlink|rm|rmdir|mkdir|copyFile|symlink|link|cp|openSync|open)Sync$/]',
+  'Literal[value=/^(w|wx|w\\+|wx\\+|a|ax|a\\+|ax\\+|as|as\\+|r\\+|rs\\+)$/]',
+  'ImportExpression',
+  "CallExpression[callee.name='require']",
+  'MemberExpression[property.name=/^(binding|_linkedBinding|dlopen)$/]',
+].map((selector) => ({ selector, message: NOTES_MESSAGE }));
+const NOTES_FILES = ['src/main/notes/**/*.ts', 'tests/lint-fixtures/notes-write/**/*.ts'];
+const NOTES_OPENER = [
+  'src/main/notes/readOnlyFs.ts',
+  'tests/lint-fixtures/notes-write/opener/**/*.ts',
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -205,6 +260,24 @@ export default tseslint.config(
         ...NO_SHARED_VALUE_IMPORTS,
       ],
     },
+  },
+  {
+    files: NOTES_FILES,
+    rules: {
+      'no-restricted-imports': ['error', { paths: NOTES_IMPORTS }],
+      'no-restricted-syntax': [
+        'error',
+        NO_PROCESS_ENV,
+        NO_KEY_REVEAL,
+        ...NO_RAW_IPC,
+        ...NO_RAW_OUTPUT_SYNTAX,
+        ...NOTES_SYNTAX,
+      ],
+    },
+  },
+  {
+    files: NOTES_OPENER,
+    rules: { 'no-restricted-imports': ['error', { paths: NOTES_OPENER_IMPORTS }] },
   },
   {
     // env.ts is the one reader of process.env (see above); the import rule still holds there.

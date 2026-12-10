@@ -54,7 +54,7 @@ export const NotesViewSchema = z.strictObject({
   files: z.array(NoteFileSchema).max(MAX_LISTED_NOTES),
   /** Recorded files in the folder, listed or not. */
   total: z.number().int().nonnegative(),
-  /** Files the last scan passed over: other types, hidden, links, unreadable, too big. */
+  /** Entries the last scan passed over: other types, hidden, links, unreadable, too big, too deep. */
   skipped: z.number().int().nonnegative(),
 });
 export type NotesView = z.infer<typeof NotesViewSchema>;

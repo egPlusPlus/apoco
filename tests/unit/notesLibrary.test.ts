@@ -23,7 +23,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import type { Logger } from '../../src/main/log/logger.js';
+import type { NoteLimits } from '../../src/main/notes/noteFiles.js';
 import { NotesLibrary, type WatchFn } from '../../src/main/notes/notesLibrary.js';
+import { sha256Of, type Hasher } from '../../src/main/voice/modelFiles.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { NotesViewSchema } from '../../src/shared/notesIpc.js';
 
@@ -120,7 +122,15 @@ function manualWatch() {
   };
 }
 
-function library(opts: { watch?: WatchFn; debounceMs?: number; maxWaitMs?: number } = {}) {
+function library(
+  opts: {
+    watch?: WatchFn;
+    debounceMs?: number;
+    maxWaitMs?: number;
+    hash?: Hasher;
+    limits?: Partial<NoteLimits>;
+  } = {},
+) {
   let n = 0;
   const lib = new NotesLibrary({
     db: f.db,
@@ -132,6 +142,8 @@ function library(opts: { watch?: WatchFn; debounceMs?: number; maxWaitMs?: numbe
     watch: opts.watch ?? manualWatch().watch,
     debounceMs: opts.debounceMs ?? 20,
     maxWaitMs: opts.maxWaitMs ?? 200,
+    ...(opts.hash === undefined ? {} : { hash: opts.hash }),
+    ...(opts.limits === undefined ? {} : { limits: opts.limits }),
   });
   f.libs.push(lib);
   return lib;
@@ -302,6 +314,61 @@ describe('choosing a notes folder', () => {
     } finally {
       rmSync(other, { recursive: true, force: true });
     }
+  });
+});
+
+/** A hasher that holds every read until released, so a test can act mid-pass. */
+function gate() {
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((r) => {
+    release = r;
+  });
+  let reached: () => void = () => undefined;
+  const hit = new Promise<void>((r) => {
+    reached = r;
+  });
+  const hash: Hasher = async (h) => {
+    reached();
+    await released;
+    return sha256Of(h);
+  };
+  return { hash, hit, release };
+}
+
+describe('a pass for a folder that is no longer the one', () => {
+  it('switching folders mid-pass records only the new folder', async () => {
+    for (let i = 0; i < 2000; i++) put(`n${String(i).padStart(4, '0')}.md`, `note ${String(i)}`);
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'apoco-notes-b-')));
+    try {
+      writeFileSync(join(other, 'b.md'), 'the new folder');
+      const g = gate();
+      const lib = library({ hash: g.hash });
+      expect((await lib.choose(f.root)).ok).toBe(true);
+      await g.hit; // the pass over the first folder is hashing
+      expect((await lib.choose(other)).ok).toBe(true);
+      g.release();
+      await lib.idle();
+      expect(sources().map((s) => s.path)).toEqual([join(other, 'b.md')]);
+      expect(queue()).toHaveLength(1);
+      expect(lib.view().files.map((x) => x.path)).toEqual(['b.md']);
+      expect(lib.view().folder?.name).toBe(basename(other));
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it('a pass running when the library closes writes nothing afterwards', async () => {
+    put('a.md');
+    put('b.md');
+    const g = gate();
+    const lib = library({ hash: g.hash });
+    expect((await lib.choose(f.root)).ok).toBe(true);
+    await g.hit;
+    lib.close();
+    g.release();
+    await lib.idle();
+    expect(sources()).toEqual([]);
+    expect(queue()).toEqual([]);
   });
 });
 
@@ -560,6 +627,16 @@ describe('the notes folder is read-only to the app', () => {
     next.close();
 
     expect(snapshot(f.root)).toEqual(before);
+  });
+});
+
+describe('what is passed over', () => {
+  it('counts folders past the depth limit among the skipped', async () => {
+    put('a.md');
+    put('one/two/three/deep.md');
+    const lib = await chosen(library({ limits: { maxDepth: 1 } }));
+    expect(lib.view().files.map((x) => x.path)).toEqual(['a.md']);
+    expect(lib.view().skipped).toBe(1);
   });
 });
 

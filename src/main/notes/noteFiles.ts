@@ -1,9 +1,14 @@
-/* eslint-disable security/detect-non-literal-fs-filename -- every path is inside the notes folder main's own dialog picked, and is only ever read */
-import { constants, type BigIntStats } from 'node:fs';
-import { open, opendir, realpath, stat, type FileHandle } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import type { NoteKind } from '../../shared/notesIpc.js';
 import { sha256Of, type Hasher } from '../voice/modelFiles.js';
+import {
+  openForRead,
+  opendir,
+  realpath,
+  stat,
+  type BigIntStats,
+  type FileHandle,
+} from './readOnlyFs.js';
 
 /**
  * The files of the notes folder: which ones count as notes, and their SHA-256. Nothing here
@@ -52,6 +57,8 @@ export interface WalkSkips {
   special: number;
   unsupported: number;
   unreadable: number;
+  /** Folders below the depth limit, not walked. */
+  deep: number;
 }
 
 export type WalkResult =
@@ -77,7 +84,14 @@ export async function walkNotes(
     return { ok: false, reason: 'unavailable' };
   }
   const notes: FoundNote[] = [];
-  const skipped: WalkSkips = { hidden: 0, symlink: 0, special: 0, unsupported: 0, unreadable: 0 };
+  const skipped: WalkSkips = {
+    hidden: 0,
+    symlink: 0,
+    special: 0,
+    unsupported: 0,
+    unreadable: 0,
+    deep: 0,
+  };
   let entries = 0;
 
   const visit = async (dirRel: string, depth: number): Promise<void> => {
@@ -97,6 +111,7 @@ export async function walkNotes(
       else if (entry.isSymbolicLink()) skipped.symlink++;
       else if (entry.isDirectory()) {
         if (depth < maxDepth) subdirs.push(rel);
+        else skipped.deep++;
       } else if (!entry.isFile()) skipped.special++;
       else {
         const kind = noteKindOf(entry.name);
@@ -151,11 +166,6 @@ export interface HashOptions {
   readonly attempts?: number;
 }
 
-// O_NOFOLLOW: a file swapped for a link fails with ELOOP instead of being read wherever it
-// points. O_NONBLOCK: a pipe swapped in can't block the open. The handle is then checked to be
-// a regular file, so its type can't change between the check and the read.
-const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-
 function stampOf(st: BigIntStats): FileStamp {
   return { dev: st.dev, ino: st.ino, size: st.size, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs };
 }
@@ -199,7 +209,8 @@ export async function hashNote(
   const { maxBytes = NOTE_LIMITS.maxBytes, previous, hasher = sha256Of, attempts = 3 } = options;
   let handle: FileHandle;
   try {
-    handle = await open(abs, READ_FLAGS);
+    // Read-only, no links, never blocking (readOnlyFs.ts); then checked to be a regular file.
+    handle = await openForRead(abs);
   } catch (error: unknown) {
     return { ok: false, reason: openFailure(error) };
   }
@@ -242,4 +253,3 @@ async function insideRoot(root: string, abs: string, opened: FileStamp): Promise
     return false;
   }
 }
-/* eslint-enable security/detect-non-literal-fs-filename -- end of file */

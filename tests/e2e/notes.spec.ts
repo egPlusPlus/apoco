@@ -122,7 +122,9 @@ test('a chosen folder’s notes are recorded by hash, watched, and re-queued onl
       ['ch2/02-sharding.markdown', 'queued'],
       ['papers/dynamo.pdf', 'queued'],
     ]);
-  await expect(win.getByTestId('notes-count')).toHaveText('3 notes · 2 other files passed over');
+  await expect(win.getByTestId('notes-count')).toHaveText(
+    '3 notes · 2 other files or folders passed over',
+  );
   await expect(win.getByRole('button', { name: 'Change folder…' })).toBeVisible();
 
   // Each file is a source with the SHA-256 of its bytes, and waits for extraction.
@@ -177,7 +179,9 @@ test('a chosen folder’s notes are recorded by hash, watched, and re-queued onl
         ['03-queues.md', 'queued'],
         ['ch2/02-sharding.markdown', 'current'],
       ]);
-    await expect(win.getByTestId('notes-count')).toHaveText('3 notes · 2 other files passed over');
+    await expect(win.getByTestId('notes-count')).toHaveText(
+      '3 notes · 2 other files or folders passed over',
+    );
     expect(
       store.prepare('SELECT sha256 FROM sources WHERE path = ?').get(join(notes, '01-caching.md')),
     ).toEqual({ sha256: sha('# Caching\nLRU evicts the least recently used entry.\n') });

@@ -18,7 +18,7 @@ export interface NotesIpcDeps {
   readonly store: NotesStore;
   /** Shows main's native folder dialog; undefined when it is closed without a choice. */
   readonly pickFolder: () => Promise<string | undefined>;
-  /** Spans for the two channels. Optional so channel tests can run without tracing. */
+  /** For notes:folder:pick's span. Optional so channel tests can run without tracing. */
   readonly tracer?: Tracer;
 }
 
@@ -28,7 +28,7 @@ const NO_ARGS = z.tuple([z.undefined().optional()]);
 /**
  * notes:folder:pick and query:notes, each behind registerIpc's guard (src/main/ipcGuard.ts).
  * The window never names a folder; the path comes from main's own dialog, so the window can't
- * make main read an arbitrary folder. Spans hold counts and the outcome, never a path.
+ * make main read an arbitrary folder. The pick's span holds its outcome, never a path.
  * registerIpc calls this; nothing else does.
  */
 export function registerNotesIpc(ipc: IpcLike, deps: NotesIpcDeps): void {
@@ -49,14 +49,11 @@ export function registerNotesIpc(ipc: IpcLike, deps: NotesIpcDeps): void {
     },
   });
 
+  // No span: the Notes screen polls this every second while it is open, and a read of rows
+  // already recorded is not an action. The passes that change them are spans (notes.sync).
   guarded(ipc, notesChannels.get, {
     args: NO_ARGS,
     result: NotesViewSchema,
-    ...trace('query.notes'),
-    run: (span) => {
-      const view = deps.store.view();
-      span?.setAttributes({ 'notes.files': view.total, 'notes.listed': view.files.length });
-      return view;
-    },
+    run: () => deps.store.view(),
   });
 }
