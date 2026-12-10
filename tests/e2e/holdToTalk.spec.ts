@@ -345,6 +345,57 @@ test('a transcript that lands while the tutor is still replying waits in the com
   expect(sends).toEqual({ n: 0 });
 });
 
+/** Pastes a small PNG into the reply box, as Cmd+V with an image on the clipboard would. */
+async function pasteImage(win: Page) {
+  await win.evaluate(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 32;
+    canvas.getContext('2d').fillRect(0, 0, 64, 32);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], 'photo.png', { type: 'image/png' }));
+    document.getElementById('reply').dispatchEvent(
+      new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }),
+    );
+  })()`);
+  await expect(win.getByTestId('attachment-pending').locator('img')).toBeVisible();
+}
+
+// bug-018: voice replies are text-only (owner decision 2026-12-10).
+test('a spoken reply leaves a pasted image in the composer for the next typed send', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, false);
+  const hold = await openSession(win);
+  await pasteImage(win);
+  await speak(win);
+
+  await hold.hover();
+  await win.mouse.down();
+  await expect(win.getByTestId('message-user')).toHaveText([SAID], { timeout: 15_000 });
+  await win.mouse.up();
+  await expect(hold).toHaveAttribute('aria-pressed', 'false');
+  await expect(win.getByTestId('streaming')).toHaveCount(0, { timeout: 20_000 });
+
+  const linked = (via: string) => {
+    const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
+    const rows = db
+      .prepare("SELECT attachment_id FROM messages WHERE role = 'user' AND via = ?")
+      .all(via) as unknown as { attachment_id: string | null }[];
+    db.close();
+    return rows.map((r) => r.attachment_id);
+  };
+  expect(linked('voice')).toEqual([null]);
+  await expect(win.getByTestId('attachment-pending').locator('img')).toBeVisible();
+
+  const reply = win.locator('#reply');
+  await reply.fill('And here is my sketch');
+  await reply.press('Enter');
+  await expect(win.getByTestId('attachment-pending')).toHaveCount(0);
+  await expect.poll(() => linked('typed').filter((id) => id !== null).length).toBe(1);
+});
+
 test('when main can’t listen, holding says voice isn’t set up, as the mic does', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   const { app, win } = await launch(dataDir, 'none');
