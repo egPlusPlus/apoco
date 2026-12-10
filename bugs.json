@@ -1,1 +1,15 @@
-[]
+[
+  {
+    "id": "bug-001",
+    "title": "Two app instances can share one data folder",
+    "expected": "Only one Apoco instance runs per data folder",
+    "saw": "main.ts has no requestSingleInstanceLock; two instances saving a key at once could delete each other's temp/backup files",
+    "repro": "Launch Apoco twice on the same APOCO_DATA_DIR and save keys concurrently",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  }
+]

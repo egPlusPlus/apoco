@@ -25,10 +25,10 @@
     "behavior": "Saving an API key in Settings checks it with models.list() through an injectable client, stores it encrypted with safeStorage in secrets/anthropic.key (mode 0600), refuses to save when encryption is unavailable, and the window only ever receives {state, last4}",
     "depends_on": ["db-01", "ui-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null,
+    "status": "merged",
+    "branch": "feat/key-01",
+    "verify": "npx vitest run tests/unit/keyStore.test.ts tests/unit/keyStoreRestoreFailure.test.ts tests/unit/safeStorageEncryptor.test.ts && npm run build && APOCO_ENV=ci npx playwright test tests/e2e/key.spec.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/4",
     "reference": "prototype/Main.dc.html (settings: key section)"
   },
   {
@@ -121,10 +121,10 @@
     "behavior": "The claim_state, concept_ringed, problem_done and problem_state views return the documented states (done, ready, locked, current) for fixture data",
     "depends_on": ["db-01"],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null
+    "status": "in_review",
+    "branch": "feat/db-02",
+    "verify": "npx vitest run tests/unit/progress.test.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/3"
   },
   {
     "id": "chat-03",
