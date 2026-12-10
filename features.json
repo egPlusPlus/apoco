@@ -36,9 +36,9 @@
     "behavior": "With no valid key every screen except Settings shows the key gate; removing the key (after confirming) deletes secrets/anthropic.key and brings the gate back",
     "depends_on": ["key-01"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/key-02",
-    "verify": null,
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/keyGate.spec.ts tests/e2e/ipcSurface.spec.ts tests/e2e/ask.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/5",
     "reference": "prototype/Main.dc.html (keyGate)"
   },
