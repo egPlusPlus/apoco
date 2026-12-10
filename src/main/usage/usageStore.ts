@@ -37,7 +37,7 @@ const SumsRow = z.strictObject({
  * The range predicate is the agent_runs_created index's (migration 1), so this reads only the
  * month's rows: a range scan, not a table scan (tests/unit/usage.test.ts checks the plan).
  */
-const SUMS_SQL = `
+export const SUMS_SQL = `
   SELECT COUNT(*)                        AS runs,
          COALESCE(SUM(input_tokens), 0)  AS input,
          COALESCE(SUM(output_tokens), 0) AS output,

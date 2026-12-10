@@ -5,7 +5,7 @@ type View =
   { kind: 'loading' } | { kind: 'ready'; usage: UsageMonth } | { kind: 'error'; text: string };
 
 const NO_BRIDGE = 'Open Apoco from the Mac app, not a browser.';
-const BROKE = 'Couldn’t read this month’s usage. Try reopening Settings.';
+const BROKE = 'Couldn’t add up this month’s usage.';
 
 const ROWS: readonly { key: keyof Omit<UsageMonth, 'from' | 'to'>; label: string }[] = [
   { key: 'inputTokens', label: 'Input tokens' },

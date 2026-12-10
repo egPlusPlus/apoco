@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordAgentRun, type AgentRun } from '../../src/main/claude/agentRuns.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
-import { monthBounds, usageBetween, usageThisMonth } from '../../src/main/usage/usageStore.js';
+import {
+  monthBounds,
+  SUMS_SQL,
+  usageBetween,
+  usageThisMonth,
+} from '../../src/main/usage/usageStore.js';
 import { formatTokens, UsageMonthSchema } from '../../src/shared/usageIpc.js';
 
 // Written from the settings-01 entry and architecture/index.html ("Billing: Settings shows this
@@ -151,12 +156,8 @@ describe('usageBetween', () => {
 
   it('reads the month through the created_at index, not a full scan', () => {
     const d = db();
-    const plan = d
-      .prepare(
-        `EXPLAIN QUERY PLAN SELECT SUM(input_tokens) FROM agent_runs
-           WHERE created_at >= ? AND created_at < ?`,
-      )
-      .all(from, to);
+    // The query usageBetween runs, not a copy of it.
+    const plan = d.prepare(`EXPLAIN QUERY PLAN ${SUMS_SQL}`).all(from, to);
     expect(JSON.stringify(plan)).toContain(
       'USING INDEX agent_runs_created (created_at>? AND created_at<?)',
     );

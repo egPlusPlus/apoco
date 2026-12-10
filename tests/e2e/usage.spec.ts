@@ -32,9 +32,14 @@ const RUN: AgentRun = {
   latencyMs: 10,
 };
 
+/**
+ * One instant for both the seed and the check, so they can't disagree on the month. The app
+ * inherits this process's time zone, so it agrees on where the month starts.
+ */
+const NOW = Date.now();
+
 function seed(dir: string): void {
-  // The app inherits this process's time zone, so both agree on where the month starts.
-  const { from } = monthBounds(Date.now());
+  const { from } = monthBounds(NOW);
 
   const db = openDb(dbPath(dir));
   migrate(db);
@@ -84,7 +89,7 @@ test("Settings shows this month's tokens from agent_runs, and not last month's",
   await expect(section.getByTestId('usage-outputTokens')).toHaveText('9,007,199,254,741,883');
   await expect(section.getByTestId('usage-cacheReadTokens')).toHaveText('40,000');
   await expect(section.getByTestId('usage-cacheWriteTokens')).toHaveText('1,500');
-  const month = new Date().toLocaleDateString('en-US', {
+  const month = new Date(NOW).toLocaleDateString('en-US', {
     month: 'long',
     year: 'numeric',
   });
