@@ -16,6 +16,12 @@ const NO_KEY_REVEAL = {
   message: 'ApiKey.reveal() is only for src/main/key/. Pass the ApiKey, never its text.',
 };
 
+// Main-process output goes through the logger, which redacts keys; console and raw stdio skip it.
+const NO_RAW_STDIO = [
+  { object: 'process', property: 'stdout', message: 'Log through src/main/log/logger.ts.' },
+  { object: 'process', property: 'stderr', message: 'Log through src/main/log/logger.ts.' },
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -80,5 +86,15 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    files: ['src/main/**/*.ts'],
+    ignores: ['src/main/log/logger.ts'],
+    rules: { 'no-console': 'error' },
+  },
+  {
+    files: ['src/main/**/*.ts'],
+    ignores: ['src/main/log/logger.ts', 'src/main/cli/**'],
+    rules: { 'no-restricted-properties': ['error', ...NO_RAW_STDIO] },
   },
 );
