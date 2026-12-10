@@ -114,8 +114,8 @@ const isTalkKey = (key: string) => key === ' ' || key === 'Enter';
 
 /**
  * Hold to talk: while held (pointer, or Space/Enter), the mic streams 16 kHz chunks to main,
- * and each transcript main sends back goes to the composer. Releasing, losing focus, leaving
- * the page or unmounting stops it: the mic's tracks stop and its audio closes.
+ * and each transcript main sends back goes to the composer. Releasing (anywhere), losing focus,
+ * leaving the page or unmounting stops it: the mic's tracks stop and its audio closes.
  */
 export function HoldToTalk(props: HoldToTalkProps) {
   const [holding, setHolding] = useState(false);
@@ -130,11 +130,12 @@ export function HoldToTalk(props: HoldToTalkProps) {
     const stop = () => {
       talker.release();
     };
-    window.addEventListener('blur', stop);
-    window.addEventListener('pagehide', stop);
+    // Letting go anywhere ends a hold: the layout can move the button from under the pointer
+    // (a sent message lands above it), and capture alone can't be trusted to bring the up back.
+    const ends = ['blur', 'pagehide', 'pointerup', 'pointercancel'] as const;
+    for (const e of ends) window.addEventListener(e, stop);
     return () => {
-      window.removeEventListener('blur', stop);
-      window.removeEventListener('pagehide', stop);
+      for (const e of ends) window.removeEventListener(e, stop);
       stop();
     };
   }, [talker]);

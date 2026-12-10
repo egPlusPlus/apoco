@@ -242,6 +242,28 @@ test('the window losing focus stops listening, like a release', async () => {
   await win.keyboard.up('Space');
 });
 
+test('letting go anywhere in the window ends the hold, even off the button without capture', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, true);
+  const hold = await openSession(win);
+  await speak(win);
+
+  await hold.hover();
+  await win.mouse.down();
+  await expect.poll(() => liveTracks(win)).toBe(1);
+  // The layout can move the button from under the pointer (a sent message lands above it);
+  // the release must not depend on pointer capture carrying the up back to it.
+  await hold.evaluate((b) => {
+    (b as unknown as { releasePointerCapture(id: number): void }).releasePointerCapture(1);
+  });
+  const box = await hold.boundingBox();
+  await win.mouse.move((box?.x ?? 0) - 200, (box?.y ?? 0) - 150);
+  await win.mouse.up();
+  await expect(hold).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => liveTracks(win)).toBe(0);
+});
+
 test('leaving the screen while holding stops the mic (unmount), with no blur first', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   const { app, win } = await launch(dataDir);
