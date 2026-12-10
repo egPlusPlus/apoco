@@ -219,5 +219,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-018",
+    "title": "A spoken reply carries a pasted image that wasn't sent yet",
+    "expected": "Voice replies are text-only (owner decision 2026-12-10); a pending image stays in the composer for the next typed send",
+    "saw": "ReplyComposer.send awaits image.settled() for every via, so a voice send takes the pending image",
+    "repro": "Paste an image, then hold to talk and speak: the stored message has via 'voice' and an attachment_id",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
