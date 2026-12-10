@@ -430,4 +430,44 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    id: 6,
+    name: 'passages: offsets, and superseded passages kept for what cites them',
+    // notes-02a. Code splits a note into passages (src/main/notes/passageSplit.ts); each records
+    // where it sits in the note's text: [start_offset, end_offset) in UTF-16 code units. When a
+    // note is split again, a passage a claim or finding still points at is kept with
+    // superseded_at set, so (source_id, ord) is unique only among current passages. That needs
+    // a rebuild (12-step, like migration 4); dropping the table drops its index triggers, so
+    // they are made again. Rows from before had no offsets: they span their own text.
+    sql: `
+      CREATE TABLE passages_new (
+        id            TEXT PRIMARY KEY CHECK (length(id) = 26),
+        source_id     TEXT NOT NULL REFERENCES sources (id),
+        heading       TEXT NOT NULL,
+        ord           INTEGER NOT NULL CHECK (ord >= 0),
+        text          TEXT NOT NULL,
+        start_offset  INTEGER NOT NULL CHECK (start_offset >= 0),
+        end_offset    INTEGER NOT NULL CHECK (end_offset > start_offset),
+        superseded_at INTEGER
+      ) STRICT;
+      INSERT INTO passages_new (id, source_id, heading, ord, text, start_offset, end_offset)
+        SELECT id, source_id, heading, ord, text, 0, max(length(text), 1) FROM passages;
+      DROP TABLE passages;
+      ALTER TABLE passages_new RENAME TO passages;
+      CREATE UNIQUE INDEX passages_current_ord ON passages (source_id, ord)
+        WHERE superseded_at IS NULL;
+      CREATE INDEX passages_source ON passages (source_id);
+
+      CREATE TRIGGER passages_fts_insert AFTER INSERT ON passages BEGIN
+        INSERT INTO passages_fts (passage_id, heading, text) VALUES (NEW.id, NEW.heading, NEW.text);
+      END;
+      CREATE TRIGGER passages_fts_update AFTER UPDATE OF id, heading, text ON passages BEGIN
+        DELETE FROM passages_fts WHERE passage_id = OLD.id;
+        INSERT INTO passages_fts (passage_id, heading, text) VALUES (NEW.id, NEW.heading, NEW.text);
+      END;
+      CREATE TRIGGER passages_fts_delete AFTER DELETE ON passages BEGIN
+        DELETE FROM passages_fts WHERE passage_id = OLD.id;
+      END;
+    `,
+  },
 ];
