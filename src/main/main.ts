@@ -11,7 +11,7 @@ import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
 import { dataDir } from './paths.js';
-import { claimDataDir, showWindow } from './singleInstance.js';
+import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
 import { inSpan } from './telemetry/tracing.js';
 import { pickModelFile } from './voice/modelDialog.js';
 import { VoiceModels } from './voice/voiceModels.js';
@@ -141,6 +141,32 @@ function createWindow(): void {
   void win.loadURL(`${ORIGIN}/`);
 }
 
+/** A second launch on this data folder: bring the window forward, or open one if none is left. */
+const secondInstance = secondInstanceRelay((deferred) => {
+  let reopened = false;
+  const bringForward = (): void => {
+    const win = BrowserWindow.getAllWindows()[0];
+    reopened = win === undefined;
+    if (win === undefined) createWindow();
+    else showWindow(win);
+  };
+  // After startup core is always set; the fallback keeps the window logic out of reach of a
+  // missing tracer. inSpan calls its function synchronously, so `reopened` is set below.
+  if (core === undefined) bringForward();
+  else {
+    void inSpan(
+      core.telemetry.tracer,
+      'app.second_instance',
+      (span) => {
+        bringForward();
+        span.setAttribute('window.reopened', reopened);
+      },
+      { deferred },
+    );
+  }
+  log.info('app.second_instance', { 'window.reopened': reopened, deferred });
+});
+
 app.enableSandbox();
 app
   .whenReady()
@@ -153,6 +179,7 @@ app
     wireIpc(core);
     createWindow();
     checkIpcSurface();
+    secondInstance.ready();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
@@ -163,15 +190,7 @@ app
   });
 
 app.on('second-instance', () => {
-  const c = core;
-  if (c === undefined) return; // Still starting: its window is about to open anyway.
-  void inSpan(c.telemetry.tracer, 'app.second_instance', (span) => {
-    const win = BrowserWindow.getAllWindows()[0];
-    span.setAttribute('window.reopened', win === undefined);
-    if (win === undefined) createWindow();
-    else showWindow(win);
-  });
-  log.info('app.second_instance');
+  secondInstance.arrive();
 });
 
 app.on('window-all-closed', () => {

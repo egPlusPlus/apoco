@@ -24,6 +24,34 @@ export function claimDataDir(app: InstanceApp, dataDir: string): boolean {
   return app.requestSingleInstanceLock();
 }
 
+/** Hands 'second-instance' arrivals to a handler, holding those that come before startup ends. */
+export interface SecondInstanceRelay {
+  /** A second launch handed over. Runs the handler now, or once ready() is called. */
+  arrive(): void;
+  /** Startup finished (the window exists). Runs the handler once per arrival held until now. */
+  ready(): void;
+}
+
+/**
+ * Electron can emit 'second-instance' while this instance is still starting (before its window
+ * and telemetry exist). Those arrivals are kept, not dropped, and handled once startup ends.
+ */
+export function secondInstanceRelay(handle: (deferred: boolean) => void): SecondInstanceRelay {
+  let isReady = false;
+  let held = 0;
+  return {
+    arrive() {
+      if (isReady) handle(false);
+      else held += 1;
+    },
+    ready() {
+      if (isReady) return;
+      isReady = true;
+      for (; held > 0; held -= 1) handle(true);
+    },
+  };
+}
+
 /** The parts of a BrowserWindow that showWindow uses. */
 export interface ShowableWindow {
   isMinimized(): boolean;

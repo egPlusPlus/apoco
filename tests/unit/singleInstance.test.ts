@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { claimDataDir, showWindow, type InstanceApp } from '../../src/main/singleInstance.js';
+import {
+  claimDataDir,
+  secondInstanceRelay,
+  showWindow,
+  type InstanceApp,
+} from '../../src/main/singleInstance.js';
 
 let root: string | undefined;
 afterEach(() => {
@@ -75,6 +80,33 @@ describe('showWindow', () => {
     const { win, calls } = fakeWindow(false);
     showWindow(win);
     expect(calls).toEqual(['show', 'focus']);
+  });
+});
+describe('secondInstanceRelay', () => {
+  it('holds arrivals during startup and handles each one once startup ends', () => {
+    const handled: boolean[] = [];
+    const relay = secondInstanceRelay((deferred) => handled.push(deferred));
+    relay.arrive();
+    relay.arrive();
+    expect(handled).toEqual([]);
+    relay.ready();
+    expect(handled).toEqual([true, true]);
+  });
+
+  it('handles arrivals after startup at once, and never replays held ones', () => {
+    const handled: boolean[] = [];
+    const relay = secondInstanceRelay((deferred) => handled.push(deferred));
+    relay.arrive();
+    relay.ready();
+    relay.ready();
+    relay.arrive();
+    expect(handled).toEqual([true, false]);
+  });
+
+  it('handles nothing when no second launch came', () => {
+    const handled: boolean[] = [];
+    secondInstanceRelay((deferred) => handled.push(deferred)).ready();
+    expect(handled).toEqual([]);
   });
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

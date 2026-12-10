@@ -46,42 +46,80 @@ function launchPlain(dataDir: string, timeoutMs: number): Promise<number | 'stil
   });
 }
 
-test('a second launch on the same data folder quits and restores the first window', async () => {
+/** The first instance's main.log, parsed. */
+function logLines(dataDir: string): Record<string, unknown>[] {
+  return readFileSync(join(dataDir, 'logs', 'main.log'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+/** The window state the second-instance handler changes. */
+function windowState(app: ElectronApplication) {
+  return app.evaluate(({ BrowserWindow }) => {
+    const wins = BrowserWindow.getAllWindows();
+    return {
+      count: wins.length,
+      visible: wins[0]?.isVisible() ?? false,
+      minimized: wins[0]?.isMinimized() ?? false,
+    };
+  });
+}
+
+/**
+ * Starts a second instance on the first one's data folder after `before` changed the first's
+ * window, and checks that the second quit, the first logged one hand-over (and the second wrote
+ * nothing to the shared log), and the window ended up shown and restored.
+ */
+async function handOver(
+  before: (app: ElectronApplication) => Promise<void>,
+  reopened: boolean,
+): Promise<void> {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   const first = await launch(dataDir);
   try {
-    await first.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.minimize();
-    });
-    await expect
-      .poll(() =>
-        first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized()),
-      )
-      .toBe(true);
-
+    await before(first);
     expect(await launchPlain(dataDir, 20_000)).toBe(0);
-
     await expect
-      .poll(() =>
-        first.evaluate(({ BrowserWindow }) => {
-          const win = BrowserWindow.getAllWindows()[0];
-          return { minimized: win?.isMinimized(), visible: win?.isVisible() };
-        }),
-      )
-      .toEqual({ minimized: false, visible: true });
-    // The first instance noted the hand-over; the second wrote nothing to the shared log.
-    const lines = readFileSync(join(dataDir, 'logs', 'main.log'), 'utf8')
-      .trim()
-      .split('\n');
-    const msgs = lines.map((line) => (JSON.parse(line) as { msg: string }).msg);
-    expect(msgs.filter((msg) => msg === 'app.second_instance')).toHaveLength(1);
-    expect(msgs.filter((msg) => msg === 'app.boot')).toHaveLength(1);
-    expect(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(
-      1,
-    );
+      .poll(() => windowState(first))
+      .toEqual({ count: 1, visible: true, minimized: false });
+    const lines = logLines(dataDir);
+    expect(lines.filter((l) => l['msg'] === 'app.second_instance')).toEqual([
+      expect.objectContaining({ fields: { 'window.reopened': reopened, deferred: false } }),
+    ]);
+    expect(lines.filter((l) => l['msg'] === 'app.boot')).toHaveLength(1);
   } finally {
     await first.close();
   }
+}
+
+test('a second launch on the same data folder quits and shows the hidden first window', async () => {
+  await handOver(async (app) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.hide();
+    });
+    await expect.poll(async () => (await windowState(app)).visible).toBe(false);
+  }, false);
+});
+
+test('a second launch restores the minimized first window', async () => {
+  test.skip(process.platform !== 'darwin', 'minimizing needs a window manager; CI xvfb has none');
+  await handOver(async (app) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.minimize();
+    });
+    await expect.poll(async () => (await windowState(app)).minimized).toBe(true);
+  }, false);
+});
+
+test('a second launch reopens a window when the first has none', async () => {
+  test.skip(process.platform !== 'darwin', 'off macOS the app quits with its last window');
+  await handOver(async (app) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.close();
+    });
+    await expect.poll(async () => (await windowState(app)).count).toBe(0);
+  }, true);
 });
 
 test('launches on different data folders both run', async () => {
