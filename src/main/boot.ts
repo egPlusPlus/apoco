@@ -20,7 +20,7 @@ export const SPAN_RETENTION_DAYS = 7;
  * (APOCO_DATA_DIR, then APOCO_ENV), so a test's data dir is never swapped for the real one.
  */
 export function openLog(rawEnv: NodeJS.ProcessEnv = process.env): Logger {
-  const env = logEnv(rawEnv);
+  const env = earlyEnv(rawEnv);
   return createLogger({
     dir: logsDir(dataDir(env)),
     level: env.APOCO_ENV === 'prod' ? 'info' : 'debug',
@@ -28,7 +28,15 @@ export function openLog(rawEnv: NodeJS.ProcessEnv = process.env): Logger {
   });
 }
 
-function logEnv(rawEnv: NodeJS.ProcessEnv): AppEnv {
+/**
+ * The data folder, read before anything else (the Chromium profile and the single-instance lock go
+ * inside it), with the same fallbacks as openLog, so all three always agree on the folder.
+ */
+export function earlyDataDir(rawEnv: NodeJS.ProcessEnv = process.env): string {
+  return dataDir(earlyEnv(rawEnv));
+}
+
+function earlyEnv(rawEnv: NodeJS.ProcessEnv): AppEnv {
   const attempts: NodeJS.ProcessEnv[] = [
     rawEnv,
     { APOCO_DATA_DIR: rawEnv['APOCO_DATA_DIR'], APOCO_ENV: rawEnv['APOCO_ENV'] },

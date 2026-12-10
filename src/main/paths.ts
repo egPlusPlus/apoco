@@ -14,3 +14,11 @@ export function dbPath(dir: string): string {
 export function logsDir(dir: string): string {
   return join(dir, 'logs');
 }
+
+/**
+ * Electron's own profile (Chromium caches, storage, the single-instance lock), kept inside the
+ * data folder so it can never be somewhere the data isn't (bug-004) and one lock guards one folder.
+ */
+export function chromiumDir(dir: string): string {
+  return join(dir, 'chromium');
+}
