@@ -19,6 +19,7 @@ import type { Registered } from './ipcSurface.js';
 import { registerNotesIpc, type NotesIpcDeps } from './notes/notesIpc.js';
 import { registerSessionIpc, type SessionIpcDeps } from './sessions/sessionIpc.js';
 import { registerTurnIpc, type TurnIpcDeps } from './sessions/turnIpc.js';
+import { registerUsageIpc, type UsageIpcDeps } from './usage/usageIpc.js';
 import { registerVoiceIpc, type VoiceIpcDeps } from './voice/voiceIpc.js';
 
 /** What the handlers call. KeyStore fits keys. */
@@ -34,6 +35,7 @@ export interface IpcDeps {
   readonly voice: VoiceIpcDeps;
   readonly notes: NotesIpcDeps;
   readonly turns: TurnIpcDeps['turns'];
+  readonly usage: UsageIpcDeps;
 }
 
 /** No arguments, or one undefined (what invoke(channel, undefined) sends). */
@@ -88,5 +90,6 @@ export function registerIpc(target: IpcLike, deps: IpcDeps): Registered {
   registerVoiceIpc(ipc, deps.voice);
   registerNotesIpc(ipc, deps.notes);
   registerTurnIpc(ipc, { ...deps.sessions, turns: deps.turns });
+  registerUsageIpc(ipc, deps.usage);
   return { invoke, sync };
 }

@@ -7,6 +7,7 @@ import type {
   turnChannels,
   turnEvents,
 } from './sessionIpc.js';
+import type { UsageBridge, usageChannels } from './usageIpc.js';
 
 /** Every channel the window may use. main validates each payload with these schemas. */
 export const HealthReportSchema = z.object({
@@ -151,6 +152,7 @@ type Sessions = typeof sessionChannels;
 type Notes = typeof notesChannels;
 type Turns = typeof turnChannels;
 type TurnEvents = typeof turnEvents;
+type Usage = typeof usageChannels;
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
@@ -177,6 +179,7 @@ export const contract = {
     'session:respond' satisfies Turns['respond'],
     'session:stop' satisfies Turns['stop'],
     'query:thread' satisfies Turns['thread'],
+    'query:usage' satisfies Usage['month'],
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ['session:draft-now' satisfies Sessions['draftNow']],
@@ -195,7 +198,7 @@ export type SyncChannel = (typeof contract.sync)[number];
 export type EventChannel = (typeof contract.events)[number];
 
 /** The API the preload script exposes as window.apoco. */
-export interface ApocoBridge extends SessionBridge, TurnBridge, NotesBridge {
+export interface ApocoBridge extends SessionBridge, TurnBridge, NotesBridge, UsageBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */

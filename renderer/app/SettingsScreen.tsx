@@ -8,6 +8,7 @@ import {
   type KeyTestError,
 } from '../../src/shared/ipc';
 import type { KeyView } from '../../src/shared/keyGate';
+import { UsageSection } from './UsageSection';
 import { VoiceSection } from './VoiceSection';
 
 const SAVE_ERROR: Record<KeySaveError, string> = {
@@ -299,6 +300,7 @@ export function SettingsScreen(props: KeySectionProps) {
       <h1>Settings</h1>
       <KeySection {...props} />
       <VoiceSection />
+      <UsageSection />
     </>
   );
 }

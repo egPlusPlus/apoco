@@ -26,6 +26,7 @@ import type {
   turnEvents,
 } from '../shared/sessionIpc.js';
 import type { NotesBridge, NotesPickResult, NotesView, notesChannels } from '../shared/notesIpc.js';
+import type { UsageMonth, usageChannels } from '../shared/usageIpc.js';
 
 // Sandboxed preloads can only require 'electron', so channel names are type-checked, not imported.
 const HEALTH: (typeof channels)['health'] = 'app:health';
@@ -41,6 +42,7 @@ const SESSION_DRAFT: (typeof sessionChannels)['draft'] = 'session:draft';
 const SESSION_DRAFT_NOW: (typeof sessionChannels)['draftNow'] = 'session:draft-now';
 const QUERY_SESSION: (typeof sessionChannels)['get'] = 'query:session';
 const QUERY_QUESTIONS: (typeof sessionChannels)['questions'] = 'query:questions';
+const QUERY_USAGE: (typeof usageChannels)['month'] = 'query:usage';
 
 const NOTES_PICK: (typeof notesChannels)['pick'] = 'notes:folder:pick';
 const QUERY_NOTES: (typeof notesChannels)['get'] = 'query:notes';
@@ -99,6 +101,7 @@ const bridge: ApocoBridge = {
   pickVoiceModel: (kind) => ipcRenderer.invoke(VOICE_PICK, { kind }) as Promise<VoicePickResult>,
   testKey: () => ipcRenderer.invoke(KEY_TEST) as Promise<KeyTestResult>,
   removeKey: () => ipcRenderer.invoke(KEY_REMOVE) as Promise<KeyRemoveResult>,
+  usageThisMonth: () => ipcRenderer.invoke(QUERY_USAGE) as Promise<UsageMonth>,
   ...sessions,
   ...notes,
   ...turns,
