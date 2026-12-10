@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apoco architecture</title>
+<meta name="claude:search" content="A technical architecture document for a Socratic tutor desktop app built on Electron and Next.js. It explains how the Claude API key is stored and gated, how a text turn flows from the composer through the router, tutor and grader, how local Whisper and Piper voice works, and the full SQLite schema. It reads like an engineering design doc with diagrams and schema tables.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an engineering design doc, calm and exact.
+   IDEA: a federation-report band, then the doc read top to bottom like a spec.
+   PICTURE: the process diagram, large, in the first screen.
+   COLOUR and TYPE: sky field, ink, one orange for the key path; Outfit titles, Inter body.
+   LAYOUT: band with finding and figures, section links, then sections with diagrams and table cards. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e4ecf5);--muted:light-dark(#4a5a70,#9fb0c4);--line:light-dark(#dde5ee,#22344c);--panel:light-dark(#f3f7fb,#10213a);--sky:#4fb3e8;--sky-soft:light-dark(#e4f3fc,#12314a);--accent:light-dark(#e2640a,#ff8a33)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font:500 .86em/1.4 "JetBrains Mono",ui-monospace,monospace}html{scroll-padding-top:72px}
+header.band{background:var(--sky);color:#10223a}
+h1,h2,h3{font-family:Outfit,system-ui,sans-serif;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,5vw,52px);max-width:16ch}
+header p{font-size:18px;max-width:66ch;margin:16px 0 0}
+.figs{display:flex;flex-wrap:wrap;gap:12px 40px;margin-top:28px}
+.figs div{display:flex;flex-direction:column}.figs b{font:700 36px/1 Outfit,sans-serif}.figs span{font-size:14px}
+nav.scroll{display:flex;gap:6px;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+nav a{color:var(--ink);text-decoration:none;font-size:14px;font-weight:500;padding:10px 12px;border-radius:999px;white-space:nowrap}
+nav a:hover,nav a:focus-visible{background:var(--panel)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+section{border-bottom:1px solid var(--line)}
+h2{font-size:32px;max-width:28ch}
+h3{font-size:21px;margin-top:36px}
+h4{margin:0 0 4px;font-size:15px}
+.lede{color:var(--muted);max-width:70ch;margin:10px 0 0}
+p{max-width:70ch}
+figure{margin:28px 0 0}figure svg{width:100%;height:auto;display:block;color:var(--ink);font-family:Inter,system-ui,sans-serif}
+figcaption{color:var(--muted);font-size:14px;margin-top:10px;max-width:70ch}
+.fig-scroll{overflow-x:auto}.fig-scroll svg{min-width:760px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:16px}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:13px;border-bottom:1px solid var(--line);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--line);padding:9px 10px 9px 0;vertical-align:top}
+td code{white-space:nowrap}
+.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:16px;margin-top:16px}
+.tcard{background:var(--panel);border-radius:14px;padding:16px 18px}
+.tcard p{margin:0;color:var(--muted);font-size:14px}
+.tcard table{margin-top:8px;font-size:13px}.tcard td:first-child{width:34%}.ty{color:var(--muted);white-space:nowrap;font-size:12px}
+.steps{list-style:none;padding:0;margin:20px 0 0;counter-reset:s;display:grid;gap:10px;max-width:880px}
+.steps li{counter-increment:s;display:grid;grid-template-columns:36px 90px 1fr;gap:4px 12px;align-items:baseline}
+.steps li::before{content:counter(s);font:700 15px/32px Outfit,sans-serif;width:32px;height:32px;border-radius:50%;text-align:center;background:var(--sky-soft)}
+.steps li:nth-child(3)::before{background:var(--accent);color:#fff}
+@media(max-width:600px){.steps li{grid-template-columns:36px 1fr}.steps li span{grid-column:2}}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:28px}
+.note{background:var(--panel);border-radius:14px;padding:14px 18px;max-width:880px;margin-top:20px;font-size:15px}
+.note strong{color:var(--accent)}
+pre{background:var(--panel);border-radius:12px;padding:16px;font:13px/1.5 "JetBrains Mono",ui-monospace,monospace;margin:0}
+.codehead{display:flex;justify-content:space-between;align-items:center;margin-top:20px;margin-bottom:6px;font-size:14px;color:var(--muted)}
+.codehead button{font:500 14px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+ul.plain{padding-left:20px;max-width:75ch}ul.plain li{margin:6px 0}
+footer{color:var(--muted);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}.stack tr{border-bottom:1px solid var(--line)}td code{white-space:normal}}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header class="band"><div class="wrap">
+<h1>How Apoco is built</h1>
+<p>A Mac app in Electron. A sandboxed Next.js window shows everything; a Node main process alone holds your Claude API key, talks to Claude, and writes one SQLite file. Whisper and Piper run on your Mac, so voice never leaves it.</p>
+<div class="figs"><div><b>1</b><span>network host: api.anthropic.com</span></div><div><b>10</b><span>agents, all on claude-opus-5-5</span></div><div><b>%%NTABLES%%</b><span>tables in tutor.db</span></div><div><b>0</b><span>places the key is stored in plain text</span></div></div>
+</div></header>
+<nav class="scroll" aria-label="Sections"><a href="#overview">Overview</a><a href="#key">API key</a><a href="#text">Text turns</a><a href="#agents">Agents</a><a href="#voice">Voice</a><a href="#data">Database</a><a href="#ipc">IPC</a><a href="#disk">Files and build</a></nav>
+
+<main>
+<section id="overview" class="band"><div class="wrap">
+<h2>Two halves: a window that shows, a process that knows</h2>
+<p class="lede">Anything privileged, meaning the key, the network, the database, and spawning programs, lives in the main process. The window asks for things over a short list of typed IPC channels and gets back only what it needs to draw.</p>
+<figure class="fig-scroll">%%OVERVIEW%%<figcaption>Orange marks the key’s path. The renderer can’t reach the network, the disk or the key; it only talks to main through the preload bridge.</figcaption></figure>
+<div class="note"><strong>Different from LearnHarness:</strong> LearnHarness runs a Next.js server inside Electron. Here Next.js is a static export loaded through an <code>app://</code> protocol, and its server-side work moves to main. With no local HTTP server, nothing else on your Mac can call the tutor or read your data through a port.</div>
+</div></section>
+
+<section id="key" class="band"><div class="wrap">
+<h2>The API key: required, encrypted, and seen only by main</h2>
+<p class="lede">Without a working key the app shows only Settings. With one, the key exists in exactly two forms: ciphertext on disk and a variable inside main’s Claude client.</p>
+<ol class="steps">%%KEYSTEPS%%</ol>
+<div class="cols">
+<div><h3>Rules that keep it there</h3>%%KEYRULES%%</div>
+<div><h3>When a call fails</h3>%%ERRORS%%</div>
+</div>
+</div></section>
+
+<section id="text" class="band"><div class="wrap">
+<h2>A text turn: answer first, grade after</h2>
+<p class="lede">You see the tutor’s reply as it streams. Grading happens after the reply, so it never slows you down, and it is the only thing that writes evidence.</p>
+<figure class="fig-scroll">%%SEQ%%<figcaption>Solid arrows are requests, dashed are responses. The orange call is the only one you wait on.</figcaption></figure>
+<div class="cols">
+<div><h3>The composer</h3>
+<ul class="plain">
+<li>Enter sends, Shift+Enter adds a line. Unsent text is saved to <code>sessions.draft</code>, so it survives quitting.</li>
+<li>Paste or drop an image (PNG, JPEG, WebP, GIF). Main resizes it to 1568 px on the long edge, stores it by hash and sends it as an image block.</li>
+<li>Stop aborts the stream. The partial reply is kept and marked interrupted, and the grader skips it.</li>
+<li>Replies render as Markdown with raw HTML stripped. Links open in your browser, never in the app.</li>
+<li>The session’s question stays pinned above the thread from <code>sessions.origin_text</code>.</li>
+</ul></div>
+<div><h3>What one tutor request holds</h3>
+<ol class="plain">
+<li><strong>Tutor rules</strong> (system): Socratic, one question at a time, never multiple choice, never give the answer. Identical for every session, so it is cached.</li>
+<li><strong>Session block</strong> (system): the course, problem and case, including the hidden root cause and the target claims with rubrics. Stable for the session; cache breakpoint 2.</li>
+<li><strong>History</strong>: the compacted summary, then recent turns. Assistant turns are replayed from <code>content_json</code> unchanged, thinking blocks included; breakpoint on the last turn.</li>
+<li><strong>Where you stand</strong>: a short mid-conversation system message with the latest evidence on the target claims, added after your message so the cached prefix holds.</li>
+</ol>
+<p class="lede">Nothing time-based goes in the system prompt, so the cache isn’t broken every request. <code>agent_runs.cache_read</code> shows whether caching is working.</p></div>
+</div>
+<h3>From evidence to progress</h3>
+<p>Nothing on a course stores progress. Rings, “finished”, and what is due are views over <code>evidence</code>, so a grading fix or a dismissed claim changes them everywhere at once. A concept is ringed once each of its active claims has one unhinted <em>solid</em>.</p>
+<div class="codehead"><span>Derived views in tutor.db</span><button type="button" id="copy">Copy SQL</button></div>
+<pre id="sql">CREATE VIEW claim_state AS
+SELECT c.id AS claim_id, c.concept_id,
+  EXISTS (SELECT 1 FROM evidence e WHERE e.claim_id = c.id
+          AND e.result = 'solid' AND e.hinted = 0)            AS solid,
+  (SELECT e.result FROM evidence e WHERE e.claim_id = c.id
+   ORDER BY e.created_at DESC LIMIT 1)                        AS last_result,
+  (SELECT MAX(e.created_at) FROM evidence e WHERE e.claim_id = c.id) AS last_seen
+FROM claims c WHERE c.status = 'active';
+
+CREATE VIEW concept_ringed AS
+SELECT k.id AS concept_id,
+  COUNT(cs.claim_id) &gt; 0 AND MIN(cs.solid) = 1 AS ringed
+FROM concepts k LEFT JOIN claim_state cs ON cs.concept_id = k.id
+WHERE k.status = 'verified'
+GROUP BY k.id;
+
+CREATE VIEW problem_done AS
+SELECT p.id AS problem_id,
+  NOT EXISTS (SELECT 1 FROM cases x
+              JOIN case_concepts cc ON cc.case_id = x.id AND cc.role = 'target'
+              JOIN concept_ringed r ON r.concept_id = cc.concept_id
+              WHERE x.problem_id = p.id AND r.ringed = 0)     AS done
+FROM problems p;
+
+CREATE VIEW problem_state AS
+SELECT p.id AS problem_id,
+  CASE
+    WHEN d.done THEN 'done'
+    WHEN EXISTS (SELECT 1 FROM problem_prereqs q
+                 JOIN problem_done pd ON pd.problem_id = q.requires_id
+                 WHERE q.problem_id = p.id AND pd.done = 0)   THEN 'locked'
+    WHEN EXISTS (SELECT 1 FROM sessions s JOIN cases x ON x.id = s.case_id
+                 WHERE x.problem_id = p.id)                   THEN 'current'
+    ELSE 'ready'
+  END AS state
+FROM problems p JOIN problem_done d ON d.problem_id = p.id;</pre>
+</div></section>
+
+<section id="agents" class="band"><div class="wrap">
+<h2>Ten agents, one model, different effort</h2>
+<p class="lede">Every call goes through main’s Claude client on <code>claude-opus-5-5</code> with adaptive thinking (it can’t be turned off on this model). Effort is set per agent, since its default is medium. One model keeps one cache. If the router or compactor costs too much, measure a cheaper model on real traffic before switching.</p>
+%%AGENTS%%
+<ul class="plain">
+<li>JSON agents use structured outputs (<code>output_config.format</code> with a JSON schema). Forced <code>tool_choice</code> is rejected by this model, so nothing relies on it.</li>
+<li>Requests send <code>fallbacks: "default"</code> with the <code>server-side-fallback-2026-07-01</code> beta, so a safety refusal reroutes instead of failing your turn.</li>
+<li>Long outputs (extraction, planning) stream and use <code>finalMessage()</code>, so they don’t hit HTTP timeouts.</li>
+<li>Prompts live in <code>prompt_versions</code>. Builder mode edits them, and each <code>agent_run</code> records which version ran.</li>
+</ul>
+</div></section>
+
+<section id="voice" class="band"><div class="wrap">
+<h2>Voice: two local models, turned on only when both are there</h2>
+<p class="lede">The mic button works only when Settings has a Whisper model and a Piper voice that pass their checks. Otherwise it says voice isn’t set up and links to Settings.</p>
+<figure class="fig-scroll">%%VOICE%%<figcaption>Audio stays on your Mac. Only the transcribed text is sent to Claude, the same as if you’d typed it.</figcaption></figure>
+<div class="cols">
+<div><h3>Adding models</h3>
+<ul class="plain">
+<li><strong>Whisper</strong>: you pick a <code>ggml-*.bin</code> file. Main checks the GGML magic bytes and runs a one-second silent clip through <code>whisper-cli</code> before accepting it.</li>
+<li><strong>Piper</strong>: you pick a <code>.onnx</code> voice. Its <code>.onnx.json</code> must sit next to it, and the sample rate comes from that file. Main speaks a test word to accept it.</li>
+<li>Both are stored by path and hash in <code>voice_models</code>. At launch a missing or changed file turns voice off with a note in Settings.</li>
+</ul></div>
+<div><h3>Running them</h3>
+<ul class="plain">
+<li>Both binaries ship inside the app (arm64, whisper.cpp built with Metal) and are started with <code>execFile</code> and fixed arguments, never a shell.</li>
+<li>Piper stays running while voice mode is on and reads one sentence per line, so the first sentence plays while Claude is still writing the rest.</li>
+<li>Markdown, code and diagrams are dropped from what Piper reads; the screen still shows them.</li>
+<li>Voice turns arrive in the composer. By default they send after the pause; a setting lets you review the text first.</li>
+<li>macOS asks for microphone access the first time (<code>NSMicrophoneUsageDescription</code>).</li>
+</ul></div>
+</div>
+</div></section>
+
+<section id="data" class="band"><div class="wrap">
+<h2>The database: %%NTABLES%% tables in one SQLite file</h2>
+<p class="lede"><code>tutor.db</code> runs in WAL mode with foreign keys on, through better-sqlite3 in main. IDs are ULIDs and times are Unix milliseconds. Migrations are numbered SQL files run at launch inside one transaction.</p>
+%%SCHEMA%%
+</div></section>
+
+<section id="ipc" class="band"><div class="wrap">
+<h2>IPC: everything the window is allowed to ask</h2>
+<p class="lede">The preload script exposes these and nothing else. Main validates every payload with a schema before acting on it.</p>
+%%IPC%%
+</div></section>
+
+<section id="disk" class="band"><div class="wrap">
+<h2>On disk, and how it ships</h2>
+<div class="cols">
+<div><h3>In ~/Library/Application Support/Tutor</h3>%%DISK%%</div>
+<div><h3>Build</h3>
+<ul class="plain">
+<li>Electron with a Next.js static export (<code>output: 'export'</code>) and TypeScript throughout; <code>@anthropic-ai/sdk</code> only in main.</li>
+<li>better-sqlite3 is rebuilt for Electron’s Node with <code>@electron/rebuild</code>.</li>
+<li>electron-builder makes a signed, notarized app with the hardened runtime and a microphone entitlement.</li>
+<li>Updates come from signed releases; an update never touches <code>secrets/</code> or the database except through migrations.</li>
+<li>Notes import watches your folder with chokidar and re-extracts a file only when its SHA-256 changes.</li>
+</ul></div>
+</div>
+</div></section>
+</main>
+<footer class="band"><div class="wrap">A design for the tutor prototype. Model behaviour (adaptive thinking, effort defaults, structured outputs, fallbacks) is as documented for claude-opus-5-5 at the time of writing.</div></footer>
+<script>{
+const b=document.getElementById('copy'),s=document.getElementById('sql');
+b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(s.textContent);b.textContent='Copied'}catch(e){b.textContent='Select and copy'}setTimeout(()=>b.textContent='Copy SQL',1800)});
+}</script>
+</body>
+</html>
