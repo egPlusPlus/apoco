@@ -91,7 +91,8 @@ function wireIpc(c: Core): void {
     encryptor: safeStorageEncryptor(safeStorage, process.platform),
     verifier: selectVerifier(c.env, app),
     tracer: c.telemetry.tracer,
-    // No Claude client yet. When one exists, cancel its in-flight requests and drop its key here.
+    // main doesn't create a ClaudeClient (src/main/claude) yet. When it holds one, abort its
+    // in-flight requests and drop it here, so the removed key leaves memory too.
     forgetKey: () => undefined,
   });
   registered = wireIpcMain({

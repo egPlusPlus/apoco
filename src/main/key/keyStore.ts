@@ -49,8 +49,8 @@ export interface KeyStoreDeps {
   readonly tracer: Tracer;
   /**
    * Runs first when the key is removed: cancels in-flight Claude requests and drops main's
-   * in-memory copy of the key. No Claude client exists yet, so main passes a no-op; the
-   * client that comes with the tutor must hook in here.
+   * in-memory copy of the key. main doesn't hold a ClaudeClient yet, so it passes a no-op;
+   * whatever creates one must hook in here.
    */
   readonly forgetKey: () => void;
 }
