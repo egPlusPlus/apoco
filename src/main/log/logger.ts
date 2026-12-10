@@ -2,8 +2,10 @@
 import {
   chmodSync,
   closeSync,
+  constants,
   fchmodSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   renameSync,
@@ -24,7 +26,7 @@ export interface Logger {
 }
 
 export interface LoggerOptions {
-  /** The logs folder, e.g. <dataDir>/logs. Created 0700. */
+  /** The logs folder, e.g. <dataDir>/logs. Created 0700; refused if it is a symlink. */
   readonly dir: string;
   readonly level?: Level;
   /** main.log rotates before a write would take it past this size. */
@@ -41,24 +43,30 @@ export const MAX_LINE = 8192;
 const MAX_DEPTH = 6;
 const LEVELS: readonly Level[] = ['debug', 'info', 'warn', 'error'];
 
+// O_NOFOLLOW: a main.log that is a symlink fails with ELOOP instead of writing (or chmodding)
+// wherever it points. The line is dropped, like any other write failure.
+const NOFOLLOW = constants.O_NOFOLLOW; // macOS and Linux, the only platforms this app runs on.
+const APPEND_FLAGS = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | NOFOLLOW;
+
 /**
  * The main-process log: JSON lines in <dir>/main.log, size-rotated, owner-only.
- * Every string that reaches the file (message, field names and values, Error messages and stacks)
- * goes through redactText in the write path, so no caller can skip it. Logging never throws.
+ * Every string that reaches the file or the stderr copy (message, field names and values, Error
+ * messages and stacks) goes through redactText in the one render path, so no caller can skip it.
+ * Logging never throws.
  */
 export function createLogger(options: LoggerOptions): Logger {
   const { dir, level = 'info', maxBytes = 1_000_000, maxFiles = 5, stderr = false } = options;
   const file = join(dir, LOG_FILE);
+  const name = (i: number): string => (i === 0 ? file : `${file}.${String(i)}`);
   let dirReady = false;
 
   function write(lineLevel: Level, msg: string | Error, fields: Fields | undefined): void {
     try {
       if (LEVELS.indexOf(lineLevel) < LEVELS.indexOf(level)) return;
       const line = `${render(lineLevel, msg, fields)}\n`;
-      if (stderr) process.stderr.write(line);
+      if (stderr) copyToStderr(line);
       if (!dirReady) {
-        mkdirSync(dir, { recursive: true, mode: 0o700 });
-        chmodSync(dir, 0o700);
+        prepareDir();
         dirReady = true;
       }
       append(line);
@@ -67,16 +75,35 @@ export function createLogger(options: LoggerOptions): Logger {
     }
   }
 
+  function prepareDir(): void {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(dir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('logs dir is not a folder');
+    chmodSync(dir, 0o700);
+  }
+
   function append(line: string): void {
     const bytes = Buffer.byteLength(line);
-    let fd = openSync(file, 'a', 0o600);
-    try {
-      const size = fstatSync(fd).size;
-      if (size > 0 && size + bytes > maxBytes) {
+    const fd = openSync(file, APPEND_FLAGS, 0o600);
+    const size = (() => {
+      try {
+        return fstatSync(fd).size;
+      } catch (error) {
         closeSync(fd);
-        rotate();
-        fd = openSync(file, 'a', 0o600);
+        throw error;
       }
+    })();
+    if (size > 0 && size + bytes > maxBytes) {
+      closeSync(fd);
+      rotate();
+      writeLine(openSync(file, APPEND_FLAGS, 0o600), line);
+    } else {
+      writeLine(fd, line);
+    }
+  }
+
+  function writeLine(fd: number, line: string): void {
+    try {
       fchmodSync(fd, 0o600);
       writeSync(fd, line);
     } finally {
@@ -85,7 +112,6 @@ export function createLogger(options: LoggerOptions): Logger {
   }
 
   function rotate(): void {
-    const name = (i: number): string => (i === 0 ? file : `${file}.${String(i)}`);
     rmSync(name(maxFiles - 1), { force: true });
     for (let i = maxFiles - 2; i >= 0; i--) {
       try {
@@ -93,6 +119,21 @@ export function createLogger(options: LoggerOptions): Logger {
       } catch {
         // A gap in the sequence: nothing to move.
       }
+    }
+    for (let i = 1; i < maxFiles; i++) tighten(name(i));
+  }
+
+  /** Rotated files stay 0600, even ones left too open by something else. Never follows links. */
+  function tighten(path: string): void {
+    try {
+      const fd = openSync(path, constants.O_RDONLY | NOFOLLOW);
+      try {
+        fchmodSync(fd, 0o600);
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      // Missing or a symlink: leave it.
     }
   }
 
@@ -110,6 +151,28 @@ export function createLogger(options: LoggerOptions): Logger {
       write('error', msg, fields);
     },
   };
+}
+
+// The stderr copy is best effort. A closed pipe (EPIPE) arrives as an async 'error' event that
+// would otherwise be an uncaught exception, so listen for it once and stop copying after a failure.
+let stderrBroken = false;
+let stderrGuarded = false;
+
+function copyToStderr(line: string): void {
+  if (stderrBroken) return;
+  try {
+    if (!stderrGuarded) {
+      process.stderr.on('error', () => {
+        stderrBroken = true;
+      });
+      stderrGuarded = true;
+    }
+    process.stderr.write(line, (error) => {
+      if (error) stderrBroken = true;
+    });
+  } catch {
+    stderrBroken = true;
+  }
 }
 
 function render(level: Level, msg: string | Error, fields: Fields | undefined): string {
@@ -140,6 +203,11 @@ function sanitize(value: unknown, depth: number, seen: WeakSet<object>): unknown
     if (seen.has(value)) return '[circular]';
     if (depth >= MAX_DEPTH) return '[depth]';
     seen.add(value);
+    // Bytes are never written: a Buffer of a request could hold a key in any encoding.
+    if (ArrayBuffer.isView(value)) return `[binary ${String(value.byteLength)} bytes]`;
+    if (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer) {
+      return `[binary ${String(value.byteLength)} bytes]`;
+    }
     if (value instanceof Error) return sanitizeError(value, depth, seen);
     if (Array.isArray(value)) return value.map((v) => sanitize(v, depth + 1, seen));
     if ('toJSON' in value && typeof value.toJSON === 'function') {

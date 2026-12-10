@@ -16,10 +16,22 @@ const NO_KEY_REVEAL = {
   message: 'ApiKey.reveal() is only for src/main/key/. Pass the ApiKey, never its text.',
 };
 
-// Main-process output goes through the logger, which redacts keys; console and raw stdio skip it.
-const NO_RAW_STDIO = [
-  { object: 'process', property: 'stdout', message: 'Log through src/main/log/logger.ts.' },
-  { object: 'process', property: 'stderr', message: 'Log through src/main/log/logger.ts.' },
+// Main-process output goes through the logger (src/main/log/logger.ts), which redacts keys.
+// Console and raw stdio would skip it, so in src/main and src/shared: no reference to the console
+// global at all (catches aliasing and destructuring), and no .console/.stdout/.stderr property on
+// anything (catches globalThis.console, an aliased process, computed and destructured access).
+// tests/unit/logLint.test.ts lints bypass samples in tests/lint-fixtures/log-bypass against them.
+const LOG_MESSAGE = 'Log through src/main/log/logger.ts, which redacts API keys.';
+const NO_CONSOLE_GLOBAL = { name: 'console', message: LOG_MESSAGE };
+const NO_CONSOLE_PROPERTY = { property: 'console', message: LOG_MESSAGE };
+const NO_STDIO_PROPERTIES = ['stdout', 'stderr'].map((property) => ({
+  property,
+  message: LOG_MESSAGE,
+}));
+const LOGGED_FILES = [
+  'src/main/**/*.ts',
+  'src/shared/**/*.ts',
+  'tests/lint-fixtures/log-bypass/**/*.ts',
 ];
 
 export default tseslint.config(
@@ -31,6 +43,8 @@ export default tseslint.config(
       'renderer/out/',
       'renderer/next-env.d.ts',
       'prototype/',
+      // Linted on purpose by tests/unit/logLint.test.ts, where every one must fail.
+      'tests/lint-fixtures/',
       'architecture/',
       'test-results/',
       'playwright-report/',
@@ -88,13 +102,17 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/main/**/*.ts'],
+    files: LOGGED_FILES,
     ignores: ['src/main/log/logger.ts'],
-    rules: { 'no-console': 'error' },
+    rules: {
+      'no-console': 'error',
+      'no-restricted-globals': ['error', NO_CONSOLE_GLOBAL],
+      'no-restricted-properties': ['error', NO_CONSOLE_PROPERTY, ...NO_STDIO_PROPERTIES],
+    },
   },
   {
-    files: ['src/main/**/*.ts'],
-    ignores: ['src/main/log/logger.ts', 'src/main/cli/**'],
-    rules: { 'no-restricted-properties': ['error', ...NO_RAW_STDIO] },
+    // The CLIs print their results to stdout; they still may not use console.
+    files: ['src/main/cli/**/*.ts'],
+    rules: { 'no-restricted-properties': ['error', NO_CONSOLE_PROPERTY] },
   },
 );

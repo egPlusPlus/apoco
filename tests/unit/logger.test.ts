@@ -1,8 +1,10 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are fresh mkdtemp folders made by this test */
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -10,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { openLog } from '../../src/main/boot.js';
 import { ApiKey } from '../../src/main/key/apiKey.js';
@@ -264,10 +266,141 @@ describe('logger file safety', () => {
 });
 
 describe('openLog', () => {
+  // If the fallback ever drops APOCO_DATA_DIR, the default data dir lands in this temp HOME,
+  // never the real app-data folder.
+  beforeEach(() => {
+    vi.stubEnv('HOME', join(root, 'home'));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('writes to <dataDir>/logs/main.log', () => {
     const log = openLog({ APOCO_DATA_DIR: root, APOCO_ENV: 'prod' });
     log.info('app.boot', { env: 'prod' });
     expect(lines(join(root, 'logs', 'main.log'))[0]).toMatchObject({ msg: 'app.boot' });
+  });
+});
+
+describe('logger binary values', () => {
+  it('writes Buffers, typed arrays, ArrayBuffers and DataViews as their size only', () => {
+    const log = createLogger({ dir });
+    const bytes = Buffer.from(`Authorization: Bearer ${FAKE_KEY}`);
+    log.info('binary', {
+      buffer: bytes,
+      typed: new Uint8Array(bytes),
+      array: new Uint8Array(bytes).buffer,
+      view: new DataView(new ArrayBuffer(7)),
+    });
+    expect(lines()[0]?.fields).toEqual({
+      buffer: `[binary ${String(bytes.length)} bytes]`,
+      typed: `[binary ${String(bytes.length)} bytes]`,
+      array: `[binary ${String(bytes.length)} bytes]`,
+      view: '[binary 7 bytes]',
+    });
+  });
+});
+
+describe('logger symlinks', () => {
+  it('does not follow a symlinked main.log, and leaves its target alone', () => {
+    mkdirSync(dir, { recursive: true });
+    const target = join(root, 'elsewhere.txt');
+    writeFileSync(target, 'untouched\n', { mode: 0o644 });
+    chmodSync(target, 0o644);
+    symlinkSync(target, logFile());
+    expect(() => {
+      createLogger({ dir }).info(`through the link ${FAKE_KEY}`);
+    }).not.toThrow();
+    expect(readFileSync(target, 'utf8')).toBe('untouched\n');
+    expect(statSync(target).mode & 0o777).toBe(0o644);
+  });
+
+  it('does not write into a symlinked logs folder', () => {
+    const real = join(root, 'real-logs');
+    mkdirSync(real, { mode: 0o755 });
+    chmodSync(real, 0o755);
+    symlinkSync(real, dir);
+    createLogger({ dir }).info('x');
+    expect(readdirSync(real)).toEqual([]);
+    expect(statSync(real).mode & 0o777).toBe(0o755);
+  });
+});
+
+describe('logger rotation modes', () => {
+  it('tightens rotated files that were too open', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'main.log.1'), 'old\n', { mode: 0o644 });
+    chmodSync(join(dir, 'main.log.1'), 0o644);
+    const log = createLogger({ dir, maxBytes: 300, maxFiles: 8 });
+    for (let i = 0; i < 10; i++) log.info('line', { pad: 'p'.repeat(60) });
+    for (const name of readdirSync(dir)) {
+      expect(statSync(join(dir, name)).mode & 0o777, name).toBe(0o600);
+    }
+  });
+});
+
+describe('logger stderr copy', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('copies the redacted line, never the raw one', () => {
+    const written: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      written.push(String(chunk));
+      return true;
+    });
+    const log = createLogger({ dir, stderr: true });
+    log.error(`msg ${FAKE_KEY}`, {
+      nested: { key: FAKE_KEY },
+      header: 'Authorization: Bearer opaque.token-9',
+      error: new Error(`in error ${FAKE_KEY}`),
+    });
+    const out = written.join('');
+    expect(out).toContain(`msg ${REDACTED}`);
+    expect(out).toContain(`Bearer ${REDACTED}`);
+    expect(out).not.toContain(SECRET_TAIL);
+    expect(out).not.toContain('opaque.token-9');
+    expect(out).toBe(raw());
+  });
+});
+
+describe('openLog fallback', () => {
+  // If the fallback ever drops APOCO_DATA_DIR, the default data dir lands in this temp HOME,
+  // never the real app-data folder.
+  beforeEach(() => {
+    vi.stubEnv('HOME', join(root, 'home'));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('keeps a valid APOCO_DATA_DIR when another variable is invalid', () => {
+    const log = openLog({
+      APOCO_DATA_DIR: root,
+      APOCO_ENV: 'prod',
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'nope',
+    });
+    log.info('fallback');
+    expect(lines(join(root, 'logs', 'main.log'))[0]).toMatchObject({ msg: 'fallback' });
+  });
+
+  it('keeps APOCO_DATA_DIR when APOCO_ENV itself is invalid', () => {
+    const log = openLog({ APOCO_DATA_DIR: root, APOCO_ENV: 'bogus' });
+    log.info('fallback');
+    expect(lines(join(root, 'logs', 'main.log'))[0]).toMatchObject({ msg: 'fallback' });
+  });
+
+  it('keeps a valid APOCO_ENV in the fallback (prod drops debug lines)', () => {
+    const log = openLog({
+      APOCO_DATA_DIR: root,
+      APOCO_ENV: 'prod',
+      APOCO_VERSION: '',
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'nope',
+    });
+    log.debug('dropped');
+    log.info('kept');
+    expect(lines(join(root, 'logs', 'main.log')).map((l) => l.msg)).toEqual(['kept']);
   });
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

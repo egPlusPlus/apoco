@@ -16,20 +16,32 @@ export const SPAN_RETENTION_DAYS = 7;
 
 /**
  * The main-process log at <dataDir>/logs/main.log. Opened before anything else can fail, so a bad
- * environment still gets logged (to the default data dir).
+ * environment still gets logged: if the whole environment doesn't parse, it keeps what does
+ * (APOCO_DATA_DIR, then APOCO_ENV), so a test's data dir is never swapped for the real one.
  */
 export function openLog(rawEnv: NodeJS.ProcessEnv = process.env): Logger {
-  let env: AppEnv;
-  try {
-    env = parseEnv(rawEnv);
-  } catch {
-    env = parseEnv({});
-  }
+  const env = logEnv(rawEnv);
   return createLogger({
     dir: logsDir(dataDir(env)),
     level: env.APOCO_ENV === 'prod' ? 'info' : 'debug',
     stderr: env.APOCO_ENV !== 'prod',
   });
+}
+
+function logEnv(rawEnv: NodeJS.ProcessEnv): AppEnv {
+  const attempts: NodeJS.ProcessEnv[] = [
+    rawEnv,
+    { APOCO_DATA_DIR: rawEnv['APOCO_DATA_DIR'], APOCO_ENV: rawEnv['APOCO_ENV'] },
+    { APOCO_DATA_DIR: rawEnv['APOCO_DATA_DIR'] },
+  ];
+  for (const attempt of attempts) {
+    try {
+      return parseEnv(attempt);
+    } catch {
+      // Try with fewer variables.
+    }
+  }
+  return parseEnv({});
 }
 
 /** Opens the database, migrates it and starts tracing. Shared by the app and the CLI tools. */
