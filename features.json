@@ -99,9 +99,9 @@
     "behavior": "Settings accepts a Whisper ggml-*.bin (GGML magic bytes check) and a Piper .onnx with its .onnx.json beside it, stored by path and hash; the mic turns on only when both pass, otherwise tapping it says voice isn't set up and links to Settings",
     "depends_on": ["chat-01", "db-01", "ui-01"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/voice-01",
-    "verify": null,
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/voice.spec.ts && npx vitest run tests/unit/voiceModelFiles.test.ts tests/unit/voiceModels.test.ts tests/unit/voiceIpc.test.ts tests/unit/voiceMic.test.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/10",
     "reference": "prototype/Main.dc.html (voiceRows, tapMic)"
   },

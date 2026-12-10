@@ -63,5 +63,31 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-006",
+    "title": "Voice model dialog is parented on the focused window, not the requesting one",
+    "expected": "The open dialog attaches to the window that asked",
+    "saw": "pickModelFile uses BrowserWindow.getFocusedWindow(); with no focused window the panel opens unparented (may not show until the app is activated)",
+    "repro": "Hide the app (app.hide()), invoke pickVoiceModel('whisper'); observe dialog called without a parent",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-007",
+    "title": "voiceStatusStore can apply an older voice:status reply over a newer status",
+    "expected": "Replies are applied in request order; a stale reply never overwrites a newer status",
+    "saw": "load() has no request sequencing (renderer/app/voiceStatusStore.ts); unproven but plausible race with publishVoiceStatus after an add",
+    "repro": "Delay one voice:status reply in main while an add completes; check the newer status survives",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
