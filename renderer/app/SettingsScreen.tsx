@@ -5,6 +5,7 @@ import {
   type KeySaveError,
   type KeyStatus,
 } from '../../src/shared/ipc';
+import { VoiceSection } from './VoiceSection';
 
 const SAVE_ERROR: Record<KeySaveError, string> = {
   malformed: 'That doesn’t look like a Claude API key. Keys start with sk-ant-.',
@@ -154,6 +155,7 @@ export function SettingsScreen() {
     <>
       <h1>Settings</h1>
       <KeySection />
+      <VoiceSection />
     </>
   );
 }

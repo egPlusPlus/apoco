@@ -25,6 +25,9 @@ import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
 import { dataDir } from './paths.js';
+import { pickModelFile } from './voice/modelDialog.js';
+import { registerVoiceIpc } from './voice/voiceIpc.js';
+import { VoiceModels } from './voice/voiceModels.js';
 
 const SCHEME = 'app';
 const ORIGIN = APP_ORIGIN;
@@ -112,6 +115,11 @@ function registerIpc(c: Core): void {
       ? await keys.save(text.data)
       : ({ ok: false, error: 'malformed' } as const);
     return KeySetResultSchema.parse(result);
+  });
+
+  registerVoiceIpc(ipcMain, {
+    models: new VoiceModels({ db: c.db, tracer: c.telemetry.tracer }),
+    pickFile: pickModelFile,
   });
 }
 

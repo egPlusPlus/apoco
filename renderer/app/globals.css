@@ -207,6 +207,42 @@ h1 {
   border-radius: 50%;
   background: var(--teal);
 }
+.dot.off {
+  background: color-mix(in srgb, var(--grey) 60%, transparent);
+}
+.voice-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--grey) 25%, transparent);
+}
+.voice-title {
+  margin: 0;
+  font-weight: 500;
+}
+.voice-row .muted.small {
+  margin: 0.125rem 0 0;
+}
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.8125rem;
+}
+.secondary {
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border: 1px solid color-mix(in srgb, var(--grey) 45%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  font-weight: 500;
+}
+.secondary:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+.secondary:disabled {
+  opacity: 0.6;
+}
 .key-facts {
   margin: 0;
   padding: 0.75rem 0.875rem 0.75rem 1.875rem;
