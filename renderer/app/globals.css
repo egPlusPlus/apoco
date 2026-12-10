@@ -512,6 +512,57 @@ h1 {
 .message .muted {
   margin: 0.375rem 0 0;
 }
+/* Tutor replies are Markdown (tutorMarkdown.ts): block spacing comes from the elements. */
+.message-text.markdown {
+  white-space: normal;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown table {
+  margin: 0.5rem 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 0.75rem 0 0.375rem;
+  font-size: 1rem;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 1.25rem;
+}
+.markdown code {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.875em;
+}
+.markdown pre {
+  padding: 0.5rem 0.75rem;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  background: var(--surface);
+  white-space: pre;
+}
+.markdown table {
+  border-collapse: collapse;
+}
+.markdown th,
+.markdown td {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--grey) 35%, transparent);
+  text-align: left;
+}
+.markdown a {
+  color: var(--teal);
+}
 .composer-foot .hint {
   margin: 0;
 }

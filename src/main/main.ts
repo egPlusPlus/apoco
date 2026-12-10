@@ -7,6 +7,7 @@ import {
   session,
   shell,
   webContents,
+  type Session,
 } from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,6 +17,7 @@ import { ClientHolder } from './claude/clientHolder.js';
 import { seedPrompts } from './claude/promptVersions.js';
 import { selectClaudeTransport } from './claude/selectTransport.js';
 import { checkHealth } from './health.js';
+import { openWindowRequest } from './externalLinks.js';
 import { appWindowsSink } from './ipcEvents.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
@@ -32,6 +34,8 @@ import { TurnRunner } from './sessions/turns.js';
 import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
 import { inSpan } from './telemetry/tracing.js';
 import { pickModelFile } from './voice/modelDialog.js';
+import { Listener } from './voice/listener.js';
+import { selectTranscriber } from './voice/selectTranscriber.js';
 import { VoiceModels } from './voice/voiceModels.js';
 
 const SCHEME = 'app';
@@ -63,6 +67,8 @@ let registered: Registered | undefined;
 /** The notes folder's watcher; stopped on quit. */
 let notes: NotesLibrary | undefined;
 let turns: TurnRunner | undefined;
+/** The held mic's listen and its whisper-cli runs; closed (runs killed) on quit. */
+let listener: Listener | undefined;
 const log = openLog();
 
 function rendererRoot(): string {
@@ -90,6 +96,15 @@ function lockDown(): void {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
     callback(false);
   });
+  // The app never downloads anything (an Alt+click on a link would; chat-06 review).
+  const refuseDownloads = (s: Session): void => {
+    s.on('will-download', (event) => {
+      event.preventDefault();
+      log.warn('app.download_refused');
+    });
+  };
+  refuseDownloads(session.defaultSession);
+  app.on('session-created', refuseDownloads);
   app.on('web-contents-created', (_event, contents) => {
     // After whatever code created it has run, its IPC surface must still be empty.
     setImmediate(checkIpcSurface);
@@ -97,10 +112,14 @@ function lockDown(): void {
     contents.on('will-navigate', (event, url) => {
       if (!isAppSender(url)) event.preventDefault();
     });
-    contents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('https://')) void shell.openExternal(url);
-      return { action: 'deny' };
-    });
+    // No new windows: a web link opens in the default browser instead (chat-06).
+    contents.setWindowOpenHandler(
+      ({ url }) =>
+        openWindowRequest(url, {
+          open: (href) => shell.openExternal(href),
+          tracer: () => core?.telemetry.tracer,
+        }).decision,
+    );
   });
 }
 
@@ -168,6 +187,15 @@ function wireIpc(c: Core): void {
     log,
   });
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
+  const whisperHost = {
+    isPackaged: app.isPackaged,
+    getAppPath: () => app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+  };
+  listener = new Listener({
+    source: selectTranscriber(c.env, whisperHost, () => voiceModels.whisperPath()),
+    tracer: c.telemetry.tracer,
+  });
   notes = new NotesLibrary({
     db: c.db,
     tracer: c.telemetry.tracer,
@@ -181,6 +209,7 @@ function wireIpc(c: Core): void {
     sessions: { db: c.db, tracer: c.telemetry.tracer, drafts },
     turns,
     voice: { models: voiceModels, pickFile: pickModelFile },
+    listen: { listener },
     notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
     usage: { db: c.db, tracer: c.telemetry.tracer },
     agents: { db: c.db, tracer: c.telemetry.tracer },
@@ -275,6 +304,8 @@ async function closeDown(): Promise<void> {
   // Stop watching first: a pass that is still hashing then drops its result instead of
   // writing to a database that is about to close.
   notes?.close();
+  // Ends a held mic's listen and kills any whisper-cli still running.
+  listener?.close();
   const running = turns;
   if (running !== undefined) {
     running.abortAll();

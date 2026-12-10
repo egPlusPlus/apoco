@@ -35,6 +35,12 @@ import type {
   PromptSaveResult,
   agentsChannels,
 } from '../shared/agentsIpc.js';
+import type {
+  ListenBridge,
+  ListenResult,
+  ListenStartResult,
+  listenChannels,
+} from '../shared/listenIpc.js';
 
 // Sandboxed preloads can only require 'electron', so channel names are type-checked, not imported.
 const HEALTH: (typeof channels)['health'] = 'app:health';
@@ -113,6 +119,18 @@ const agents: AgentsBridge = {
   setBuilderMode: (mode) => ipcRenderer.invoke(SET_BUILDER, mode) as Promise<BuilderMode>,
 };
 
+const LISTEN_START: (typeof listenChannels)['start'] = 'voice:listen:start';
+const LISTEN_PCM: (typeof listenChannels)['pcm'] = 'voice:pcm';
+const LISTEN_STOP: (typeof listenChannels)['stop'] = 'voice:listen:stop';
+
+// Audio goes to main only while the mic is held; transcripts come back as the replies.
+const listen: ListenBridge = {
+  startListening: () => ipcRenderer.invoke(LISTEN_START) as Promise<ListenStartResult>,
+  sendPcm: (chunk) => ipcRenderer.invoke(LISTEN_PCM, chunk) as Promise<ListenResult>,
+  stopListening: (listenId) =>
+    ipcRenderer.invoke(LISTEN_STOP, { listenId }) as Promise<ListenResult>,
+};
+
 const bridge: ApocoBridge = {
   health: () => ipcRenderer.invoke(HEALTH) as Promise<HealthReport>,
   keyStatus: () => ipcRenderer.invoke(KEY_STATUS) as Promise<KeyStatus>,
@@ -135,6 +153,7 @@ const bridge: ApocoBridge = {
   ...notes,
   ...turns,
   ...agents,
+  ...listen,
 };
 
 contextBridge.exposeInMainWorld('apoco', bridge);

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentsBridge, agentsChannels } from './agentsIpc.js';
+import type { ListenBridge, listenChannels } from './listenIpc.js';
 import type { NotesBridge, notesChannels } from './notesIpc.js';
 import type {
   SessionBridge,
@@ -163,6 +164,7 @@ type Turns = typeof turnChannels;
 type TurnEvents = typeof turnEvents;
 type Usage = typeof usageChannels;
 type Agents = typeof agentsChannels;
+type Listen = typeof listenChannels;
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
@@ -194,6 +196,9 @@ export const contract = {
     'agent:prompt:save' satisfies Agents['save'],
     'query:builder-mode' satisfies Agents['builderMode'],
     'settings:builder-mode' satisfies Agents['setBuilderMode'],
+    'voice:listen:start' satisfies Listen['start'],
+    'voice:pcm' satisfies Listen['pcm'],
+    'voice:listen:stop' satisfies Listen['stop'],
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ['session:draft-now' satisfies Sessions['draftNow']],
@@ -214,7 +219,7 @@ export type EventChannel = (typeof contract.events)[number];
 
 /** The API the preload script exposes as window.apoco. */
 export interface ApocoBridge
-  extends SessionBridge, TurnBridge, NotesBridge, UsageBridge, AgentsBridge {
+  extends SessionBridge, TurnBridge, NotesBridge, UsageBridge, AgentsBridge, ListenBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */
