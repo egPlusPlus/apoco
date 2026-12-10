@@ -566,6 +566,29 @@ describe('a 401 on a message you sent', () => {
     expect(s.drafts.superseded(s.session.id, 1)).toBe(false);
   });
 
+  it('a 401 in a session closed while it was sending keeps the message there', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const s = setup([
+      async (init) => {
+        await held;
+        return apiError(401, 'authentication_error')(init);
+      },
+    ]);
+    const started = await send(s);
+    s.db.prepare(`UPDATE sessions SET status = 'done' WHERE id = ?`).run(s.session.id);
+    release();
+    await s.turns.settled();
+    expect(s.messages().map((m) => m.text)).toEqual([QUESTION, SENT]);
+    expect(draftOf(s)).toBe('');
+    expect(s.drafts.current(s.session.id)).toBe(0);
+    expect(s.of('turn:error').map((e) => e.payload)).toEqual([
+      { sessionId: s.session.id, turnId: started.ok ? started.turnId : '', kind: 'auth' },
+    ]);
+  });
+
   it('a 401 for a key since replaced keeps the message, like any other failure', async () => {
     const s = setup([apiError(401, 'authentication_error')], { staleKey: true });
     const started = await send(s);

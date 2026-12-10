@@ -14,7 +14,7 @@ import {
 } from '../../shared/sessionIpc.js';
 import type { Db } from '../db/db.js';
 import { guarded, guardedSync, type IpcLike } from '../ipcGuard.js';
-import { DraftRevisions } from './draftRevisions.js';
+import type { DraftRevisions } from './draftRevisions.js';
 import { createAskSession, getSession, listOpenQuestions, saveDraft } from './sessionStore.js';
 
 export type {
@@ -28,7 +28,7 @@ export interface SessionIpcDeps {
   readonly db: Db;
   readonly tracer: Tracer;
   /** Shared with TurnRunner, which bumps a session's revision when a 401 restores its draft. */
-  readonly drafts?: DraftRevisions;
+  readonly drafts: DraftRevisions;
 }
 
 /**
@@ -37,7 +37,7 @@ export interface SessionIpcDeps {
  */
 export function registerSessionIpc(ipc: IpcLike, deps: SessionIpcDeps): void {
   const { db, tracer } = deps;
-  const drafts = deps.drafts ?? new DraftRevisions();
+  const { drafts } = deps;
   const trace = (span: string) => ({ tracer, span });
 
   guarded(ipc, sessionChannels.create, {

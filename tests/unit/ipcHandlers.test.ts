@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { migrate, openDb } from '../../src/main/db/db.js';
+import { DraftRevisions } from '../../src/main/sessions/draftRevisions.js';
 import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ipcGuard.js';
 import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
@@ -28,7 +29,7 @@ function sessions(): IpcDeps['sessions'] {
   const db = openDb(join(mkdtempSync(join(tmpdir(), 'apoco-ipch-')), 'tutor.db'));
   migrate(db);
   telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
-  return { db, tracer: telemetry.tracer };
+  return { db, tracer: telemetry.tracer, drafts: new DraftRevisions() };
 }
 
 /** Voice deps that never touch a file; the voice channels' behavior is voiceIpc.test.ts's. */
