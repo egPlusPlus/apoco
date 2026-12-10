@@ -154,5 +154,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-013",
+    "title": "keyRejected e2e 'draft starts with the answer' check failed once",
+    "expected": "tests/e2e/keyRejected.spec.ts:65 passes every run",
+    "saw": "Failed once in a full run on the notes-02a branch (which doesn't touch that code); passed 3 of 3 on a repeat and in a full rerun",
+    "repro": "Run the full e2e suite repeatedly (--repeat-each) under load and watch keyRejected.spec.ts:65",
+    "severity": "low",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
