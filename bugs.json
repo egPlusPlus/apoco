@@ -232,5 +232,18 @@
     "regression_test": "tests/e2e/holdToTalk.spec.ts: a spoken reply leaves a pasted image in the composer for the next typed send",
     "branch": "fix/bug-018",
     "pr": "https://github.com/egPlusPlus/apoco/pull/23"
+  },
+  {
+    "id": "bug-019",
+    "title": "The e2e sandbox lint rule can be bypassed through a re-export or a helper outside tests/e2e",
+    "expected": "Every e2e launch is forced to keep chromiumSandbox: true",
+    "saw": "export { _electron as e2 } from '@playwright/test' in a sibling module, or a helper in tests/ outside tests/e2e, passes lint",
+    "repro": "Add the re-export file under tests/e2e and call e2.launch({ args: ['.'] }); run npx eslint tests/e2e",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
