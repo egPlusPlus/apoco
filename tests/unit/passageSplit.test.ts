@@ -168,6 +168,15 @@ describe('splitNote', () => {
       ['', '---\r\n# no\r\n...'],
       ['A', 'a'],
     ]);
+    // Trailing spaces after the opener or closer still count.
+    expect(view(splitNote('---  \n# no\n---\t\n# A\na'))).toEqual([
+      ['', '---  \n# no\n---'],
+      ['A', 'a'],
+    ]);
+    expect(view(splitNote('--- \n# no\n... \n# A\na'))).toEqual([
+      ['', '--- \n# no\n...'],
+      ['A', 'a'],
+    ]);
     // Never closed, or not at the very start: not front matter.
     expect(view(splitNote('---\n# A\na'))).toEqual([
       ['', '---'],

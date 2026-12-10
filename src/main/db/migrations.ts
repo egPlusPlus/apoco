@@ -447,8 +447,8 @@ export const migrations: readonly Migration[] = [
     // a rebuild (12-step, like migration 4); dropping the table drops its index triggers, so
     // they are made again. Rows from before had no offsets: they span their own text, measured
     // in JS (after), because SQLite's length() counts code points, not UTF-16 units.
-    // end_offset may equal start_offset only for such a row with empty text; new passages are
-    // never empty (replaceSourcePassages refuses them).
+    // length() is only a valid placeholder. The empty span 0..0 is allowed only for such a row
+    // with empty text; new passages are never empty (replaceSourcePassages refuses them).
     sql: `
       CREATE TABLE passages_new (
         id            TEXT PRIMARY KEY CHECK (length(id) = 26),
@@ -457,11 +457,14 @@ export const migrations: readonly Migration[] = [
         ord           INTEGER NOT NULL CHECK (ord >= 0),
         text          TEXT NOT NULL,
         start_offset  INTEGER NOT NULL CHECK (start_offset >= 0),
-        end_offset    INTEGER NOT NULL CHECK (end_offset >= start_offset),
-        superseded_at INTEGER
+        end_offset    INTEGER NOT NULL,
+        superseded_at INTEGER,
+        -- A passage spans text; only a legacy row with empty text has the empty span 0..0.
+        CHECK ((text <> '' AND end_offset > start_offset)
+            OR (text = '' AND start_offset = 0 AND end_offset = 0))
       ) STRICT;
       INSERT INTO passages_new (id, source_id, heading, ord, text, start_offset, end_offset)
-        SELECT id, source_id, heading, ord, text, 0, 0 FROM passages;
+        SELECT id, source_id, heading, ord, text, 0, length(text) FROM passages;
       DROP TABLE passages;
       ALTER TABLE passages_new RENAME TO passages;
       CREATE UNIQUE INDEX passages_current_ord ON passages (source_id, ord)

@@ -120,6 +120,26 @@ describe('migration 6: passage offsets', () => {
     ).toThrow(/CHECK constraint failed/);
   });
 
+  it.each([
+    ['an empty span over text', 'some text', 4, 4],
+    ['empty text away from the start', '', 3, 3],
+    ['empty text with a non-empty span', '', 0, 2],
+  ])('refuses a new passage with %s', (_name, text, start, end) => {
+    const db = at(OFFSETS_ID);
+    db.prepare(
+      `INSERT INTO sources (id, kind, title, path, sha256, status, added_at)
+       VALUES (?, 'note', 't', '/n.md', ?, 'approved', 1)`,
+    ).run(SOURCE, SHA);
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO passages (id, source_id, heading, ord, text, start_offset, end_offset)
+           VALUES (?, ?, 'h', 0, ?, ?, ?)`,
+        )
+        .run(PASSAGE, SOURCE, text, start, end),
+    ).toThrow(/CHECK constraint failed/);
+  });
+
   it('measures rows from schema 5 in UTF-16 code units, empty text included', () => {
     const db = at(5);
     db.prepare(
