@@ -192,10 +192,10 @@
     "behavior": "Splitting a note gives deterministic passages (heading path, order, start/end offsets) that are searchable through passages_fts",
     "depends_on": ["notes-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/notes-02a",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/18",
     "notes": "Approved split. Code splits passages, not the agent; offsets need migration 6 and a design edit via gen.py."
   },
   {
@@ -322,10 +322,10 @@
     "behavior": "Main turns held-mic audio (16 kHz PCM chunks) into text with whisper.cpp and returns the transcript to the asking window",
     "depends_on": ["voice-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null,
+    "status": "merged",
+    "branch": "feat/voice-02a",
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/listen.spec.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/19",
     "notes": "Approved split. Voice channels are invoke, with the transcript as the reply. Check https://github.com/egPlusPlus/Talk-To-Me for reusable code."
   },
   {
