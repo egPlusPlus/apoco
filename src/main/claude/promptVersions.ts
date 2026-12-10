@@ -8,12 +8,13 @@ import {
   type PromptSaveResult,
 } from '../../shared/agentsIpc.js';
 import type { Db } from '../db/db.js';
-import { TUTOR_SYSTEM } from './agents.js';
+import { EXTRACTOR_SYSTEM, TUTOR_SYSTEM } from './agents.js';
 
 /** The prompts the app ships. An agent without one isn't built yet, so it has nothing to edit. */
-export const DEFAULT_PROMPTS = { tutor: TUTOR_SYSTEM } as const satisfies Partial<
-  Record<AgentId, string>
->;
+export const DEFAULT_PROMPTS = {
+  tutor: TUTOR_SYSTEM,
+  extractor: EXTRACTOR_SYSTEM,
+} as const satisfies Partial<Record<AgentId, string>>;
 export type PromptedAgent = keyof typeof DEFAULT_PROMPTS;
 type Defaults = Partial<Record<AgentId, string>>;
 
