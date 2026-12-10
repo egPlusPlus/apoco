@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AttachmentBridge, attachmentChannels } from './attachmentIpc.js';
 import type { AgentsBridge, agentsChannels } from './agentsIpc.js';
-import type { ListenBridge, listenChannels } from './listenIpc.js';
+import type { ListenBridge, listenChannels, voicePrefsChannels } from './listenIpc.js';
 import type { NotesBridge, notesChannels } from './notesIpc.js';
 import type {
   SessionBridge,
@@ -167,6 +167,7 @@ type Usage = typeof usageChannels;
 type Attachments = typeof attachmentChannels;
 type Agents = typeof agentsChannels;
 type Listen = typeof listenChannels;
+type VoicePrefs = typeof voicePrefsChannels;
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
@@ -203,6 +204,8 @@ export const contract = {
     'voice:listen:start' satisfies Listen['start'],
     'voice:pcm' satisfies Listen['pcm'],
     'voice:listen:stop' satisfies Listen['stop'],
+    'voice:prefs' satisfies VoicePrefs['get'],
+    'voice:prefs:set' satisfies VoicePrefs['set'],
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ['session:draft-now' satisfies Sessions['draftNow']],

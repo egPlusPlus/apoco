@@ -94,7 +94,9 @@ export function composerReducer(state: ComposerState, action: ComposerAction): C
       const restoredSince = state.sending !== null && state.sending.restores !== state.restores;
       // A 401 put the message back before the send answered: the box holds it, keep it.
       if (!action.sent || restoredSince) return { ...state, sending: null };
-      return { ...state, sending: null, text: '', truncated: false };
+      // Only what was sent leaves the box: text added while it was sending (a second spoken
+      // utterance, more typing) stays.
+      return { ...state, sending: null, text: typedBeyond(state).trimStart(), truncated: false };
     }
     case 'restored': {
       // The message first, then whatever this box holds that main may not have saved yet.
@@ -211,6 +213,7 @@ export const turnEvents = {
 
 export const MESSAGE_ROLES = ['user', 'tutor'] as const;
 export const VIA = ['typed', 'voice'] as const;
+export type Via = (typeof VIA)[number];
 
 /** A message you send: trimmed, never blank, at most MAX_TURN_TEXT characters. */
 export const TurnTextSchema = z.string().trim().min(1).max(MAX_TURN_TEXT);

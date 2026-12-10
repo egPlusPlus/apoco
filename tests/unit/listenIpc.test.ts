@@ -1,4 +1,6 @@
+import { trace } from '@opentelemetry/api';
 import { describe, expect, it } from 'vitest';
+import { migrate, openDb } from '../../src/main/db/db.js';
 import type { IpcSenderEvent } from '../../src/main/ipcGuard.js';
 import { registerListenIpc, type ListenIpcDeps } from '../../src/main/voice/listenIpc.js';
 import {
@@ -13,6 +15,12 @@ type Listener = (event: IpcSenderEvent, ...args: unknown[]) => Promise<unknown>;
 const ID = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
 const APP = 'app://apoco/';
 const WIN = 7;
+
+function migrated() {
+  const db = openDb(':memory:');
+  migrate(db);
+  return db;
+}
 
 function setup(answer: ListenResult = { ok: true, transcript: null }) {
   const handlers = new Map<string, Listener>();
@@ -40,7 +48,8 @@ function setup(answer: ListenResult = { ok: true, transcript: null }) {
         throw new Error('listening has no sync channels');
       },
     },
-    { listener },
+    // Voice prefs on an in-memory database; their behavior is voicePrefs.test.ts's.
+    { listener, db: migrated(), tracer: trace.getTracer('test') },
   );
   /** A call from window WIN unless another (or no) webContents id is given. */
   const from = (
@@ -63,10 +72,16 @@ function setup(answer: ListenResult = { ok: true, transcript: null }) {
 }
 
 describe('listen IPC', () => {
-  it('registers exactly the three listen channels, all in the contract', () => {
+  it('registers exactly the three listen channels and the two voice prefs ones, all in the contract', () => {
     const { handlers } = setup();
     expect([...handlers.keys()].sort()).toEqual(
-      ['voice:listen:start', 'voice:listen:stop', 'voice:pcm'].sort(),
+      [
+        'voice:listen:start',
+        'voice:listen:stop',
+        'voice:pcm',
+        'voice:prefs',
+        'voice:prefs:set',
+      ].sort(),
     );
     const invoke: readonly string[] = contract.invoke;
     for (const c of Object.values(listenChannels)) expect(invoke).toContain(c);

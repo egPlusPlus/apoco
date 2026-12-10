@@ -221,6 +221,16 @@ export default tseslint.config(
     rules: reactHooks.configs.recommended.rules,
   },
   {
+    // The AudioWorklet runs as plain JS on the audio thread, outside the TypeScript project.
+    files: ['renderer/public/**/*.js'],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: {
+      sourceType: 'script',
+      globals: { ...globals.audioWorklet },
+      parserOptions: { projectService: false },
+    },
+  },
+  {
     files: ['src/main/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { paths: [NO_CHILD_PROCESS, NO_IPC_MAIN_IMPORT] }],

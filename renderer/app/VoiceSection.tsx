@@ -7,6 +7,7 @@ import {
   type VoiceModelError,
   type VoiceStatus,
 } from '../../src/shared/ipc';
+import { ReviewFirst } from './ReviewFirst';
 import { publishVoiceStatus, useVoiceStatus } from './voiceStatusStore';
 
 interface Row {
@@ -158,6 +159,7 @@ export function VoiceSection() {
           ? 'Voice mode is ready.'
           : 'Voice mode turns on once both models are added and pass their checks.'}
       </p>
+      <ReviewFirst />
     </section>
   );
 }

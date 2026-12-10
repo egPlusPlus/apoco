@@ -12,7 +12,7 @@ import {
   type Transcriber,
   type TranscriberSource,
 } from '../../src/main/voice/listener.js';
-import { bytes, chunks, concat, silence, tone } from '../support/pcm.js';
+import { bytes, chunks, concat, silence, tone, word } from '../support/pcm.js';
 
 let telemetry: Telemetry | undefined;
 afterEach(async () => {
@@ -154,7 +154,7 @@ describe('Listener', () => {
     expect(await listener.stop(WIN, id)).toEqual({ ok: false, error: 'not-listening' });
   });
 
-  it('gives no transcript for silence, or for speech shorter than half a second', async () => {
+  it('gives no transcript for silence, or for speech shorter than 150 ms', async () => {
     const { listener, heard } = setup();
     let id = await started(listener);
     await stream(listener, id, silence(2_000));
@@ -278,7 +278,33 @@ describe('Listener', () => {
     expect(heard).toEqual([ms(800)]);
   });
 
-  it('a click is not an utterance: under 0.5 s of speech is dropped, whatever the silence around it', async () => {
+  it.each([
+    ['yes', word(60, 150, 120)],
+    ['no', word(80, 180, 0)],
+  ])('a short spoken “%s” is transcribed, not dropped as a click (bug-012)', async (_w, said) => {
+    const { listener, heard } = setup();
+    const id = await started(listener);
+    const answers = await stream(listener, id, concat(silence(500), said, silence(900)));
+    expect(answers.filter((a) => a.ok && a.transcript !== null)).toEqual([
+      { ok: true, transcript: { ok: true, text: SAID } },
+    ]);
+    expect(heard).toHaveLength(1);
+  });
+
+  it('the bar is 150 ms of speech', async () => {
+    const { listener, heard } = setup();
+    for (const [ms_, sent] of [
+      [140, 0],
+      [160, 1],
+    ] as const) {
+      const id = await started(listener);
+      await stream(listener, id, concat(silence(300), tone(ms_)));
+      await listener.stop(WIN, id);
+      expect(heard).toHaveLength(sent);
+    }
+  });
+
+  it('a click is not an utterance: under 150 ms of speech is dropped, whatever the silence around it', async () => {
     const { listener, heard } = setup();
     let id = await started(listener);
     const answers = await stream(listener, id, concat(silence(1_000), tone(20), silence(1_000)));
@@ -286,7 +312,7 @@ describe('Listener', () => {
     expect(await listener.stop(WIN, id)).toEqual({ ok: true, transcript: null });
     // Released right after a short sound: still nothing.
     id = await started(listener);
-    await stream(listener, id, concat(silence(300), tone(400)));
+    await stream(listener, id, concat(silence(300), tone(120)));
     expect(await listener.stop(WIN, id)).toEqual({ ok: true, transcript: null });
     expect(heard).toEqual([]);
   });

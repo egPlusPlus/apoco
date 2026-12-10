@@ -1,16 +1,24 @@
+import type { Tracer } from '@opentelemetry/api';
 import { z } from 'zod';
 import {
+  VoicePrefsSchema,
+  voicePrefsChannels,
   ListenResultSchema,
   ListenStartResultSchema,
   ListenStopSchema,
   PcmChunkSchema,
   listenChannels,
 } from '../../shared/listenIpc.js';
-import { guardedFrom, type IpcLike } from '../ipcGuard.js';
+import type { Db } from '../db/db.js';
+import { guarded, guardedFrom, type IpcLike } from '../ipcGuard.js';
 import type { Listener } from './listener.js';
+import { readVoicePrefs, saveVoicePrefs } from './voicePrefs.js';
 
 export interface ListenIpcDeps {
   readonly listener: Pick<Listener, 'start' | 'push' | 'stop'>;
+  /** Where the voice settings live (the settings table). */
+  readonly db: Db;
+  readonly tracer: Tracer;
 }
 
 /**
@@ -38,5 +46,20 @@ export function registerListenIpc(ipc: IpcLike, deps: ListenIpcDeps): void {
     result: ListenResultSchema,
     refused: malformed,
     run: (_span, window, request) => deps.listener.stop(window, request.listenId),
+  });
+  guarded(ipc, voicePrefsChannels.get, {
+    args: z.tuple([z.undefined().optional()]),
+    result: VoicePrefsSchema,
+    run: () => readVoicePrefs(deps.db),
+  });
+  guarded(ipc, voicePrefsChannels.set, {
+    args: z.tuple([VoicePrefsSchema]),
+    result: VoicePrefsSchema,
+    trace: { tracer: deps.tracer, span: 'voice.prefs.set' },
+    run: (span, prefs) => {
+      span?.setAttribute('voice.review_first', prefs.reviewFirst);
+      saveVoicePrefs(deps.db, prefs);
+      return readVoicePrefs(deps.db);
+    },
   });
 }

@@ -64,6 +64,16 @@ export const ListenResultSchema = z.discriminatedUnion('ok', [
 ]);
 export type ListenResult = z.infer<typeof ListenResultSchema>;
 
+/** The voice settings channels: one setting so far, kept in the settings table. */
+export const voicePrefsChannels = {
+  get: 'voice:prefs',
+  set: 'voice:prefs:set',
+} as const;
+
+/** reviewFirst: a transcript waits in the composer instead of sending after the pause. */
+export const VoicePrefsSchema = z.strictObject({ reviewFirst: z.boolean() });
+export type VoicePrefs = z.infer<typeof VoicePrefsSchema>;
+
 /** The listening half of window.apoco. */
 export interface ListenBridge {
   /** Starts a listen, replacing any earlier one. */
@@ -72,4 +82,6 @@ export interface ListenBridge {
   sendPcm(chunk: PcmChunk): Promise<ListenResult>;
   /** Ends the listen; whatever speech is left is transcribed. */
   stopListening(listenId: string): Promise<ListenResult>;
+  voicePrefs(): Promise<VoicePrefs>;
+  setVoicePrefs(prefs: VoicePrefs): Promise<VoicePrefs>;
 }
