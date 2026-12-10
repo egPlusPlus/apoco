@@ -89,9 +89,9 @@
     "behavior": "A 401 during a turn flips the key state to invalid, keeps the unsent turn as a draft, and shows the gate",
     "depends_on": ["key-02", "chat-02"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/key-04",
-    "verify": null,
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/keyRejected.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/16"
   },
   {
