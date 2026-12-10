@@ -67,9 +67,9 @@
     "behavior": "Typing a question on Home and pressing Enter opens an ask session with the question pinned; Shift+Enter adds a line; unsent text survives quitting via sessions.draft",
     "depends_on": ["ui-01", "db-01"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/chat-01",
-    "verify": null,
+    "verify": "npm ci && scripts/check && npm run build && APOCO_ENV=ci npx playwright test tests/e2e/ask.spec.ts && APOCO_ENV=ci scripts/check-trace",
     "pr": "https://github.com/egPlusPlus/apoco/pull/9",
     "reference": "prototype/Main.dc.html (new, session screens)"
   },
