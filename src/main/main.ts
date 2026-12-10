@@ -24,6 +24,7 @@ import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
+import { registerSessionIpc } from './sessions/sessionIpc.js';
 import { dataDir } from './paths.js';
 
 const SCHEME = 'app';
@@ -139,6 +140,7 @@ app
     core = await boot();
     serveRenderer();
     registerIpc(core);
+    registerSessionIpc(ipcMain, { db: core.db, tracer: core.telemetry.tracer });
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
