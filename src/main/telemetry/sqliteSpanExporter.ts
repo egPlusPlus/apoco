@@ -2,15 +2,15 @@ import { ExportResultCode, hrTimeToMilliseconds, type ExportResult } from '@open
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace';
 import { SpanStatusCode, type AttributeValue } from '@opentelemetry/api';
 import type { Db } from '../db/db.js';
+import { redactText } from '../log/redact.js';
 
 /** Spans hold sizes, durations and ids, never content. Long strings are cut so prompts can't land here. */
 export const MAX_ATTRIBUTE_STRING = 120;
-const KEY_PATTERN = /sk-ant-[\w-]+/g;
 
 export function sanitizeAttribute(value: AttributeValue | undefined): AttributeValue | null {
   if (value === undefined) return null;
   if (typeof value === 'string') {
-    const redacted = value.replace(KEY_PATTERN, '[redacted]');
+    const redacted = redactText(value);
     return redacted.length > MAX_ATTRIBUTE_STRING
       ? `${redacted.slice(0, MAX_ATTRIBUTE_STRING)}…[truncated ${String(redacted.length)}]`
       : redacted;
