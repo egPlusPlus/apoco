@@ -8,6 +8,7 @@ import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
 import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
+import { usageChannels } from '../../src/shared/usageIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
 // payload the channel expects. Nothing behind the guard runs when it refuses.
@@ -62,6 +63,7 @@ function setup() {
     },
   };
   const calls: string[] = [];
+  const scratch = sessions();
   const registered = registerIpc(ipc, {
     health: () => {
       calls.push('health');
@@ -85,9 +87,11 @@ function setup() {
         return Promise.resolve({ ok: true, status: { state: 'missing' } });
       },
     },
-    sessions: sessions(),
+    // query:usage reads the same scratch database; its behavior is usageIpc.test.ts's.
+    sessions: scratch,
     voice: voice(),
     turns: turns(),
+    usage: scratch,
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
     await Promise.resolve();
@@ -117,9 +121,14 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session and turn channel', () => {
+  it('the contract is every key, session, turn and usage channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
-      [...ALL, ...Object.values(sessionChannels), ...Object.values(turnChannels)].sort(),
+      [
+        ...ALL,
+        ...Object.values(sessionChannels),
+        ...Object.values(turnChannels),
+        ...Object.values(usageChannels),
+      ].sort(),
     );
     expect(contract.events).toEqual(Object.values(turnEvents));
     expect(SYNC).toEqual([sessionChannels.draftNow]);
@@ -171,6 +180,7 @@ describe('registerIpc', () => {
 
   it('refuses a result that breaks the contract instead of sending it', async () => {
     const listeners = new Map<string, Listener>();
+    const scratch = sessions();
     registerIpc(
       {
         handle: (c, l) => listeners.set(c, l),
@@ -185,9 +195,10 @@ describe('registerIpc', () => {
           test: () => Promise.resolve({ ok: true, status: OK }),
           remove: () => Promise.resolve({ ok: true, status: { state: 'missing' } }),
         },
-        sessions: sessions(),
+        sessions: scratch,
         voice: voice(),
         turns: turns(),
+        usage: scratch,
       },
     );
     const status = listeners.get(channels.keyStatus);
