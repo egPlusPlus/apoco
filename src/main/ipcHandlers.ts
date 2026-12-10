@@ -30,7 +30,7 @@ export interface IpcLike {
 export interface IpcDeps {
   health(): Promise<HealthReport>;
   readonly keys: {
-    status(): KeyStatus;
+    status(): Promise<KeyStatus>;
     save(text: string): Promise<KeySetResult>;
     test(): Promise<KeyTestResult>;
     remove(): Promise<KeyRemoveResult>;

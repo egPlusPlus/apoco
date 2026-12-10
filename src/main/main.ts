@@ -1,10 +1,10 @@
-import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
 import { boot, type Core } from './boot.js';
 import { checkHealth } from './health.js';
-import { registerIpc } from './ipcHandlers.js';
+import { wireIpcMain } from './ipcMainWiring.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
@@ -77,7 +77,7 @@ function wireIpc(c: Core): void {
     // No Claude client yet. When one exists, cancel its in-flight requests and drop its key here.
     forgetKey: () => undefined,
   });
-  registerIpc(ipcMain, {
+  wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
     keys,

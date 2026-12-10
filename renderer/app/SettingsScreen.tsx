@@ -23,6 +23,8 @@ const SAVE_ERROR: Record<KeySaveError, string> = {
 const TEST_ERROR: Record<KeyTestError, string> = {
   missing: 'No key is saved.',
   unreadable: 'This Mac couldn’t decrypt the saved key. Paste it again to keep going.',
+  'encryption-unavailable':
+    'This Mac can’t unlock the saved key right now. Check the Keychain, then try again.',
   rejected: 'Anthropic rejected the saved key. Paste a working one to keep going.',
   unreachable: 'Couldn’t reach Anthropic. Check your connection and try again.',
   failed: 'Anthropic couldn’t check the key right now. Try again.',

@@ -48,6 +48,7 @@ export const NoPayloadSchema = z.undefined();
 export const KeyTestErrorSchema = z.enum([
   'missing', // no key is saved; Anthropic was not asked
   'unreadable', // the saved key could not be decrypted on this Mac (now invalid); Anthropic was not asked
+  'encryption-unavailable', // the OS can't decrypt right now (locked Keychain, say); tried again later
   'rejected', // Anthropic answered 401: the key is now invalid
   'unreachable', // no answer from Anthropic
   'failed', // Anthropic answered with some other error

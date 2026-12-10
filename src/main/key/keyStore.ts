@@ -74,30 +74,56 @@ function saveError(outcome: Exclude<VerifyOutcome, 'ok'>): KeySaveError {
   }
 }
 
+/** What reading the saved key found. */
+type Read =
+  | { kind: 'ok'; key: ApiKey }
+  | { kind: 'none' } // no key file
+  | { kind: 'bad' } // permanent: not ciphertext this Mac can open, or not a key inside
+  | { kind: 'unavailable' }; // transient: the OS can't decrypt right now (locked Keychain, say)
+
 /**
  * The Claude API key on disk. save() checks, verifies, encrypts and writes it; status() is
  * all the window may learn. Nothing here returns or logs the key.
  */
 export class KeyStore {
-  /** The tail of the queue that saves, tests and removals run on. Never rejects. */
+  /** The tail of the queue that every operation runs on. Never rejects. */
   private queue: Promise<unknown> = Promise.resolve();
   /**
-   * Set when the saved key is no good: Anthropic rejected it on a test, or this Mac can't
-   * decrypt it into a key. Cleared by a good save, a good test or a removal. Kept in memory
-   * only: after a restart the next load or call to Anthropic finds out again.
+   * Set when the saved key is no good for good: Anthropic rejected it, or the file can't be
+   * decrypted into a key while encryption works. Cleared by a good save, a good test or a
+   * removal. Kept in memory only: after a restart status() reads the file again.
    */
   private invalid = false;
+  /** The last read failed only because the OS couldn't decrypt then. Not kept: retried. */
+  private unavailable = false;
+  /** The current file has been decrypted into a key, so status() needn't read it again. */
+  private readable = false;
 
   constructor(private readonly deps: KeyStoreDeps) {}
 
-  status(): KeyStatus {
+  /**
+   * All the window may learn. The first call after launch (and after a transient failure)
+   * decrypts the file once, so a key this Mac can't use says invalid instead of ok.
+   */
+  status(): Promise<KeyStatus> {
+    return this.enqueue(async () => {
+      // A permanent failure isn't retried; a transient one (unavailable) is.
+      if (this.fileStatus().state !== 'missing' && !this.readable && !this.invalid) {
+        await this.read();
+      }
+      return this.fileStatus();
+    });
+  }
+
+  /** The status from disk and memory alone, for code already on the queue. */
+  private fileStatus(): KeyStatus {
     const last4 = this.readLast4();
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
     if (!existsSync(keyFile(this.deps.dir)) || last4 === undefined) return { state: 'missing' };
-    return { state: this.invalid ? 'invalid' : 'ok', last4 };
+    return { state: this.invalid || this.unavailable ? 'invalid' : 'ok', last4 };
   }
 
-  /** Runs work after everything asked for earlier, so saves, tests and removals never overlap. */
+  /** Runs work after everything asked for earlier, so no two operations ever overlap. */
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
     const result = this.queue.then(work, work);
     this.queue = result.catch(() => undefined);
@@ -106,21 +132,59 @@ export class KeyStore {
 
   /**
    * The saved key, decrypted, for main's Claude client. Never for the window. Undefined when
-   * there is none, or when it can't be decrypted into a key, which also marks it invalid.
+   * there is none or it can't be decrypted; see read() for what that does to the status. On
+   * the queue, so a failed read of an old file can't land after a newer key is saved.
    */
-  async load(): Promise<ApiKey | undefined> {
+  load(): Promise<ApiKey | undefined> {
+    return this.enqueue(async () => {
+      const read = await this.read();
+      return read.kind === 'ok' ? read.key : undefined;
+    });
+  }
+
+  /**
+   * Decrypts the key file. A failure while the OS says encryption works is permanent (the
+   * file is not this Mac's ciphertext, or holds no key) and marks the key invalid; a failure
+   * while it doesn't is transient and is tried again next time. Only call on the queue.
+   */
+  private async read(): Promise<Read> {
     const file = keyFile(this.deps.dir);
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
-    if (!existsSync(file)) return undefined;
-    let key: ApiKey | undefined;
+    if (!existsSync(file)) return { kind: 'none' };
+    let text: string | undefined;
     try {
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
-      key = ApiKey.parse(await this.deps.encryptor.decrypt(readFileSync(file)));
+      text = await this.deps.encryptor.decrypt(readFileSync(file));
     } catch {
-      key = undefined;
+      text = undefined;
     }
-    if (key === undefined) this.invalid = true;
-    return key;
+    if (text === undefined && !(await this.encryptionWorks())) {
+      this.unavailable = true;
+      return { kind: 'unavailable' };
+    }
+    this.unavailable = false;
+    const key = text === undefined ? undefined : ApiKey.parse(text);
+    if (key === undefined) {
+      this.invalid = true;
+      return { kind: 'bad' };
+    }
+    this.readable = true;
+    return { kind: 'ok', key };
+  }
+
+  private async encryptionWorks(): Promise<boolean> {
+    try {
+      return await this.deps.encryptor.isAvailable();
+    } catch {
+      return false;
+    }
+  }
+
+  /** After a good save or a removal: nothing known against the (new or absent) file. */
+  private reset(readable: boolean): void {
+    this.invalid = false;
+    this.unavailable = false;
+    this.readable = readable;
   }
 
   /**
@@ -153,16 +217,25 @@ export class KeyStore {
     const fail = (error: KeyTestError): KeyTestResult => ({
       ok: false,
       error,
-      status: this.status(),
+      status: this.fileStatus(),
     });
-    if (this.status().state === 'missing') return fail('missing');
-    const key = await this.load();
-    if (key === undefined) return fail('unreadable');
+    if (this.fileStatus().state === 'missing') return fail('missing');
+    const read = await this.read();
+    switch (read.kind) {
+      case 'none':
+        return fail('missing');
+      case 'bad':
+        return fail('unreadable');
+      case 'unavailable':
+        return fail('encryption-unavailable');
+      case 'ok':
+        break;
+    }
 
-    const outcome = await this.verify(key);
+    const outcome = await this.verify(read.key);
     if (outcome === 'ok') this.invalid = false;
     if (outcome === 'rejected') this.invalid = true;
-    return outcome === 'ok' ? { ok: true, status: this.status() } : fail(outcome);
+    return outcome === 'ok' ? { ok: true, status: this.fileStatus() } : fail(outcome);
   }
 
   /**
@@ -195,10 +268,10 @@ export class KeyStore {
         rmSync(target, { force: true });
       })();
     } catch {
-      return { ok: false, error: 'storage-failed', status: this.status() };
+      return { ok: false, error: 'storage-failed', status: this.fileStatus() };
     }
     /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
-    this.invalid = false;
+    this.reset(false);
     return { ok: true, status: { state: 'missing' } };
   }
 
@@ -217,8 +290,8 @@ export class KeyStore {
     } catch {
       return { ok: false, error: 'storage-failed' };
     }
-    this.invalid = false;
-    return { ok: true, status: this.status() };
+    this.reset(true);
+    return { ok: true, status: this.fileStatus() };
   }
 
   private verify(key: ApiKey): Promise<VerifyOutcome> {

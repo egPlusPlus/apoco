@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KeyRemoveResultSchema,
   KeyStatusSchema,
@@ -6,9 +6,10 @@ import {
   NoPayloadSchema,
 } from '../../src/shared/ipc.js';
 import {
-  askKeyStatus,
   KEY_STATUS_TIMEOUT_MS,
   mainArea,
+  takeStatusAnswer,
+  watchKeyStatus,
   type KeyView,
 } from '../../src/shared/keyGate.js';
 
@@ -70,34 +71,93 @@ describe('key:test and key:remove schemas', () => {
 /** What the renderer passes: the strict schema's parse. */
 const parse = (raw: unknown) => KeyStatusSchema.parse(raw);
 
-describe('askKeyStatus', () => {
+/** Runs watchKeyStatus and records every view it reports, in order. */
+function watch(ask: () => Promise<unknown>) {
+  const views: KeyView[] = [];
+  const stop = watchKeyStatus(ask, parse, (view) => views.push(view));
+  return { views, stop };
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+describe('watchKeyStatus', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("passes main's answer through", async () => {
-    await expect(askKeyStatus(() => Promise.resolve(OK), parse)).resolves.toEqual({
-      kind: 'known',
-      status: OK,
-    });
+  it("reports main's answer", async () => {
+    const { views } = watch(() => Promise.resolve(OK));
+    await settle();
+    expect(views).toEqual([{ kind: 'known', status: OK }]);
+    await vi.advanceTimersByTimeAsync(KEY_STATUS_TIMEOUT_MS);
+    expect(views).toHaveLength(1); // no timeout after an answer
   });
 
   it('treats a broken answer or an error as no key, so the gate shows', async () => {
     const missing = { kind: 'known', status: { state: 'missing' } };
-    await expect(askKeyStatus(() => Promise.resolve({ ...OK, key: 'x' }), parse)).resolves.toEqual(
-      missing,
-    );
-    await expect(askKeyStatus(() => Promise.reject(new Error('ipc')), parse)).resolves.toEqual(
-      missing,
-    );
+    const broken = watch(() => Promise.resolve({ ...OK, key: 'x' }));
+    const failed = watch(() => Promise.reject(new Error('ipc')));
+    await settle();
+    expect(broken.views).toEqual([missing]);
+    expect(failed.views).toEqual([missing]);
   });
 
-  it('falls back to the gate if main never answers, instead of a blank window', async () => {
-    vi.useFakeTimers();
-    const view = askKeyStatus(() => new Promise(() => undefined), parse);
+  it('shows the gate if main has not answered in time, instead of a blank window', async () => {
+    const { views } = watch(() => new Promise(() => undefined));
     await vi.advanceTimersByTimeAsync(KEY_STATUS_TIMEOUT_MS);
-    const settled = await view;
-    expect(settled).toEqual({ kind: 'known', status: { state: 'missing' } });
-    expect(mainArea(settled, false)).toBe('gate');
+    expect(views).toEqual([{ kind: 'timed-out' }]);
+    expect(mainArea({ kind: 'timed-out' }, false)).toBe('gate');
+    expect(mainArea({ kind: 'timed-out' }, true)).toBe('screen');
+  });
+
+  it('still takes a late answer: a valid key after the timeout lifts the gate', async () => {
+    let answer: (raw: unknown) => void = () => undefined;
+    const { views } = watch(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await vi.advanceTimersByTimeAsync(KEY_STATUS_TIMEOUT_MS);
+    answer(OK);
+    await settle();
+    expect(views).toEqual([{ kind: 'timed-out' }, { kind: 'known', status: OK }]);
+    let view: KeyView = { kind: 'loading' };
+    for (const next of views) view = takeStatusAnswer(view, next);
+    expect(mainArea(view, false)).toBe('screen');
+  });
+
+  it('reports nothing once stopped (the window went away)', async () => {
+    let answer: (raw: unknown) => void = () => undefined;
+    const { views, stop } = watch(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    stop();
+    await vi.advanceTimersByTimeAsync(KEY_STATUS_TIMEOUT_MS);
+    answer(OK);
+    await settle();
+    expect(views).toEqual([]);
+  });
+});
+
+describe('takeStatusAnswer', () => {
+  const late: KeyView = { kind: 'known', status: { state: 'missing' } };
+
+  it.each<KeyView>([{ kind: 'loading' }, { kind: 'timed-out' }])(
+    'an answer replaces %o',
+    (prev) => {
+      expect(takeStatusAnswer(prev, late)).toEqual(late);
+    },
+  );
+
+  it('a late answer never overwrites a status Settings already reported', () => {
+    const fromSettings: KeyView = { kind: 'known', status: OK };
+    expect(takeStatusAnswer(fromSettings, late)).toBe(fromSettings);
   });
 });

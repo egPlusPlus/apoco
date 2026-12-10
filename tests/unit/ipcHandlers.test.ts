@@ -25,7 +25,7 @@ function setup() {
     keys: {
       status: () => {
         calls.push('status');
-        return OK;
+        return Promise.resolve(OK);
       },
       save: (text) => {
         calls.push(`save:${String(text.length)}`);
@@ -113,7 +113,7 @@ describe('registerIpc', () => {
         health: () => Promise.resolve({ db: 'ok', schemaVersion: 2, version: '0.1.0' }),
         keys: {
           // A stray field (the key, say) must not cross IPC.
-          status: () => ({ ...OK, key: 'sk-ant-fake' }) as KeyStatus,
+          status: () => Promise.resolve({ ...OK, key: 'sk-ant-fake' } as KeyStatus),
           save: () => Promise.resolve({ ok: true, status: OK }),
           test: () => Promise.resolve({ ok: true, status: OK }),
           remove: () => Promise.resolve({ ok: true, status: { state: 'missing' } }),

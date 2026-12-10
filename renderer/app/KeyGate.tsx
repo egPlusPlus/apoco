@@ -1,13 +1,20 @@
 import { KeyStatusSchema } from '../../src/shared/ipc';
-import { askKeyStatus, type KeyView } from '../../src/shared/keyGate';
+import { watchKeyStatus, type KeyView } from '../../src/shared/keyGate';
 
-/** The key's status from main, or no-bridge outside the Mac app. Never hangs (askKeyStatus). */
-export function loadKeyView(): Promise<KeyView> {
+/**
+ * Reports the key's status from main through onView (see watchKeyStatus), or no-bridge outside
+ * the Mac app. Returns a function that stops reporting.
+ */
+export function watchKeyView(onView: (view: KeyView) => void): () => void {
   const bridge = window.apoco;
-  if (bridge === undefined) return Promise.resolve({ kind: 'no-bridge' });
-  return askKeyStatus(
+  if (bridge === undefined) {
+    onView({ kind: 'no-bridge' });
+    return () => undefined;
+  }
+  return watchKeyStatus(
     () => bridge.keyStatus(),
     (raw) => KeyStatusSchema.parse(raw),
+    onView,
   );
 }
 

@@ -6,7 +6,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { APP_ARGS_WITH_KEYRING, FAKE_KEY } from './fakeKey';
@@ -20,9 +20,8 @@ const HEALTHY = /Database ok · schema v\d+/;
 let app: ElectronApplication;
 let dataDir: string;
 
-test.beforeEach(async () => {
-  dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
-  app = await electron.launch({
+function launch() {
+  return electron.launch({
     args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,
@@ -31,6 +30,11 @@ test.beforeEach(async () => {
       APOCO_TEST_KEY_VERIFIER: 'accept',
     },
   });
+}
+
+test.beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  app = await launch();
 });
 
 test.afterEach(async () => {
@@ -118,6 +122,26 @@ test('Test connection re-checks the saved key from main', async () => {
   await win.getByRole('button', { name: 'Test connection' }).click();
   await expect(win.getByTestId('key-test-message')).toHaveText(
     'Connected. Anthropic accepted the saved key.',
+  );
+});
+
+test('a key file this Mac cannot decrypt shows the gate at the next launch', async () => {
+  const win = await app.firstWindow();
+  await saveKey(win);
+  await app.close();
+  writeFileSync(keyFile(), 'not ciphertext');
+
+  app = await launch();
+  const again = await app.firstWindow();
+  await expect(again.getByTestId('key-gate')).toBeVisible();
+  await expect(again.getByTestId('health')).toHaveCount(0);
+  const status = await again.evaluate(() =>
+    (globalThis as unknown as { apoco: { keyStatus(): Promise<unknown> } }).apoco.keyStatus(),
+  );
+  expect(status).toEqual({ state: 'invalid', last4: FAKE_KEY.last4 });
+  await go(again, 'Settings');
+  await expect(again.getByTestId('key-status')).toHaveText(
+    `The saved key isn’t working · ending in ${FAKE_KEY.last4}`,
   );
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */
