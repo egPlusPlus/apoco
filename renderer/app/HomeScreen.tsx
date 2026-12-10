@@ -198,15 +198,17 @@ function OpenQuestions({ onOpen }: { onOpen: (session: SessionView) => void }) {
 }
 
 export function HomeScreen({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const [session, setSession] = useState<SessionView | undefined>();
+  // asked: opened by asking just now, so the tutor's first reply starts on open.
+  const [open, setOpen] = useState<{ session: SessionView; asked: boolean } | undefined>();
 
-  if (session !== undefined)
+  if (open !== undefined)
     return (
       <SessionScreen
-        session={session}
+        session={open.session}
+        startTurn={open.asked}
         onOpenSettings={onOpenSettings}
         onBack={() => {
-          setSession(undefined);
+          setOpen(undefined);
         }}
       />
     );
@@ -216,8 +218,17 @@ export function HomeScreen({ onOpenSettings }: { onOpenSettings: () => void }) {
       <h1>Apoco</h1>
       <p className="muted">A tutor that asks until you work it out.</p>
       <Health />
-      <AskComposer onOpen={setSession} onOpenSettings={onOpenSettings} />
-      <OpenQuestions onOpen={setSession} />
+      <AskComposer
+        onOpen={(session) => {
+          setOpen({ session, asked: true });
+        }}
+        onOpenSettings={onOpenSettings}
+      />
+      <OpenQuestions
+        onOpen={(session) => {
+          setOpen({ session, asked: false });
+        }}
+      />
     </>
   );
 }

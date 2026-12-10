@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import type { SessionBridge, sessionChannels } from './sessionIpc.js';
+import type {
+  SessionBridge,
+  TurnBridge,
+  sessionChannels,
+  turnChannels,
+  turnEvents,
+} from './sessionIpc.js';
 
 /** Every channel the window may use. main validates each payload with these schemas. */
 export const HealthReportSchema = z.object({
@@ -141,6 +147,8 @@ export const channels = {
 } as const;
 
 type Sessions = typeof sessionChannels;
+type Turns = typeof turnChannels;
+type TurnEvents = typeof turnEvents;
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
@@ -161,15 +169,29 @@ export const contract = {
     'session:draft' satisfies Sessions['draft'],
     'query:session' satisfies Sessions['get'],
     'query:questions' satisfies Sessions['questions'],
+    'session:send' satisfies Turns['send'],
+    'session:respond' satisfies Turns['respond'],
+    'session:stop' satisfies Turns['stop'],
+    'query:thread' satisfies Turns['thread'],
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ['session:draft-now' satisfies Sessions['draftNow']],
+  /**
+   * main → window events (webContents.send to the asking window only). Nothing is registered
+   * for these in main; they are listed so every name crossing IPC is in one place.
+   */
+  events: [
+    'turn:delta' satisfies TurnEvents['delta'],
+    'turn:done' satisfies TurnEvents['done'],
+    'turn:error' satisfies TurnEvents['error'],
+  ],
 } as const;
 export type InvokeChannel = (typeof contract.invoke)[number];
 export type SyncChannel = (typeof contract.sync)[number];
+export type EventChannel = (typeof contract.events)[number];
 
 /** The API the preload script exposes as window.apoco. */
-export interface ApocoBridge extends SessionBridge {
+export interface ApocoBridge extends SessionBridge, TurnBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */
