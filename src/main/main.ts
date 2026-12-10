@@ -12,6 +12,7 @@ import {
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
+import { AttachmentStore } from './attachments/attachmentStore.js';
 import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { ClientHolder } from './claude/clientHolder.js';
 import { seedPrompts } from './claude/promptVersions.js';
@@ -177,8 +178,10 @@ function wireIpc(c: Core): void {
     (generation) => keyIpc.rejected(generation),
   );
   const drafts = new DraftRevisions();
+  const attachments = new AttachmentStore(c.db, dataDir(c.env));
   turns = new TurnRunner({
     db: c.db,
+    attachments,
     tracer: c.telemetry.tracer,
     client: () => claude.get(),
     rejectedCurrentKey: (client) => claude.rejection(client),
@@ -212,6 +215,7 @@ function wireIpc(c: Core): void {
     listen: { listener },
     notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
     usage: { db: c.db, tracer: c.telemetry.tracer },
+    attachments: { store: attachments, tracer: c.telemetry.tracer },
     agents: { db: c.db, tracer: c.telemetry.tracer },
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.

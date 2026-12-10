@@ -23,6 +23,7 @@ import {
   visibleMessages,
   type ThreadAction,
 } from '../../src/shared/thread';
+import { AttachmentImage, PendingAttachment, useAttachment } from './Attachments';
 import { MicButton } from './MicButton';
 import { TutorMarkdown } from './tutorMarkdown';
 
@@ -105,8 +106,8 @@ interface ComposerProps {
   onOpenSettings: () => void;
   /** A reply is streaming: Enter keeps the text and sends nothing (one turn at a time). */
   busy: boolean;
-  /** Sends the text; true when it was stored, so the composer can clear. */
-  onSend: (text: string) => Promise<boolean>;
+  /** Sends the text and its image; true when it was stored, so the composer can clear. */
+  onSend: (text: string, attachmentId: string | null) => Promise<boolean>;
   onStop: (() => void) | undefined;
   /**
    * The composer hands over how to put a message a 401 took back into the box. It is called
@@ -141,29 +142,52 @@ function ReplyComposer({
   }, []);
   const { schedule, flush, take } = useDraftSaver(session.id, rev, onResult);
   const note = lengthNote(state.text.length);
+  const image = useAttachment(session.id);
+  const restoreImage = image.restore;
 
   useEffect(() => {
     onRestorer((unsent) => {
       // Whatever was waiting to be saved is in the merged text, saved against the new revision.
       take();
       schedule(dispatch({ type: 'restored', unsent }).text);
+      if (unsent.attachmentId !== undefined) restoreImage(unsent.attachmentId);
     });
     return () => {
       onRestorer(undefined);
     };
-  }, [onRestorer, take, schedule, dispatch]);
+  }, [onRestorer, take, schedule, dispatch, restoreImage]);
 
   async function send(value: string) {
     // main clears the stored draft with the send; a pending save must not write it back.
     take();
     dispatch({ type: 'sending', value });
-    const sent = await onSend(value);
+    // An image pasted just before Enter is still being added: it goes with this message.
+    const attachmentId = await image.settled();
+    const sent = await onSend(value, attachmentId);
+    if (sent) image.clearIf(attachmentId);
     const next = dispatch({ type: 'sendDone', sent });
     if (!sent) schedule(next.text);
   }
 
   return (
-    <div className="composer">
+    <div
+      className="composer"
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        image.attach(e.dataTransfer.files);
+      }}
+    >
+      {image.attachmentId !== null && (
+        <PendingAttachment id={image.attachmentId} onRemove={image.clear} />
+      )}
+      {image.adding && (
+        <p className="muted small" data-testid="attachment-adding">
+          Adding image…
+        </p>
+      )}
       <label htmlFor="reply" className="visually-hidden">
         Reply in your own words
       </label>
@@ -188,6 +212,11 @@ function ReplyComposer({
             void send(e.currentTarget.value);
         }}
         onBlur={flush}
+        onPaste={(e) => {
+          if (e.clipboardData.files.length === 0) return;
+          e.preventDefault();
+          image.attach(e.clipboardData.files);
+        }}
       />
       <div className="composer-foot">
         <p id="reply-hint" className="muted small hint">
@@ -203,6 +232,11 @@ function ReplyComposer({
       {note !== undefined && (
         <p className="muted small count" data-testid="reply-count">
           {note}
+        </p>
+      )}
+      {image.problem !== null && (
+        <p role="alert" data-testid="attachment-problem">
+          {image.problem}
         </p>
       )}
       {failed && <p role="alert">{DRAFT_NOT_SAVED}</p>}
@@ -278,12 +312,13 @@ function useThread(
   }, [startTurn, respond]);
 
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, attachmentId: string | null): Promise<boolean> => {
       const bridge = window.apoco;
       if (bridge === undefined) return false;
+      const image = attachmentId === null ? {} : { attachmentId };
       try {
         const r = SessionSendResultSchema.parse(
-          await bridge.sendMessage({ sessionId, text, via: 'typed' }),
+          await bridge.sendMessage({ sessionId, text, via: 'typed', ...image }),
         );
         if (!r.ok) {
           dispatch({ type: 'refused', error: r.error });
@@ -347,7 +382,10 @@ export function SessionScreen({
                 <TutorMarkdown text={m.text} id={m.id} />
               </div>
             ) : (
-              <p className="message-text">{m.text}</p>
+              <>
+                {m.attachmentId !== undefined && <AttachmentImage id={m.attachmentId} />}
+                <p className="message-text">{m.text}</p>
+              </>
             )}
             {m.interrupted && (
               <p className="muted small" data-testid="interrupted">

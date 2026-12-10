@@ -14,6 +14,7 @@ import {
   type KeyStatus,
   type KeyTestResult,
 } from '../shared/ipc.js';
+import { registerAttachmentIpc, type AttachmentIpcDeps } from './attachments/attachmentIpc.js';
 import { registerAgentsIpc, type AgentsIpcDeps } from './claude/agentsIpc.js';
 import { guarded, type IpcLike, type IpcListener, type IpcSyncListener } from './ipcGuard.js';
 import type { Registered } from './ipcSurface.js';
@@ -39,6 +40,7 @@ export interface IpcDeps {
   readonly notes: NotesIpcDeps;
   readonly turns: TurnIpcDeps['turns'];
   readonly usage: UsageIpcDeps;
+  readonly attachments: AttachmentIpcDeps;
   readonly agents: AgentsIpcDeps;
 }
 
@@ -96,6 +98,7 @@ export function registerIpc(target: IpcLike, deps: IpcDeps): Registered {
   registerNotesIpc(ipc, deps.notes);
   registerTurnIpc(ipc, { ...deps.sessions, turns: deps.turns });
   registerUsageIpc(ipc, deps.usage);
+  registerAttachmentIpc(ipc, deps.attachments);
   registerAgentsIpc(ipc, deps.agents);
   return { invoke, sync };
 }
