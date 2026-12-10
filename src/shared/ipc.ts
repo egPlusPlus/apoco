@@ -149,6 +149,14 @@ export const channels = {
   keyRemove: 'key:remove',
 } as const;
 
+/**
+ * main → window key events. status carries a KeyStatus, sent to every app window when it
+ * changes without the window asking: a 401 mid-session made the key invalid (key-04).
+ */
+export const keyEvents = {
+  status: 'key:changed',
+} as const;
+
 type Sessions = typeof sessionChannels;
 type Notes = typeof notesChannels;
 type Turns = typeof turnChannels;
@@ -194,6 +202,7 @@ export const contract = {
    * for these in main; they are listed so every name crossing IPC is in one place.
    */
   events: [
+    keyEvents.status,
     'turn:delta' satisfies TurnEvents['delta'],
     'turn:done' satisfies TurnEvents['done'],
     'turn:error' satisfies TurnEvents['error'],
@@ -217,4 +226,6 @@ export interface ApocoBridge
   testKey(): Promise<KeyTestResult>;
   /** Deletes the saved key. The window confirms with the learner first. */
   removeKey(): Promise<KeyRemoveResult>;
+  /** Calls listener with each key status main pushes, unparsed; returns unsubscribe. */
+  onKeyStatus(listener: (status: unknown) => void): () => void;
 }

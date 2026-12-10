@@ -65,3 +65,37 @@ export function watchKeyStatus(
 export function takeStatusAnswer(prev: KeyView, next: KeyView): KeyView {
   return prev.kind === 'loading' || prev.kind === 'timed-out' ? next : prev;
 }
+
+/**
+ * Reports each key status main pushes without being asked (a 401 mid-session made the key
+ * invalid: key-04), so the gate shows without a reload. A push that doesn't parse is dropped:
+ * the window keeps what it had. Returns a function that stops reporting.
+ */
+export function watchKeyPushes(
+  subscribe: (listener: (raw: unknown) => void) => () => void,
+  parse: (raw: unknown) => KeyStatus,
+  onView: (view: KeyView) => void,
+): () => void {
+  let live = true;
+  const unsubscribe = subscribe((raw) => {
+    let status: KeyStatus;
+    try {
+      status = parse(raw);
+    } catch {
+      return;
+    }
+    if (live) onView({ kind: 'known', status });
+  });
+  return () => {
+    live = false;
+    unsubscribe();
+  };
+}
+
+/**
+ * The view after main pushes a status. Unlike a launch answer (takeStatusAnswer), a push always
+ * wins: main sends it when the status changes, so it is newer than anything the window holds.
+ */
+export function takePushedStatus(_prev: KeyView, pushed: KeyView): KeyView {
+  return pushed;
+}
