@@ -30,6 +30,7 @@ test.afterEach(async () => {
 
 async function launch(dataDir: string): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: ['-r', REAL_KEYRING, '.'],
     env: {
       ...process.env,

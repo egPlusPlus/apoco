@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Runs the Playwright e2e suite inside a Linux container, so no Electron window opens on this Mac.
+#   scripts/e2e-linux [playwright test args...]   e.g. scripts/e2e-linux tests/e2e/chat.spec.ts -g "x"
+# Mirrors CI's e2e job: xvfb, a D-Bus session with an unlocked gnome-keyring, APOCO_ENV=ci and the
+# fake transports. Exits with Playwright's code; test-results/ (and playwright-report/ if made) are
+# copied back here. The host's node_modules, dist and renderer output are never read or written:
+# the source is streamed in as a tar of the files git tracks or would track (so .gitignore'd files,
+# .env included, never enter), and the build happens inside.
+#
+# Linux node_modules live in a named volume keyed to package-lock.json and the image, installed once
+# (with network) and mounted read-only for the test run, which has no network at all.
+#
+# Sandbox: Electron's sandbox stays on (every launch passes chromiumSandbox: true; lint enforces it),
+# as a non-root user, through user namespaces. Docker's default seccomp profile refuses clone and
+# unshare with namespace flags, so ops/e2e/seccomp.json is Docker 20.10.23's default profile plus
+# two rules: clone/unshare may create a namespace when CLONE_NEWUSER or CLONE_NEWPID is set (the
+# kernel still allows a PID namespace only inside a user namespace the caller owns). No
+# --privileged, no added capabilities, no --no-sandbox.
+#
+# Old dependency volumes stay after package-lock.json or ops/e2e changes; to clear them:
+#   docker volume ls -q -f name=apoco-e2e-nm- | xargs docker volume rm
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+
+docker info >/dev/null 2>&1 || { echo "e2e-linux: Docker isn't running" >&2; exit 1; }
+
+IMAGE=apoco-e2e
+docker build -q -t "$IMAGE" ops/e2e >/dev/null
+IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$IMAGE")
+KEY=$({ cat package-lock.json; echo "$IMAGE_ID"; } | shasum -a 256 | cut -c1-16)
+VOLUME="apoco-e2e-nm-$KEY"
+
+# Unique per run, so several worktrees can run at once.
+NAME="apoco-e2e-$(basename "$ROOT" | tr -c 'a-zA-Z0-9_.-\n' '-')-$$-$RANDOM"
+OUT=$(mktemp -d)
+cleanup() {
+  docker rm -f "$NAME-install" "$NAME" >/dev/null 2>&1 || true
+  rm -rf "$OUT"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# No host environment passes through: only what is named here.
+RUN=(docker run -i --rm --init --shm-size=1g --security-opt "seccomp=$ROOT/ops/e2e/seccomp.json")
+
+# Dependencies: npm ci once per lockfile, under a lock inside the volume.
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - package.json package-lock.json |
+  "${RUN[@]}" --name "$NAME-install" -v "$VOLUME:/work/node_modules" "$IMAGE" apoco-e2e-run install
+
+existing_files() {
+  git ls-files -z --cached --others --exclude-standard |
+    while IFS= read -r -d '' f; do [ -e "$f" ] && printf '%s\0' "$f"; done
+}
+
+start=$(date +%s)
+set +e
+existing_files | COPYFILE_DISABLE=1 tar --null -T - --no-xattrs --no-mac-metadata -cf - |
+  "${RUN[@]}" --name "$NAME" --network none \
+    -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" \
+    "$IMAGE" apoco-e2e-run test "$@"
+codes=("${PIPESTATUS[@]}")
+set -e
+status=${codes[2]}
+[ "${codes[1]}" = 0 ] || { echo "e2e-linux: packing the source failed" >&2; status=1; }
+
+for dir in test-results playwright-report; do
+  if [ -d "$OUT/$dir" ]; then
+    rm -rf "${ROOT:?}/$dir"
+    cp -R "$OUT/$dir" "$ROOT/$dir"
+  fi
+done
+echo "e2e-linux: exit $status in $(($(date +%s) - start))s (results: test-results/)"
+exit "$status"

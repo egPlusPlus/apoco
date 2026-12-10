@@ -61,6 +61,7 @@ test.afterEach(async () => {
 
 async function launch(dataDir: string, whisper: 'fake' | 'none' = 'fake') {
   const app = await electron.launch({
+    chromiumSandbox: true,
     // Chromium's fake capture device, so getUserMedia works without a real mic or a prompt.
     args: ['--use-fake-device-for-media-stream', ...APP_ARGS_WITH_KEYRING],
     env: {

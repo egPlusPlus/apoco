@@ -34,6 +34,7 @@ function tutorRuns(dataDir: string): { version: number; text: string }[] {
 test('Builder mode edits the tutor prompt as a new version, and the next turn records it', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-agents-e2e-'));
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,
@@ -84,6 +85,7 @@ test('Builder mode edits the tutor prompt as a new version, and the next turn re
 test('a save that conflicts with another window keeps your text and saves on top', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-agents-e2e-'));
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,
@@ -145,6 +147,7 @@ test('a save that conflicts with another window keeps your text and saves on top
 test('main refuses prompt saves while Builder mode is off, and takes them once it is on', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-agents-e2e-'));
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,

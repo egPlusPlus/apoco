@@ -10,6 +10,7 @@ test('the Chromium profile lives inside APOCO_DATA_DIR', async () => {
   const home = mkdtempSync(join(tmpdir(), 'apoco-home-'));
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: ['.'],
     env: { ...process.env, HOME: home, APOCO_DATA_DIR: dataDir, APOCO_ENV: 'ci' },
   });

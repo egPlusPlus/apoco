@@ -22,6 +22,7 @@ let dataDir: string;
 
 function launch() {
   return electron.launch({
+    chromiumSandbox: true,
     args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,

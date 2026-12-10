@@ -154,6 +154,20 @@ const NOTES_OPENER = [
   'tests/lint-fixtures/notes-write/opener/**/*.ts',
 ];
 
+// Playwright launches Electron with --no-sandbox on Linux unless told otherwise, which would test
+// an app whose renderers run unsandboxed (main.ts calls app.enableSandbox()). In tests/e2e every
+// launch passes chromiumSandbox: true, and Playwright's electron is reached only as
+// `electron.launch(...)`. tests/unit/e2eSandboxLint.test.ts lints samples in
+// tests/lint-fixtures/e2e-sandbox.
+const E2E_SANDBOX_MESSAGE =
+  'Launch the app with electron.launch({ chromiumSandbox: true, ... }): without it Playwright turns the sandbox off on Linux.';
+const E2E_SANDBOX_SYNTAX = [
+  "CallExpression[callee.object.name='electron'][callee.property.name='launch']:not(:has(Property[key.name='chromiumSandbox'][value.value=true]))",
+  "ImportSpecifier[imported.name='_electron'][local.name!='electron']",
+  "Identifier[name='electron']:not(ImportSpecifier > .local, MemberExpression[computed=false][property.name='launch'] > .object)",
+].map((selector) => ({ selector, message: E2E_SANDBOX_MESSAGE }));
+const E2E_FILES = ['tests/e2e/**/*.ts', 'tests/lint-fixtures/e2e-sandbox/**/*.ts'];
+
 export default tseslint.config(
   {
     ignores: [
@@ -203,9 +217,21 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**', 'tests/e2e/**'],
+    files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**'],
     rules: {
       'no-restricted-syntax': ['error', NO_KEY_REVEAL, ...NO_RAW_IPC, ...NO_RAW_OUTPUT_SYNTAX],
+    },
+  },
+  {
+    files: E2E_FILES,
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        NO_KEY_REVEAL,
+        ...NO_RAW_IPC,
+        ...NO_RAW_OUTPUT_SYNTAX,
+        ...E2E_SANDBOX_SYNTAX,
+      ],
     },
   },
   {
