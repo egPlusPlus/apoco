@@ -159,9 +159,9 @@
     "id": "bug-013",
     "title": "keyRejected e2e 'draft starts with the answer' check failed once",
     "expected": "tests/e2e/keyRejected.spec.ts:65 passes every run",
-    "saw": "Failed once in a full run on the notes-02a branch (which doesn't touch that code); passed 3 of 3 on a repeat and in a full rerun",
+    "saw": "Failed once in a full run on the notes-02a branch (which doesn't touch that code); passed 3 of 3 on a repeat and in a full rerun; recurred on main pushes 44f8a37 and 3a09a2b (Linux e2e)",
     "repro": "Run the full e2e suite repeatedly (--repeat-each) under load and watch keyRejected.spec.ts:65",
-    "severity": "low",
+    "severity": "medium",
     "found_by": "grind",
     "status": "open",
     "regression_test": null,
@@ -228,9 +228,9 @@
     "repro": "Paste an image, then hold to talk and speak: the stored message has via 'voice' and an attachment_id",
     "severity": "low",
     "found_by": "review",
-    "status": "open",
-    "regression_test": null,
-    "branch": null,
-    "pr": null
+    "status": "fixed",
+    "regression_test": "tests/e2e/holdToTalk.spec.ts: a spoken reply leaves a pasted image in the composer for the next typed send",
+    "branch": "fix/bug-018",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/23"
   }
 ]
