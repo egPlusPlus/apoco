@@ -203,10 +203,10 @@
     "behavior": "The extractor agent turns a note's passages into concepts and claims with rubrics through structured output, citing only real passages",
     "depends_on": ["notes-02a", "claude-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null,
+    "status": "merged",
+    "branch": "feat/notes-02b",
+    "verify": "npx vitest run tests/unit/extractor.test.ts tests/unit/claudeClient.test.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/20",
     "notes": "Approved defaults: local passage refs mapped to real ids; uncited claims dropped; concepts merged by normalised name, starting unverified."
   },
   {
@@ -333,10 +333,10 @@
     "behavior": "Holding the mic puts the transcript in the composer and sends it after the pause unless review-first is on",
     "depends_on": ["voice-02a", "chat-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/voice-02b",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/21",
     "notes": "Approved: a media permission handler for audio only, on app pages only; a separate Hold to talk control."
   },
   {
