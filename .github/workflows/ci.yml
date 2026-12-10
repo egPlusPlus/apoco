@@ -3,19 +3,24 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # Weekly macOS e2e run (Mondays 06:00 UTC), so the Mac build is exercised even in quiet weeks.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Required jobs run on ubuntu-latest: hosted macOS runners are often unavailable, and a PR whose
+  # check never starts can't be merged (bug-002).
   check:
-    # Apoco is a Mac app; the e2e smoke test launches it, so CI runs on macOS.
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -24,18 +29,70 @@ jobs:
         run: scripts/check
       - name: Build
         run: npm run build
-      - name: E2E smoke
-        run: npx playwright test
-        env:
-          APOCO_ENV: ci
       - name: Trace check
         run: scripts/check-trace
         env:
           APOCO_ENV: ci
+
+  e2e:
+    # The Electron app, launched by Playwright under a virtual display.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install display and keyring
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb dbus-x11 gnome-keyring libsecret-1-0
+      - name: Allow Chromium's sandbox
+        # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor, which Electron's
+        # sandbox needs. Lift the runner's restriction; the app keeps its sandbox on.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: E2E
+        # The key tests save through real safeStorage. The app refuses Linux's 'basic_text' backend
+        # (a hard-coded password), so run inside a D-Bus session with an unlocked gnome-keyring
+        # (throwaway password), and say the desktop is GNOME so Chromium picks libsecret. The key
+        # spec also drops the --password-store=basic switch Playwright adds (real-keyring.cjs).
+        run: |
+          dbus-run-session -- bash -euo pipefail -c '
+            eval "$(printf "ci-throwaway" | gnome-keyring-daemon --unlock --components=secrets | sed "s/^/export /")"
+            xvfb-run --auto-servernum -- npx playwright test
+          '
+        env:
+          APOCO_ENV: ci
+          XDG_CURRENT_DESKTOP: GNOME
+
+  e2e-macos:
+    # The shipping platform. Not run on PRs, so a macOS runner shortage never blocks one; it runs
+    # on every push to main, weekly, and on demand, and a failure shows on main's commit.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: E2E
+        run: npx playwright test
+        env:
+          APOCO_ENV: ci
+
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: gitleaks/gitleaks-action@v2
