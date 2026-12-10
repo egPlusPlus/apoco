@@ -172,8 +172,8 @@ describe('schema on launch', () => {
       .object({ attributes: z.string() })
       .parse(core.db.prepare("SELECT attributes FROM spans WHERE name = 'app.boot'").get());
     expect(JSON.parse(row.attributes)).toMatchObject({
-      'db.schema_version': 3,
-      'db.migrations_applied': 3,
+      'db.schema_version': 4,
+      'db.migrations_applied': 4,
     });
   });
 

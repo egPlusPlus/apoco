@@ -328,6 +328,57 @@ export const migrations: readonly Migration[] = [
   },
   {
     id: 3,
+    name: 'progress views',
+    // architecture/index.html "From evidence to progress", with two fixes the tests prove:
+    // unverified target concepts block done, and a problem with no target concepts isn't done.
+    sql: `
+      CREATE VIEW claim_state AS
+      SELECT c.id AS claim_id, c.concept_id,
+        EXISTS (SELECT 1 FROM evidence e WHERE e.claim_id = c.id
+                AND e.result = 'solid' AND e.hinted = 0)            AS solid,
+        (SELECT e.result FROM evidence e WHERE e.claim_id = c.id
+         ORDER BY e.created_at DESC LIMIT 1)                        AS last_result,
+        (SELECT MAX(e.created_at) FROM evidence e WHERE e.claim_id = c.id) AS last_seen
+      FROM claims c WHERE c.status = 'active';
+
+      -- One row per concept (unverified ones are 0), so problem_done can't skip a target
+      -- concept by failing to join it.
+      CREATE VIEW concept_ringed AS
+      SELECT k.id AS concept_id,
+        (k.status = 'verified' AND COUNT(cs.claim_id) > 0
+         AND COALESCE(MIN(cs.solid), 0) = 1)                      AS ringed
+      FROM concepts k LEFT JOIN claim_state cs ON cs.concept_id = k.id
+      GROUP BY k.id, k.status;
+
+      -- Done needs at least one target concept: a problem whose cases aren't written yet
+      -- (or have no targets) is not vacuously done.
+      CREATE VIEW problem_done AS
+      SELECT p.id AS problem_id,
+        (EXISTS (SELECT 1 FROM cases x
+                 JOIN case_concepts cc ON cc.case_id = x.id AND cc.role = 'target'
+                 WHERE x.problem_id = p.id)
+         AND NOT EXISTS (SELECT 1 FROM cases x
+                    JOIN case_concepts cc ON cc.case_id = x.id AND cc.role = 'target'
+                    JOIN concept_ringed r ON r.concept_id = cc.concept_id
+                    WHERE x.problem_id = p.id AND r.ringed = 0))    AS done
+      FROM problems p;
+
+      CREATE VIEW problem_state AS
+      SELECT p.id AS problem_id,
+        CASE
+          WHEN d.done THEN 'done'
+          WHEN EXISTS (SELECT 1 FROM problem_prereqs q
+                       JOIN problem_done pd ON pd.problem_id = q.requires_id
+                       WHERE q.problem_id = p.id AND pd.done = 0)   THEN 'locked'
+          WHEN EXISTS (SELECT 1 FROM sessions s JOIN cases x ON x.id = s.case_id
+                       WHERE x.problem_id = p.id)                   THEN 'current'
+          ELSE 'ready'
+        END AS state
+      FROM problems p JOIN problem_done d ON d.problem_id = p.id;
+    `,
+  },
+  {
+    id: 4,
     name: 'agent_runs stop_reason matches the SDK',
     // @anthropic-ai/sdk 1.19.0's BetaStopReason adds 'compaction' and
     // 'model_context_window_exceeded' to migration 2's list; a call that ended with one must

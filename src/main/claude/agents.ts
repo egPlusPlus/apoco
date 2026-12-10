@@ -35,7 +35,7 @@ export function effortFor(agent: AgentName): Effort {
 
 /**
  * Every stop_reason the installed SDK can return; agent_runs.stop_reason accepts exactly
- * these (migration 3). If an SDK upgrade adds one, the type check below fails, so the
+ * these (migration 4). If an SDK upgrade adds one, the type check below fails, so the
  * CHECK constraint gets widened before a call can fail to record its row.
  */
 export const STOP_REASONS = [

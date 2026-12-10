@@ -11,5 +11,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-002",
+    "title": "CI check job often never starts (macOS runner capacity)",
+    "expected": "Every PR gets a check result within minutes",
+    "saw": "check job cancelled after 15 min: 'The job was not acquired by Runner of type hosted even after multiple attempts' (PRs 1 and 3, three times)",
+    "repro": "Open a PR; check job targets macos-latest (arm64)",
+    "severity": "high",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
