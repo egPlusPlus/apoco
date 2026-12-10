@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { SessionBridge } from './sessionIpc.js';
+import type { SessionBridge, sessionChannels } from './sessionIpc.js';
 
 /** Every channel the window may use. main validates each payload with these schemas. */
 export const HealthReportSchema = z.object({
@@ -42,11 +42,74 @@ export const KeySetResultSchema = z.discriminatedUnion('ok', [
 ]);
 export type KeySetResult = z.infer<typeof KeySetResultSchema>;
 
+/** key:test and key:remove carry nothing; anything else is refused. */
+export const NoPayloadSchema = z.undefined();
+
+/** Why a test of the saved key did not pass. 'rejected' and 'unreadable' make the state invalid. */
+export const KeyTestErrorSchema = z.enum([
+  'missing', // no key is saved; Anthropic was not asked
+  'unreadable', // the saved key could not be decrypted on this Mac (now invalid); Anthropic was not asked
+  'encryption-unavailable', // the OS can't decrypt right now (locked Keychain, say); tried again later
+  'rejected', // Anthropic answered 401: the key is now invalid
+  'unreachable', // no answer from Anthropic
+  'failed', // Anthropic answered with some other error
+]);
+export type KeyTestError = z.infer<typeof KeyTestErrorSchema>;
+
+/** Every result carries the status after the test, so the window can show or drop the gate. */
+export const KeyTestResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), status: KeyStatusSchema }),
+  z.strictObject({ ok: z.literal(false), error: KeyTestErrorSchema, status: KeyStatusSchema }),
+]);
+export type KeyTestResult = z.infer<typeof KeyTestResultSchema>;
+
+/**
+ * A removal either worked (missing) or failed with the status as it now stands: still ok if
+ * nothing was deleted, missing if the file went but the database didn't follow.
+ */
+export const KeyRemoveResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), status: z.strictObject({ state: z.literal('missing') }) }),
+  z.strictObject({
+    ok: z.literal(false),
+    error: z.literal('storage-failed'),
+    status: KeyStatusSchema,
+  }),
+]);
+export type KeyRemoveResult = z.infer<typeof KeyRemoveResultSchema>;
+
 export const channels = {
   health: 'app:health',
   keyStatus: 'key:status',
   keySet: 'key:set',
+  keyTest: 'key:test',
+  keyRemove: 'key:remove',
 } as const;
+
+type Sessions = typeof sessionChannels;
+
+/**
+ * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
+ * these, and main's runtime check refuses to run with anything else. Session names are typed
+ * literals because Turbopack can't resolve a './x.js' value import between shared files.
+ */
+export const contract = {
+  /** ipcRenderer.invoke channels: ipcMain.handle. */
+  invoke: [
+    channels.health,
+    channels.keyStatus,
+    channels.keySet,
+    channels.keyTest,
+    channels.keyRemove,
+    'session:create' satisfies Sessions['create'],
+    'session:draft' satisfies Sessions['draft'],
+    'query:session' satisfies Sessions['get'],
+    'query:questions' satisfies Sessions['questions'],
+  ],
+  /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
+  sync: ['session:draft-now' satisfies Sessions['draftNow']],
+} as const;
+export type InvokeChannel = (typeof contract.invoke)[number];
+export type SyncChannel = (typeof contract.sync)[number];
 
 /** The API the preload script exposes as window.apoco. */
 export interface ApocoBridge extends SessionBridge {
@@ -54,4 +117,8 @@ export interface ApocoBridge extends SessionBridge {
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */
   setKey(key: string): Promise<KeySetResult>;
+  /** Asks Anthropic, from main, whether the saved key still works. */
+  testKey(): Promise<KeyTestResult>;
+  /** Deletes the saved key. The window confirms with the learner first. */
+  removeKey(): Promise<KeyRemoveResult>;
 }
