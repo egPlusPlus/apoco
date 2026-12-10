@@ -1,4 +1,13 @@
-import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  net,
+  protocol,
+  safeStorage,
+  session,
+  shell,
+  webContents,
+} from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
@@ -6,6 +15,7 @@ import { boot, openLog, type Core } from './boot.js';
 import { ClientHolder } from './claude/clientHolder.js';
 import { selectClaudeTransport } from './claude/selectTransport.js';
 import { checkHealth } from './health.js';
+import { appWindowsSink } from './ipcEvents.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
@@ -122,6 +132,8 @@ function wireIpc(c: Core): void {
     db: c.db,
     tracer: c.telemetry.tracer,
     client: () => claude.get(),
+    // A turn outlives the window that started it: its events go to every app window open now.
+    events: appWindowsSink(() => webContents.getAllWebContents()),
     log,
   });
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
@@ -187,8 +199,35 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('will-quit', () => {
-  // A reply streaming at quit is kept as interrupted if it can still be written.
-  turns?.abortAll();
-  void core?.close();
+/** How long quitting waits for streaming turns to store their partial replies. */
+const QUIT_SETTLE_MS = 2_000;
+let closing: Promise<void> | undefined;
+
+/**
+ * Stops streaming turns, waits (briefly) for each to store its partial reply, agent_runs row
+ * and span, then flushes telemetry and closes the database. Never rejects.
+ */
+async function closeDown(): Promise<void> {
+  const running = turns;
+  if (running !== undefined) {
+    running.abortAll();
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, QUIT_SETTLE_MS);
+    });
+    await Promise.race([running.settled(), timeout]).catch(() => undefined);
+    clearTimeout(timer);
+  }
+  await core?.close().catch((error: unknown) => {
+    log.error('app.close_failed', { error });
+  });
+}
+
+// The first quit is held until closeDown() is done, then quitting goes ahead.
+app.on('will-quit', (event) => {
+  if (closing !== undefined) return;
+  event.preventDefault();
+  closing = closeDown().finally(() => {
+    app.quit();
+  });
 });

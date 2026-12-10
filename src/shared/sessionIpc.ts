@@ -148,10 +148,17 @@ export type SessionSendRequest = z.input<typeof SessionSendRequestSchema>;
 export const SessionRespondRequestSchema = z.strictObject({ sessionId: UlidSchema });
 export type SessionRespondRequest = z.infer<typeof SessionRespondRequestSchema>;
 
-export const SessionStopRequestSchema = z.strictObject({ turnId: UlidSchema });
+/** Both ids: a stop for a turn that isn't this session's is refused. */
+export const SessionStopRequestSchema = z.strictObject({
+  sessionId: UlidSchema,
+  turnId: UlidSchema,
+});
 export type SessionStopRequest = z.infer<typeof SessionStopRequestSchema>;
 
-/** stopped is false when the turn had already finished, or never existed. */
+/**
+ * stopped is false when the turn had already finished (its reply is being stored), never
+ * existed, or isn't this session's. When true, the stored reply is marked interrupted.
+ */
 export const SessionStopResultSchema = z.strictObject({ stopped: z.boolean() });
 export type SessionStopResult = z.infer<typeof SessionStopResultSchema>;
 
@@ -187,7 +194,12 @@ export const SessionRespondResultSchema = z.discriminatedUnion('ok', [
 export type SessionRespondResult = z.infer<typeof SessionRespondResultSchema>;
 
 /** The turn streaming in a session now, with its text so far, so a reopened screen catches up. */
-export const ActiveTurnSchema = z.strictObject({ turnId: UlidSchema, text: z.string() });
+export const ActiveTurnSchema = z.strictObject({
+  turnId: UlidSchema,
+  text: z.string(),
+  /** How many deltas text holds: the next delta to apply has seq = deltas. */
+  deltas: z.number().int().nonnegative(),
+});
 export type ActiveTurn = z.infer<typeof ActiveTurnSchema>;
 
 /** query:thread's answer: the session's messages, oldest first, and its streaming turn. */
@@ -217,6 +229,8 @@ export type TurnErrorKind = (typeof TURN_ERROR_KINDS)[number];
 export const TurnDeltaSchema = z.strictObject({
   sessionId: UlidSchema,
   turnId: UlidSchema,
+  /** 0 for the turn's first delta, then 1, 2, …: a window that caught up skips what it has. */
+  seq: z.number().int().nonnegative(),
   text: z.string(),
 });
 export const TurnDoneSchema = z.strictObject({

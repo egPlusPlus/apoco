@@ -17,7 +17,7 @@ import { TUTOR_SYSTEM } from '../claude/agents.js';
 import type { ClaudeError } from '../claude/errors.js';
 import { promptVersion } from '../claude/promptVersions.js';
 import type { Db } from '../db/db.js';
-import type { EventSink } from '../ipcGuard.js';
+import type { EventSink } from '../ipcEvents.js';
 import type { Logger } from '../log/logger.js';
 import { inSpan } from '../telemetry/tracing.js';
 import { addTutorMessage, addUserMessage, isOpen, lastRole, tutorHistory } from './messageStore.js';
@@ -36,6 +36,8 @@ export interface TurnDeps {
   readonly tracer: Tracer;
   /** The client for the saved key, or undefined when there is no usable key. */
   client(): Promise<TutorClient | undefined>;
+  /** Where turn events go: every app window, each keeping its own session's (ipcEvents.ts). */
+  readonly events: EventSink;
   readonly log: Pick<Logger, 'error'>;
 }
 
@@ -45,13 +47,19 @@ interface Turn {
   readonly controller: AbortController;
   /** The reply so far, for a screen that reopens mid-stream. Never logged. */
   text: string;
+  /** Deltas so far; the next one sent has this seq. */
+  deltas: number;
+  /** Stop was accepted: the stored reply is marked interrupted, whatever the call returned. */
+  stopped: boolean;
+  /** The call has returned and its reply is being stored: too late to stop. */
+  settling: boolean;
 }
 
 /**
  * Runs tutor turns (architecture "A text turn"): store your message, stream the tutor's reply
- * to the asking window as it arrives, store the reply with its content_json. One turn at a
- * time per session. Stop aborts the stream and keeps the partial reply, marked interrupted.
- * Spans and logs hold ids, counts and durations, never message text.
+ * as it arrives, store the reply with its content_json. One turn at a time per session. Stop
+ * aborts the stream and keeps the partial reply, marked interrupted. Spans and logs hold ids,
+ * counts and durations, never message text.
  */
 export class TurnRunner {
   private readonly bySession = new Map<string, Turn>();
@@ -62,26 +70,25 @@ export class TurnRunner {
   /** Stores your message and starts the tutor's reply. Refuses, storing nothing, if it can't. */
   async send(
     request: Readonly<Omit<SessionSendRequest, 'text'>> & { readonly text: string },
-    sink: EventSink,
     span?: Span,
   ): Promise<SessionSendResult> {
     const client = await this.deps.client();
     // Checked after the await and before the insert, with nothing in between, so two sends
     // can't both pass.
     const refused = this.refusal(request.sessionId, client);
-    if (refused !== undefined) {
-      span?.setAttribute('turn.refused', refused);
-      return { ok: false, error: refused };
+    if (refused !== undefined || client === undefined) {
+      span?.setAttribute('turn.refused', refused ?? 'no-key');
+      return { ok: false, error: refused ?? 'no-key' };
     }
     const message = addUserMessage(this.deps.db, request.sessionId, request.text, request.via);
-    if (message === null || client === undefined) return { ok: false, error: 'closed' };
-    const turnId = this.start(request.sessionId, client, sink);
+    if (message === null) return { ok: false, error: 'closed' };
+    const turnId = this.start(request.sessionId, client);
     span?.setAttributes({ 'turn.id': turnId, 'message.id': message.id });
     return { ok: true, turnId, message };
   }
 
   /** The tutor answers the thread as it stands: the first turn of a session, or a retry. */
-  async respond(sessionId: string, sink: EventSink, span?: Span): Promise<SessionRespondResult> {
+  async respond(sessionId: string, span?: Span): Promise<SessionRespondResult> {
     const client = await this.deps.client();
     const refused =
       this.refusal(sessionId, client) ??
@@ -90,31 +97,34 @@ export class TurnRunner {
       span?.setAttribute('turn.refused', refused ?? 'no-key');
       return { ok: false, error: refused ?? 'no-key' };
     }
-    const turnId = this.start(sessionId, client, sink);
+    const turnId = this.start(sessionId, client);
     span?.setAttribute('turn.id', turnId);
     return { ok: true, turnId };
   }
 
-  /** Aborts a streaming turn. Its partial reply is stored, marked interrupted. */
-  stop(turnId: string): boolean {
-    for (const turn of this.bySession.values()) {
-      if (turn.turnId === turnId) {
-        turn.controller.abort();
-        return true;
-      }
-    }
-    return false;
+  /**
+   * Aborts this session's streaming turn. True means its reply will be stored interrupted;
+   * false when the turn isn't this session's current one or its reply is already being stored.
+   */
+  stop(sessionId: string, turnId: string): boolean {
+    const turn = this.bySession.get(sessionId);
+    if (turn?.turnId !== turnId || turn.settling) return false;
+    turn.stopped = true;
+    turn.controller.abort();
+    return true;
   }
 
-  /** Aborts every streaming turn, as when the key is removed. Partials are kept as on Stop. */
+  /** Aborts every streaming turn (the key was removed, or the app quits). Partials are kept. */
   abortAll(): void {
-    for (const turn of this.bySession.values()) turn.controller.abort();
+    for (const turn of this.bySession.values()) this.stop(turn.sessionId, turn.turnId);
   }
 
   /** The turn streaming in this session, with its text so far. */
   active(sessionId: string): ActiveTurn | null {
     const turn = this.bySession.get(sessionId);
-    return turn === undefined ? null : { turnId: turn.turnId, text: turn.text };
+    return turn === undefined
+      ? null
+      : { turnId: turn.turnId, text: turn.text, deltas: turn.deltas };
   }
 
   /** Resolves once every turn started so far has stored its outcome (tests, quitting). */
@@ -132,10 +142,18 @@ export class TurnRunner {
     return undefined;
   }
 
-  private start(sessionId: string, client: TutorClient, sink: EventSink): string {
-    const turn: Turn = { turnId: ulid(), sessionId, controller: new AbortController(), text: '' };
+  private start(sessionId: string, client: TutorClient): string {
+    const turn: Turn = {
+      turnId: ulid(),
+      sessionId,
+      controller: new AbortController(),
+      text: '',
+      deltas: 0,
+      stopped: false,
+      settling: false,
+    };
     this.bySession.set(sessionId, turn);
-    const done = this.run(turn, client, sink).finally(() => {
+    const done = this.run(turn, client).finally(() => {
       this.bySession.delete(sessionId);
       this.running.delete(done);
     });
@@ -144,7 +162,7 @@ export class TurnRunner {
   }
 
   /** Never rejects: a failure is logged by name and reported to the window as 'failed'. */
-  private async run(turn: Turn, client: TutorClient, sink: EventSink): Promise<void> {
+  private async run(turn: Turn, client: TutorClient): Promise<void> {
     const ids = { sessionId: turn.sessionId, turnId: turn.turnId };
     const started = performance.now();
     try {
@@ -152,7 +170,7 @@ export class TurnRunner {
         this.deps.tracer,
         'tutor.turn',
         async (span) => {
-          const outcome = await this.stream(turn, client, sink, span);
+          const outcome = await this.stream(turn, client, span);
           span.setAttributes({
             'turn.outcome': outcome,
             'turn.reply_chars': turn.text.length,
@@ -166,61 +184,64 @@ export class TurnRunner {
         ...ids,
         error: error instanceof Error ? error.constructor.name : 'UnknownError',
       });
-      sink.send(turnEvents.error, TurnErrorSchema.parse({ ...ids, kind: 'failed' }));
+      this.deps.events.send(turnEvents.error, TurnErrorSchema.parse({ ...ids, kind: 'failed' }));
     }
   }
 
   private async stream(
     turn: Turn,
     client: TutorClient,
-    sink: EventSink,
     span: Span,
   ): Promise<'done' | 'interrupted' | TurnErrorKind> {
-    const { db } = this.deps;
+    const { db, events } = this.deps;
     const ids = { sessionId: turn.sessionId, turnId: turn.turnId };
     const version = promptVersion(db, 'tutor', TUTOR_SYSTEM);
     const messages = tutorHistory(db, turn.sessionId);
     span.setAttributes({ 'turn.history_messages': messages.length, 'prompt.version': version });
 
-    let deltas = 0;
     const result = await client.streamText(
       { agent: 'tutor', promptVersion: version, sessionId: turn.sessionId },
       { system: TUTOR_SYSTEM, messages, signal: turn.controller.signal },
       (text) => {
+        const seq = turn.deltas;
         turn.text += text;
-        deltas += 1;
-        sink.send(turnEvents.delta, TurnDeltaSchema.parse({ ...ids, text }));
+        turn.deltas += 1;
+        events.send(turnEvents.delta, TurnDeltaSchema.parse({ ...ids, seq, text }));
       },
     );
-    span.setAttribute('turn.deltas', deltas);
+    turn.settling = true;
+    span.setAttribute('turn.deltas', turn.deltas);
 
     let message: MessageView;
     if (result.ok) {
+      // A stop that landed after the last delta but before the call returned still counts:
+      // the window was told stopped: true, so the reply is marked interrupted.
       turn.text = result.value.text;
       message = addTutorMessage(db, {
         sessionId: turn.sessionId,
         text: result.value.text,
         content: result.value.content,
-        interrupted: false,
+        interrupted: turn.stopped,
         agentRunId: result.runId,
       });
     } else if (result.error.kind === 'aborted') {
-      // Stop: keep what arrived. Its thinking (if any) has no signature yet and can't be
-      // replayed, so the partial is stored as the text it showed.
+      // Keep what arrived. Its thinking (if any) has no signature yet and can't be replayed,
+      // so the partial is stored as the text it showed, and not at all when that text is blank:
+      // the API refuses a whitespace-only text block.
       message = addTutorMessage(db, {
         sessionId: turn.sessionId,
         text: turn.text,
-        content: turn.text === '' ? null : [{ type: 'text', text: turn.text }],
+        content: turn.text.trim() === '' ? null : [{ type: 'text', text: turn.text }],
         interrupted: true,
         agentRunId: result.runId,
       });
     } else {
       const failure = turnError(result.error);
       span.setAttribute('turn.error_kind', failure.kind);
-      sink.send(turnEvents.error, TurnErrorSchema.parse({ ...ids, ...failure }));
+      events.send(turnEvents.error, TurnErrorSchema.parse({ ...ids, ...failure }));
       return failure.kind;
     }
-    sink.send(turnEvents.done, TurnDoneSchema.parse({ ...ids, message }));
+    events.send(turnEvents.done, TurnDoneSchema.parse({ ...ids, message }));
     return message.interrupted ? 'interrupted' : 'done';
   }
 }

@@ -155,7 +155,8 @@ function contentOf(row: MessageRow): BetaContentBlockParam[] {
     // The stored blocks are Claude's own, replayed as they came.
     if (parsed.success) return parsed.data as unknown as BetaContentBlockParam[];
   }
-  return row.text === '' ? [] : [{ type: 'text', text: row.text }];
+  // The API refuses an empty or whitespace-only text block.
+  return row.text.trim() === '' ? [] : [{ type: 'text', text: row.text }];
 }
 
 function safeJson(text: string): unknown {

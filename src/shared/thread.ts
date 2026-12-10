@@ -13,9 +13,18 @@ import type {
  * failed. Events can arrive before the call that started their turn answers, and the stored
  * thread can arrive after events, so every step is idempotent and order-tolerant.
  */
+export interface Streaming {
+  readonly turnId: string;
+  /** Deltas 0 … deltas-1, joined: what the screen shows. */
+  readonly text: string;
+  readonly deltas: number;
+  /** Deltas that arrived ahead of a gap (before the stored thread caught this window up). */
+  readonly pending: readonly { readonly seq: number; readonly text: string }[];
+}
+
 export interface ThreadState {
   readonly messages: readonly MessageView[];
-  readonly streaming: { readonly turnId: string; readonly text: string } | null;
+  readonly streaming: Streaming | null;
   readonly problem: string | null;
   /** Turns that have ended, so a late "started" can't bring one back. */
   readonly ended: readonly string[];
@@ -44,7 +53,25 @@ function withMessage(messages: readonly MessageView[], message: MessageView): Me
 
 function start(state: ThreadState, turnId: string): ThreadState {
   if (state.ended.includes(turnId) || state.streaming?.turnId === turnId) return state;
-  return { ...state, streaming: { turnId, text: '' }, problem: null };
+  return { ...state, streaming: fresh(turnId), problem: null };
+}
+
+function fresh(turnId: string): Streaming {
+  return { turnId, text: '', deltas: 0, pending: [] };
+}
+
+/** Applies every pending delta that now follows on, in order; drops ones already applied. */
+function drain(s: Streaming): Streaming {
+  let { text, deltas } = s;
+  let pending = s.pending.filter((p) => p.seq >= deltas);
+  for (;;) {
+    const next = pending.find((p) => p.seq === deltas);
+    if (next === undefined) break;
+    text += next.text;
+    deltas += 1;
+    pending = pending.filter((p) => p.seq >= deltas);
+  }
+  return { ...s, text, deltas, pending };
 }
 
 function end(state: ThreadState, turnId: string): Pick<ThreadState, 'streaming' | 'ended'> {
@@ -60,8 +87,15 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
       const stored = action.thread.messages;
       const later = state.messages.filter((m) => !stored.some((s) => s.id === m.id));
       const turn = action.thread.turn;
-      const streaming =
-        state.streaming ?? (turn === null || state.ended.includes(turn.turnId) ? null : turn);
+      let streaming = state.streaming;
+      if (turn !== null && !state.ended.includes(turn.turnId)) {
+        const current = streaming?.turnId === turn.turnId ? streaming : null;
+        if (current === null && streaming === null)
+          streaming = drain({ ...fresh(turn.turnId), text: turn.text, deltas: turn.deltas });
+        else if (current !== null && turn.deltas > current.deltas)
+          // The stored turn is further along: take its text, then whatever came after it.
+          streaming = drain({ ...current, text: turn.text, deltas: turn.deltas });
+      }
       return { ...state, messages: [...stored, ...later], streaming };
     }
     case 'sent':
@@ -76,10 +110,12 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
         ? state
         : { ...state, problem: startErrorText(action.error) };
     case 'delta': {
-      const { turnId, text } = action.event;
+      const { turnId, seq, text } = action.event;
       if (state.ended.includes(turnId)) return state;
-      const so = state.streaming?.turnId === turnId ? state.streaming.text : '';
-      return { ...state, streaming: { turnId, text: so + text }, problem: null };
+      const current = state.streaming?.turnId === turnId ? state.streaming : fresh(turnId);
+      if (seq < current.deltas) return state;
+      const streaming = drain({ ...current, pending: [...current.pending, { seq, text }] });
+      return { ...state, streaming, problem: null };
     }
     case 'done':
       return {

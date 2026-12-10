@@ -257,8 +257,9 @@ function useThread(sessionId: string, startTurn: boolean) {
 
   const turnId = state.streaming?.turnId;
   const stop = useCallback(() => {
-    if (turnId !== undefined) void window.apoco?.stopTurn({ turnId }).catch(() => undefined);
-  }, [turnId]);
+    if (turnId !== undefined)
+      void window.apoco?.stopTurn({ sessionId, turnId }).catch(() => undefined);
+  }, [sessionId, turnId]);
 
   return { state, send, stop, respond };
 }

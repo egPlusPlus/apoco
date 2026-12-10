@@ -9,15 +9,45 @@ export interface Seen {
 
 export type Respond = (init: RequestInit | undefined) => Response | Promise<Response>;
 
-/** A fetch that serves the queued responses in order and records each request body. */
+const Block = z.looseObject({ type: z.string(), text: z.unknown().optional() });
+const Messages = z.array(
+  z.object({ role: z.string(), content: z.union([z.string(), z.array(Block)]) }),
+);
+
+/**
+ * What the real API refuses in a request's messages that a fake would otherwise accept: an
+ * empty or whitespace-only text block, an empty content list, or two turns in a row from the
+ * same role. Undefined when the messages are fine.
+ */
+export function invalidMessages(body: Record<string, unknown>): string | undefined {
+  const parsed = Messages.safeParse(body['messages']);
+  if (!parsed.success) return 'messages: not a list of messages';
+  let previous: string | undefined;
+  for (const m of parsed.data) {
+    if (m.role === previous) return 'messages: roles must alternate';
+    previous = m.role;
+    const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
+    if (blocks.length === 0) return 'messages: empty content';
+    for (const b of blocks) {
+      if (b.type === 'text' && (typeof b.text !== 'string' || b.text.trim() === ''))
+        return 'messages: text content blocks must contain non-whitespace text';
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A fetch that serves the queued responses in order and records each request body. A request
+ * whose messages the real API would refuse gets its 400 instead, and uses up no response.
+ */
 export function fakeTransport(responses: Respond[]) {
   const seen: Seen[] = [];
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const req = new Request(input, init);
-    seen.push({
-      url: req.url,
-      body: z.record(z.string(), z.unknown()).parse(JSON.parse(await req.text())),
-    });
+    const body = z.record(z.string(), z.unknown()).parse(JSON.parse(await req.text()));
+    seen.push({ url: req.url, body });
+    const invalid = invalidMessages(body);
+    if (invalid !== undefined) return apiError(400, 'invalid_request_error')(init);
     const next = responses.shift();
     if (next === undefined) throw new Error('fake transport: no response queued');
     return next(init);

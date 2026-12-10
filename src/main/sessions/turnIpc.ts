@@ -12,7 +12,7 @@ import {
   turnChannels,
 } from '../../shared/sessionIpc.js';
 import type { Db } from '../db/db.js';
-import { guarded, guardedStreaming, type IpcLike } from '../ipcGuard.js';
+import { guarded, type IpcLike } from '../ipcGuard.js';
 import { listMessages, sessionExists } from './messageStore.js';
 import type { TurnRunner } from './turns.js';
 
@@ -24,33 +24,33 @@ export interface TurnIpcDeps {
 
 /**
  * The turn channels, each behind registerIpc's guard and in a span holding ids and sizes,
- * never text. A turn's events go to the window that started it (guardedStreaming's sink).
+ * never text. A turn's events go out through TurnRunner's sink (every app window).
  */
 export function registerTurnIpc(ipc: IpcLike, deps: TurnIpcDeps): void {
   const { db, tracer, turns } = deps;
   const trace = (span: string) => ({ tracer, span });
 
-  guardedStreaming(ipc, turnChannels.send, {
+  guarded(ipc, turnChannels.send, {
     args: z.tuple([SessionSendRequestSchema]),
     result: SessionSendResultSchema,
     trace: trace('session.send'),
-    run: async (span, sink, request) => {
+    run: async (span, request) => {
       span?.setAttributes({
         'session.id': request.sessionId,
         'message.chars': request.text.length,
         'message.via': request.via,
       });
-      return turns.send(request, sink, span);
+      return turns.send(request, span);
     },
   });
 
-  guardedStreaming(ipc, turnChannels.respond, {
+  guarded(ipc, turnChannels.respond, {
     args: z.tuple([SessionRespondRequestSchema]),
     result: SessionRespondResultSchema,
     trace: trace('session.respond'),
-    run: async (span, sink, request) => {
+    run: async (span, request) => {
       span?.setAttribute('session.id', request.sessionId);
-      return turns.respond(request.sessionId, sink, span);
+      return turns.respond(request.sessionId, span);
     },
   });
 
@@ -59,8 +59,12 @@ export function registerTurnIpc(ipc: IpcLike, deps: TurnIpcDeps): void {
     result: SessionStopResultSchema,
     trace: trace('session.stop'),
     run: (span, request) => {
-      const stopped = turns.stop(request.turnId);
-      span?.setAttributes({ 'turn.id': request.turnId, 'turn.stopped': stopped });
+      const stopped = turns.stop(request.sessionId, request.turnId);
+      span?.setAttributes({
+        'session.id': request.sessionId,
+        'turn.id': request.turnId,
+        'turn.stopped': stopped,
+      });
       return { stopped };
     },
   });
