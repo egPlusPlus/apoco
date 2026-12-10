@@ -180,6 +180,21 @@ describe('savePrompt', () => {
     expect(rows(db)).toHaveLength(2);
   });
 
+  it('counts the limit in UTF-16 code units: 16,000 emoji fit, 16,001 do not', () => {
+    const db = fresh();
+    seedPrompts(db, { tutor: V1 });
+    const emoji = '\u{1F600}'; // two UTF-16 code units, one code point
+    expect(MAX_PROMPT_UTF16).toBe(32_000);
+    expect(savePrompt(db, 'tutor', emoji.repeat(16_001), 1, { tutor: V1 })).toEqual({
+      ok: false,
+      error: 'malformed',
+    });
+    expect(savePrompt(db, 'tutor', emoji.repeat(16_000), 1, { tutor: V1 })).toEqual({
+      ok: true,
+      version: 2,
+    });
+  });
+
   it('refuses an agent with no shipped prompt', () => {
     const db = fresh();
     expect(savePrompt(db, 'grader', EDIT, 1, { tutor: V1 })).toEqual({
