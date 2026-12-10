@@ -20,6 +20,11 @@ export const MAX_PASSAGE_CHARS = 4_000;
 
 export const HEADING_SEPARATOR = ' › ';
 
+/** The most of a heading path a passage stores; a longer one is cut (never mid-pair). */
+export const MAX_HEADING_CHARS = 500;
+
+const BOM = '\uFEFF';
+
 const LINE_END = /\r\n|\r|\n/g;
 /** An ATX heading's opening: up to 3 spaces, 1–6 #, then a space or the end of the line. */
 const ATX_OPEN = /^ {0,3}(#{1,6})(?:[ \t]|$)/;
@@ -49,15 +54,11 @@ export function splitNote(
     }
   };
 
-  let lineStart = 0;
+  // Front matter is text of the first passage; no line in it is a heading or a fence.
+  let lineStart = frontMatterEnd(note);
   for (;;) {
-    LINE_END.lastIndex = lineStart;
-    const lineEnd = LINE_END.exec(note);
-    const contentEnd = lineEnd === null ? note.length : lineEnd.index;
-    const next = lineEnd === null ? note.length : lineEnd.index + lineEnd[0].length;
-    const line = note.slice(lineStart, contentEnd);
-
-    const opener = FENCE.exec(line)?.[1];
+    const { line, next, last } = lineAt(note, lineStart);
+    const opener = fenceOpener(line);
     if (fence !== undefined) {
       if (
         opener?.startsWith(fence.char) === true &&
@@ -74,18 +75,68 @@ export function splitNote(
         const level = atx[1]?.length ?? 1;
         while ((path.at(-1)?.level ?? 0) >= level) path.pop();
         path.push({ level, title: headingTitle(line.slice(atx[0].length)) });
-        heading = path
-          .map((h) => h.title)
-          .filter((t) => t !== '')
-          .join(HEADING_SEPARATOR);
+        heading = cap(
+          path
+            .map((h) => h.title)
+            .filter((t) => t !== '')
+            .join(HEADING_SEPARATOR),
+          MAX_HEADING_CHARS,
+        );
         bodyStart = next;
       }
     }
-    if (lineEnd === null) break;
+    if (last) break;
     lineStart = next;
   }
   emit(bodyStart, note.length);
   return passages;
+}
+
+/**
+ * The line starting at `start`, without its line end (or, for the first line, a byte order
+ * mark); `next` is where the following line starts, and `last` says there is none.
+ */
+function lineAt(note: string, start: number): { line: string; next: number; last: boolean } {
+  LINE_END.lastIndex = start;
+  const end = LINE_END.exec(note);
+  const from = start === 0 && note.startsWith(BOM) ? 1 : start;
+  if (end === null) return { line: note.slice(from), next: note.length, last: true };
+  return { line: note.slice(from, end.index), next: end.index + end[0].length, last: false };
+}
+
+/**
+ * Where the text after YAML front matter starts: a first line of `---`, up to a line of `---`
+ * or `...`. 0 when the note doesn't open with closed front matter.
+ */
+function frontMatterEnd(note: string): number {
+  let { line, next, last } = lineAt(note, 0);
+  if (line.trimEnd() !== '---') return 0;
+  while (!last) {
+    ({ line, next, last } = lineAt(note, next));
+    const trimmed = line.trimEnd();
+    if (trimmed === '---' || trimmed === '...') return next;
+  }
+  return 0;
+}
+
+/**
+ * The run of backticks or tildes opening a fence on this line, or undefined. A backtick
+ * fence's info string can't hold a backtick (CommonMark), so ```inline``` is not a fence.
+ */
+function fenceOpener(line: string): string | undefined {
+  const match = FENCE.exec(line);
+  const run = match?.[1];
+  if (match === null || run === undefined) return undefined;
+  if (run.startsWith('`') && line.slice(match[0].length).includes('`')) return undefined;
+  return run;
+}
+
+/** text cut to at most max code units, stepping back rather than splitting a surrogate pair. */
+function cap(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = max;
+  if (isHigh(text.charCodeAt(end - 1)) && isLow(text.charCodeAt(end))) end -= 1;
+  return text.slice(0, end);
 }
 
 /**

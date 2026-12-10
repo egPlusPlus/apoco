@@ -257,6 +257,15 @@ describe('searchPassages', () => {
     expect(hitIds(db, 'lru*')).toEqual(['01J0000000000000000A000002']);
   });
 
+  it('orders equal matches by source, then by place in the source', () => {
+    const db = fresh();
+    const same = '# Same\nIdentical words here\n# Same\nIdentical words here';
+    // OTHER is written first, so index order alone would list it first.
+    const other = replaceSourcePassages(db, OTHER, splitNote(same), { newId: ids('B'), now: T });
+    const mine = replaceSourcePassages(db, SOURCE, splitNote(same), { newId: ids('A'), now: T });
+    expect(hitIds(db, 'identical')).toEqual([...mine.ids, ...other.ids]);
+  });
+
   it('gives nothing for a query with no words', () => {
     const db = seeded();
     expect(searchPassages(db, '')).toEqual([]);
@@ -279,6 +288,7 @@ describe('ftsQuery', () => {
     expect(ftsQuery('heading:x "y" NEAR(z)')).toBe('"heading x" "y" "NEAR z"');
     expect(ftsQuery('naïve 東京')).toBe('"naïve" "東京"');
     expect(ftsQuery(' *() "" ')).toBeUndefined();
+    expect(ftsQuery('a * -- b')).toBe('"a" "b"');
   });
 
   it('keeps at most 32 words', () => {

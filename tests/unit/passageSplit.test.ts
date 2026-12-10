@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_HEADING_CHARS,
   MAX_PASSAGE_CHARS,
   splitNote,
   type NotePassage,
@@ -96,7 +97,8 @@ describe('splitNote', () => {
     const started = performance.now();
     const [p] = splitNote(note);
     expect(performance.now() - started).toBeLessThan(1_000);
-    expect(p?.heading).toBe(`a${spaces}b${spaces}#x`);
+    // Compared as a boolean: a failing diff of 800K characters would hang the reporter.
+    expect(p?.heading === `a${spaces}`.slice(0, MAX_HEADING_CHARS)).toBe(true);
   });
 
   it('does not read a heading inside a fenced code block', () => {
@@ -104,6 +106,106 @@ describe('splitNote', () => {
     expect(view(splitNote(note))).toEqual([
       ['A', '```sh\n# not a heading\n```\nafter\n~~~~\n## nor this\n~~~~'],
       ['A › B', 'b'],
+    ]);
+  });
+
+  it('closes a fence only with a bare run of the same character, at least as long', () => {
+    // Shorter closer, other character, closer with an info string: none of them close.
+    for (const inner of ['```', '~~~~', '````js']) {
+      const note = `# A\n\`\`\`\`\n${inner}\n# no\n\`\`\`\`\n## B\nb`;
+      expect(view(splitNote(note)), inner).toEqual([
+        ['A', `\`\`\`\`\n${inner}\n# no\n\`\`\`\``],
+        ['A › B', 'b'],
+      ]);
+    }
+    expect(view(splitNote('# A\n~~~\n# no\n~~~~~\n## B\nb'))).toEqual([
+      ['A', '~~~\n# no\n~~~~~'],
+      ['A › B', 'b'],
+    ]);
+  });
+
+  it('opens a fence with up to 3 spaces of indent, not 4', () => {
+    expect(view(splitNote('# A\n   ```\n# no\n```\n## B\nb'))).toEqual([
+      ['A', '```\n# no\n```'],
+      ['A › B', 'b'],
+    ]);
+    expect(view(splitNote('# A\n    ```\n## B\nb'))).toEqual([
+      ['A', '```'],
+      ['A › B', 'b'],
+    ]);
+  });
+
+  it('does not open a fence on inline code: a backtick fence’s info string has no backtick', () => {
+    expect(view(splitNote('# A\n```inline``` code\n## B\nb\n~~~ a`b\n# no\n~~~\n## C\nc'))).toEqual(
+      [
+        ['A', '```inline``` code'],
+        ['A › B', 'b\n~~~ a`b\n# no\n~~~'],
+        ['A › C', 'c'],
+      ],
+    );
+  });
+
+  it('reads the first heading after a byte order mark, with offsets into the original', () => {
+    const note = '﻿# Title\nbody\n## Sub\nx';
+    const ps = splitNote(note);
+    expect(view(ps)).toEqual([
+      ['Title', 'body'],
+      ['Title › Sub', 'x'],
+    ]);
+    expect(ps[0]?.start).toBe(9);
+    expectInvariants(note, ps, MAX_PASSAGE_CHARS);
+    const [intro] = splitNote('﻿intro');
+    expect(intro).toMatchObject({ heading: '', start: 1, end: 6, text: 'intro' });
+  });
+
+  it('keeps YAML front matter whole, as the start of the first passage', () => {
+    const note = '---\ntitle: x\n# not a heading\n---\n# A\na';
+    expect(view(splitNote(note))).toEqual([
+      ['', '---\ntitle: x\n# not a heading\n---'],
+      ['A', 'a'],
+    ]);
+    expect(view(splitNote('﻿---\r\n# no\r\n...\r\n# A\r\na'))).toEqual([
+      ['', '---\r\n# no\r\n...'],
+      ['A', 'a'],
+    ]);
+    // Never closed, or not at the very start: not front matter.
+    expect(view(splitNote('---\n# A\na'))).toEqual([
+      ['', '---'],
+      ['A', 'a'],
+    ]);
+    expect(view(splitNote('x\n---\n# A\n---'))).toEqual([
+      ['', 'x\n---'],
+      ['A', '---'],
+    ]);
+  });
+
+  it('leaves out empty headings from the path', () => {
+    expect(view(splitNote('# A\n##\n### C\nc\n## ##\nd'))).toEqual([
+      ['A › C', 'c'],
+      ['A', 'd'],
+    ]);
+  });
+
+  it('caps the stored heading at 500 code units without splitting a surrogate pair', () => {
+    for (const title of ['😀'.repeat(400), `x${'😀'.repeat(400)}`, 'h'.repeat(10_000)]) {
+      const heading = splitNote(`# ${title}\n## sub\nbody`)[0]?.heading ?? '';
+      expect(heading.length).toBeLessThanOrEqual(MAX_HEADING_CHARS);
+      expect(heading.length).toBeGreaterThanOrEqual(MAX_HEADING_CHARS - 1);
+      expect(title.startsWith(heading)).toBe(true);
+      expect(isHigh(heading.charCodeAt(heading.length - 1))).toBe(false);
+    }
+    expect(MAX_HEADING_CHARS).toBe(500);
+  });
+
+  it('lets a cut fall exactly at the cap', () => {
+    // The space after "bb" is the cap's 6th unit: the piece "aa bb" is exactly 5.
+    expect(view(splitNote('aa bb cc', { maxChars: 5 }))).toEqual([
+      ['', 'aa bb'],
+      ['', 'cc'],
+    ]);
+    expect(view(splitNote('aa\nbb\ncc', { maxChars: 5 }))).toEqual([
+      ['', 'aa\nbb'],
+      ['', 'cc'],
     ]);
   });
 
@@ -148,7 +250,8 @@ describe('splitNote', () => {
   it('caps a long section at paragraph boundaries first', () => {
     const paras = Array.from(
       { length: 12 },
-      (_, i) => `paragraph ${String(i).padStart(2, '0')} ${'x'.repeat(20)}`,
+      // A line break inside each paragraph: the cut must still prefer the blank line.
+      (_, i) => `paragraph ${String(i).padStart(2, '0')}\n${'x'.repeat(20)}`,
     );
     const note = `# Long\n${paras.join('\n\n')}`;
     const ps = splitNote(note, { maxChars: 100 });

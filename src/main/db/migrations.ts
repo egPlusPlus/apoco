@@ -2,11 +2,18 @@
  * Numbered migrations, applied in order inside one transaction at launch.
  * Never edit a shipped migration; add a new one.
  */
+import { z } from 'zod';
+import type { Db } from './db.js';
+
 export interface Migration {
   readonly id: number;
   readonly name: string;
   readonly sql: string;
+  /** Runs right after sql, in the same transaction, for a step SQL can't express. */
+  readonly after?: (db: Db) => void;
 }
+
+const LegacyPassage = z.object({ id: z.string(), text: z.string() });
 
 export const migrations: readonly Migration[] = [
   {
@@ -438,7 +445,10 @@ export const migrations: readonly Migration[] = [
     // note is split again, a passage a claim or finding still points at is kept with
     // superseded_at set, so (source_id, ord) is unique only among current passages. That needs
     // a rebuild (12-step, like migration 4); dropping the table drops its index triggers, so
-    // they are made again. Rows from before had no offsets: they span their own text.
+    // they are made again. Rows from before had no offsets: they span their own text, measured
+    // in JS (after), because SQLite's length() counts code points, not UTF-16 units.
+    // end_offset may equal start_offset only for such a row with empty text; new passages are
+    // never empty (replaceSourcePassages refuses them).
     sql: `
       CREATE TABLE passages_new (
         id            TEXT PRIMARY KEY CHECK (length(id) = 26),
@@ -447,11 +457,11 @@ export const migrations: readonly Migration[] = [
         ord           INTEGER NOT NULL CHECK (ord >= 0),
         text          TEXT NOT NULL,
         start_offset  INTEGER NOT NULL CHECK (start_offset >= 0),
-        end_offset    INTEGER NOT NULL CHECK (end_offset > start_offset),
+        end_offset    INTEGER NOT NULL CHECK (end_offset >= start_offset),
         superseded_at INTEGER
       ) STRICT;
       INSERT INTO passages_new (id, source_id, heading, ord, text, start_offset, end_offset)
-        SELECT id, source_id, heading, ord, text, 0, max(length(text), 1) FROM passages;
+        SELECT id, source_id, heading, ord, text, 0, 0 FROM passages;
       DROP TABLE passages;
       ALTER TABLE passages_new RENAME TO passages;
       CREATE UNIQUE INDEX passages_current_ord ON passages (source_id, ord)
@@ -469,5 +479,10 @@ export const migrations: readonly Migration[] = [
         DELETE FROM passages_fts WHERE passage_id = OLD.id;
       END;
     `,
+    after: (db) => {
+      const setEnd = db.prepare('UPDATE passages SET end_offset = ? WHERE id = ?');
+      const rows = z.array(LegacyPassage).parse(db.prepare('SELECT id, text FROM passages').all());
+      for (const row of rows) setEnd.run(row.text.length, row.id);
+    },
   },
 ];

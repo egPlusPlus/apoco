@@ -107,7 +107,7 @@ describe('migration 6: passage offsets', () => {
 
   it.each([
     ['a negative start', 'start_offset', -1],
-    ['an empty span', 'end_offset', 0],
+    ['an end before the start', 'start_offset', 10],
   ])('rejects %s', (_name, column, value) => {
     const db = at(OFFSETS_ID);
     db.prepare(
@@ -118,5 +118,66 @@ describe('migration 6: passage offsets', () => {
     expect(() =>
       db.prepare(`UPDATE passages SET ${column} = ? WHERE id = ?`).run(value, PASSAGE),
     ).toThrow(/CHECK constraint failed/);
+  });
+
+  it('measures rows from schema 5 in UTF-16 code units, empty text included', () => {
+    const db = at(5);
+    db.prepare(
+      `INSERT INTO sources (id, kind, title, path, sha256, status, added_at)
+       VALUES (?, 'note', 't', '/n.md', ?, 'approved', 1)`,
+    ).run(SOURCE, SHA);
+    const legacy = [
+      ['01J000000000000000000PAS01', '😀 naïve 東京'],
+      ['01J000000000000000000PAS02', ''],
+    ] as const;
+    legacy.forEach(([id, text], ord) => {
+      db.prepare("INSERT INTO passages VALUES (?, ?, 'h', ?, ?)").run(id, SOURCE, ord, text);
+    });
+    migrate(db);
+    expect(
+      db.prepare('SELECT id, text, start_offset, end_offset FROM passages ORDER BY ord').all(),
+    ).toEqual(legacy.map(([id, text]) => ({ id, text, start_offset: 0, end_offset: text.length })));
+    expect(legacy[0][1].length).toBe(11);
+  });
+
+  it('rolls back whole when a later step of the batch fails', () => {
+    const db = at(5);
+    db.prepare(
+      `INSERT INTO sources (id, kind, title, path, sha256, status, added_at)
+       VALUES (?, 'note', 't', '/n.md', ?, 'approved', 1)`,
+    ).run(SOURCE, SHA);
+    db.prepare("INSERT INTO passages VALUES (?, ?, 'h', 0, 'LRU evicts')").run(PASSAGE, SOURCE);
+    const broken = [...migrations, { id: 99, name: 'broken', sql: 'THIS IS NOT SQL;' }];
+    expect(() => migrate(db, broken)).toThrow(/syntax error/);
+
+    expect(schemaVersion(db)).toBe(5);
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    const columns = db.prepare("SELECT name FROM pragma_table_info('passages')").all();
+    expect(columns).toEqual(
+      ['id', 'source_id', 'heading', 'ord', 'text'].map((name) => ({ name })),
+    );
+    expect(
+      db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'passages%' ORDER BY name").all(),
+    ).toEqual(
+      [
+        'passages',
+        'passages_fts',
+        'passages_fts_config',
+        'passages_fts_content',
+        'passages_fts_data',
+        'passages_fts_delete',
+        'passages_fts_docsize',
+        'passages_fts_idx',
+        'passages_fts_insert',
+        'passages_fts_update',
+      ].map((name) => ({ name })),
+    );
+    // The old triggers still index the old table.
+    db.prepare("UPDATE passages SET text = 'FIFO drops' WHERE id = ?").run(PASSAGE);
+    expect(
+      db.prepare("SELECT passage_id FROM passages_fts WHERE passages_fts MATCH 'fifo'").all(),
+    ).toEqual([{ passage_id: PASSAGE }]);
+    // And the real batch still applies afterwards.
+    expect(migrate(db)).toBe(migrations.length - 5);
   });
 });
