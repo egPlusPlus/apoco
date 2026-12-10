@@ -9,3 +9,8 @@ export function dataDir(env: AppEnv): string {
 export function dbPath(dir: string): string {
   return join(dir, 'tutor.db');
 }
+
+/** main.log and its rotations, owner-only (see log/logger.ts). */
+export function logsDir(dir: string): string {
+  return join(dir, 'logs');
+}

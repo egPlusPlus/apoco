@@ -80,6 +80,13 @@ describe('sanitizeAttribute', () => {
     expect(sanitizeAttribute('key sk-ant-api03-abcDEF_123 here')).toBe('key [redacted] here');
   });
 
+  it('redacts Bearer tokens and x-api-key values with the shared redactor', () => {
+    expect(sanitizeAttribute('Authorization: Bearer opaque.token-1')).toBe(
+      'Authorization: Bearer [redacted]',
+    );
+    expect(sanitizeAttribute('x-api-key: opaque-token-2')).toBe('x-api-key: [redacted]');
+  });
+
   it('cuts long strings so content cannot be stored', () => {
     const out = sanitizeAttribute('x'.repeat(5000));
     expect(typeof out === 'string' && out.length).toBeLessThan(MAX_ATTRIBUTE_STRING + 30);
