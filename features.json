@@ -333,9 +333,9 @@
     "behavior": "Holding the mic puts the transcript in the composer and sends it after the pause unless review-first is on",
     "depends_on": ["voice-02a", "chat-01"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/voice-02b",
-    "verify": null,
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/holdToTalk.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/21",
     "notes": "Approved: a media permission handler for audio only, on app pages only; a separate Hold to talk control."
   },

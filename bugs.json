@@ -150,10 +150,10 @@
     "repro": "Run recorded short words through PauseDetector/Listener and check whether they are transcribed",
     "severity": "medium",
     "found_by": "review",
-    "status": "open",
+    "status": "fixed",
     "regression_test": null,
-    "branch": null,
-    "pr": null
+    "branch": "feat/voice-02b",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/21"
   },
   {
     "id": "bug-013",
@@ -200,6 +200,19 @@
     "expected": "Only the image that was sent is cleared",
     "saw": "Unproven: clearIf(sentId) should keep it but no test covers it",
     "repro": "Mutate clearIf(id) to clear() and add an e2e that attaches a second image during a slow send",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-017",
+    "title": "The session-created permission lock is not covered by a test",
+    "expected": "Removing app.on('session-created', lockPermissions) fails a test",
+    "saw": "Unproven harm (no second session exists today); a mutant removing it passed every test",
+    "repro": "Delete the session-created line in src/main/main.ts and run scripts/check and the e2e suite",
     "severity": "low",
     "found_by": "review",
     "status": "open",
