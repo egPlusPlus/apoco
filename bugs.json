@@ -20,9 +20,9 @@
     "repro": "Open a PR; check job targets macos-latest (arm64)",
     "severity": "high",
     "found_by": "grind",
-    "status": "open",
-    "regression_test": null,
-    "branch": null,
-    "pr": null
+    "status": "fixed",
+    "regression_test": "CI jobs check + e2e on ubuntu-latest (.github/workflows/ci.yml); proven by PR #7 runs",
+    "branch": "fix/bug-002",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/7"
   }
 ]
