@@ -10,6 +10,7 @@ import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
 import { notesChannels } from '../../src/shared/notesIpc.js';
 import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
 import { usageChannels } from '../../src/shared/usageIpc.js';
+import { agentsChannels } from '../../src/shared/agentsIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
 // payload the channel expects. Nothing behind the guard runs when it refuses.
@@ -105,6 +106,7 @@ function setup() {
     notes: notes(),
     turns: turns(),
     usage: scratch,
+    agents: scratch,
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
     await Promise.resolve();
@@ -134,7 +136,7 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session, turn, notes and usage channel', () => {
+  it('the contract is every key, session, turn, notes, usage and agents channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
       [
         ...ALL,
@@ -142,6 +144,7 @@ describe('registerIpc', () => {
         ...Object.values(turnChannels),
         ...Object.values(notesChannels),
         ...Object.values(usageChannels),
+        ...Object.values(agentsChannels),
       ].sort(),
     );
     expect(contract.events).toEqual(Object.values(turnEvents));
@@ -214,6 +217,7 @@ describe('registerIpc', () => {
         notes: notes(),
         turns: turns(),
         usage: scratch,
+        agents: scratch,
       },
     );
     const status = listeners.get(channels.keyStatus);

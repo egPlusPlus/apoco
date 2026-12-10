@@ -1,4 +1,5 @@
 import type { BetaStopReason } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import type { AgentId } from '../../shared/agentsIpc.js';
 
 /** Every agent runs on this one model, so they share one prompt cache. */
 export const CLAUDE_MODEL = 'claude-opus-5-5';
@@ -19,7 +20,7 @@ export const AGENT_EFFORT = {
   quiz_writer: 'medium',
   scout: 'medium',
   compactor: 'low',
-} as const satisfies Record<string, Effort>;
+} as const satisfies Record<AgentId, Effort>;
 
 /** The levels agent_runs.effort accepts. */
 export type Effort = 'low' | 'medium' | 'high' | 'max';
@@ -56,7 +57,8 @@ export const EVERY_STOP_REASON_LISTED: [Missing] extends [never] ? true : Missin
 /**
  * The tutor's rules (system prompt), from architecture "What one tutor request holds": Socratic,
  * one question at a time, never multiple choice, never give the answer. Identical for every
- * session so it caches. Recorded in prompt_versions; agent_runs.prompt_version says which ran.
+ * session so it caches. This is the shipped default: prompt_versions holds it and any edits made
+ * in Builder mode, and the latest version is what runs (promptVersions.ts).
  *
  * TODO(tutor prompt): a placeholder that states only the design's four rules. The session block
  * (course, case, target claims with rubrics), the compacted history and "where you stand" come
