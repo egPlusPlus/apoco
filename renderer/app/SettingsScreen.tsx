@@ -8,6 +8,7 @@ import {
   type KeyTestError,
 } from '../../src/shared/ipc';
 import type { KeyView } from '../../src/shared/keyGate';
+import { VoiceSection } from './VoiceSection';
 
 const SAVE_ERROR: Record<KeySaveError, string> = {
   malformed: 'That doesn’t look like a Claude API key. Keys start with sk-ant-.',
@@ -297,6 +298,7 @@ export function SettingsScreen(props: KeySectionProps) {
     <>
       <h1>Settings</h1>
       <KeySection {...props} />
+      <VoiceSection />
     </>
   );
 }

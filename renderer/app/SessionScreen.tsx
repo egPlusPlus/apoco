@@ -7,6 +7,7 @@ import {
   lengthNote,
   type SessionView,
 } from '../../src/shared/sessionIpc';
+import { MicButton } from './MicButton';
 
 /** How long typing must pause before the draft is written to sessions.draft. */
 const DRAFT_SAVE_MS = 300;
@@ -73,7 +74,13 @@ function useDraftSaver(sessionId: string, onResult: (outcome: SaveOutcome) => vo
   return { schedule, flush };
 }
 
-function ReplyComposer({ session }: { session: SessionView }) {
+function ReplyComposer({
+  session,
+  onOpenSettings,
+}: {
+  session: SessionView;
+  onOpenSettings: () => void;
+}) {
   const [text, setText] = useState(session.draft);
   const [failed, setFailed] = useState(false);
   const [truncated, setTruncated] = useState(false);
@@ -102,6 +109,9 @@ function ReplyComposer({ session }: { session: SessionView }) {
         }}
         onBlur={flush}
       />
+      <div className="composer-foot">
+        <MicButton onOpenSettings={onOpenSettings} />
+      </div>
       {note !== undefined && (
         <p className="muted small count" data-testid="reply-count">
           {note}
@@ -114,7 +124,15 @@ function ReplyComposer({ session }: { session: SessionView }) {
 }
 
 /** One session: its question pinned above the thread (sessions.origin_text), then the composer. */
-export function SessionScreen({ session, onBack }: { session: SessionView; onBack: () => void }) {
+export function SessionScreen({
+  session,
+  onBack,
+  onOpenSettings,
+}: {
+  session: SessionView;
+  onBack: () => void;
+  onOpenSettings: () => void;
+}) {
   return (
     <>
       <button type="button" className="back" onClick={onBack}>
@@ -126,7 +144,7 @@ export function SessionScreen({ session, onBack }: { session: SessionView; onBac
           {session.originText}
         </h1>
       </header>
-      <ReplyComposer key={session.id} session={session} />
+      <ReplyComposer key={session.id} session={session} onOpenSettings={onOpenSettings} />
     </>
   );
 }

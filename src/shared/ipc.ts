@@ -42,6 +42,59 @@ export const KeySetResultSchema = z.discriminatedUnion('ok', [
 ]);
 export type KeySetResult = z.infer<typeof KeySetResultSchema>;
 
+/** The two local voice models: Whisper turns speech into text, Piper reads replies aloud. */
+export const VoiceKindSchema = z.enum(['whisper', 'piper']);
+export type VoiceKind = z.infer<typeof VoiceKindSchema>;
+
+/**
+ * A chosen model as the window sees it: the file's name, never its folder (paths hold the
+ * user's name). Each run re-checks a stored model once, in the background:
+ * - checking: that check (header, then a full hash) hasn't finished yet
+ * - ok: it passed and the hash matches the one stored when it was added
+ * - missing: the file, or a Piper voice's .onnx.json, is gone
+ * - changed: it's there but no longer passes, or its bytes or sample rate differ
+ */
+export const VoiceModelSchema = z.strictObject({
+  name: z.string().min(1),
+  state: z.enum(['checking', 'ok', 'missing', 'changed']),
+});
+export type VoiceModel = z.infer<typeof VoiceModelSchema>;
+
+/** Each kind is null until a model of that kind passes its checks. */
+export const VoiceStatusSchema = z.strictObject({
+  whisper: VoiceModelSchema.nullable(),
+  piper: VoiceModelSchema.nullable(),
+});
+export type VoiceStatus = z.infer<typeof VoiceStatusSchema>;
+
+/** Voice turns on only when both models are there and pass. */
+export function voiceReady(status: VoiceStatus): boolean {
+  return status.whisper?.state === 'ok' && status.piper?.state === 'ok';
+}
+
+/** voice:model:pick's payload. main opens the file dialog itself; the window never sends a path. */
+export const VoicePickRequestSchema = z.strictObject({ kind: VoiceKindSchema });
+
+/** Why a model was not added. In every case the earlier model of that kind is kept. */
+export const VoiceModelErrorSchema = z.enum([
+  'malformed', // the request itself was not valid
+  'canceled', // the file dialog was closed without a choice
+  'missing', // the file is not there
+  'not-a-file', // a folder, device or pipe, not a regular file
+  'truncated', // shorter than the format's header
+  'wrong-format', // the first bytes are not GGML (Whisper) or ONNX (Piper)
+  'config-missing', // a Piper voice without its .onnx.json beside it
+  'config-invalid', // the .onnx.json is not a regular file, does not parse, or lacks what Piper needs
+  'read-failed', // the file could not be read (permissions, I/O)
+  'storage-failed', // checks passed but saving the choice failed
+]);
+export type VoiceModelError = z.infer<typeof VoiceModelErrorSchema>;
+
+export const VoicePickResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), status: VoiceStatusSchema }),
+  z.strictObject({ ok: z.literal(false), error: VoiceModelErrorSchema }),
+]);
+export type VoicePickResult = z.infer<typeof VoicePickResultSchema>;
 /** key:test and key:remove carry nothing; anything else is refused. */
 export const NoPayloadSchema = z.undefined();
 
@@ -81,6 +134,8 @@ export const channels = {
   health: 'app:health',
   keyStatus: 'key:status',
   keySet: 'key:set',
+  voiceStatus: 'voice:status',
+  voicePick: 'voice:model:pick',
   keyTest: 'key:test',
   keyRemove: 'key:remove',
 } as const;
@@ -100,6 +155,8 @@ export const contract = {
     channels.keySet,
     channels.keyTest,
     channels.keyRemove,
+    channels.voiceStatus,
+    channels.voicePick,
     'session:create' satisfies Sessions['create'],
     'session:draft' satisfies Sessions['draft'],
     'query:session' satisfies Sessions['get'],
@@ -117,6 +174,9 @@ export interface ApocoBridge extends SessionBridge {
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */
   setKey(key: string): Promise<KeySetResult>;
+  voiceStatus(): Promise<VoiceStatus>;
+  /** Asks main to open a file dialog for this kind of model, then check and save the choice. */
+  pickVoiceModel(kind: VoiceKind): Promise<VoicePickResult>;
   /** Asks Anthropic, from main, whether the saved key still works. */
   testKey(): Promise<KeyTestResult>;
   /** Deletes the saved key. The window confirms with the learner first. */

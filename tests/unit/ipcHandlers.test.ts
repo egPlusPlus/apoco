@@ -29,6 +29,17 @@ function sessions(): IpcDeps['sessions'] {
   return { db, tracer: telemetry.tracer };
 }
 
+/** Voice deps that never touch a file; the voice channels' behavior is voiceIpc.test.ts's. */
+function voice(): IpcDeps['voice'] {
+  return {
+    models: {
+      status: () => ({ whisper: null, piper: null }),
+      add: () => Promise.resolve({ ok: false, error: 'missing' }),
+    },
+    pickFile: () => Promise.resolve(undefined),
+  };
+}
+
 const OK: KeyStatus = { state: 'ok', last4: 'WXYZ' };
 
 function setup() {
@@ -67,6 +78,7 @@ function setup() {
       },
     },
     sessions: sessions(),
+    voice: voice(),
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
     await Promise.resolve();
@@ -162,6 +174,7 @@ describe('registerIpc', () => {
           remove: () => Promise.resolve({ ok: true, status: { state: 'missing' } }),
         },
         sessions: sessions(),
+        voice: voice(),
       },
     );
     const status = listeners.get(channels.keyStatus);

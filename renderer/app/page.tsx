@@ -18,12 +18,19 @@ interface CurrentProps {
   screen: Screen;
   keyView: KeyView;
   onKeyStatus: (status: KeyStatus) => void;
+  onSelect: (s: Screen) => void;
 }
 
-function Current({ screen, keyView, onKeyStatus }: CurrentProps) {
+function Current({ screen, keyView, onKeyStatus, onSelect }: CurrentProps) {
   switch (screen) {
     case 'home':
-      return <HomeScreen />;
+      return (
+        <HomeScreen
+          onOpenSettings={() => {
+            onSelect('settings');
+          }}
+        />
+      );
     case 'settings':
       return <SettingsScreen keyView={keyView} onKeyStatus={onKeyStatus} />;
     default:
@@ -61,6 +68,7 @@ export default function App() {
           <Current
             screen={screen}
             keyView={keyView}
+            onSelect={setScreen}
             onKeyStatus={(status) => {
               setKeyView({ kind: 'known', status });
             }}

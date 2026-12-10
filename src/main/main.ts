@@ -11,6 +11,8 @@ import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
 import { dataDir } from './paths.js';
+import { pickModelFile } from './voice/modelDialog.js';
+import { VoiceModels } from './voice/voiceModels.js';
 
 const SCHEME = 'app';
 const ORIGIN = APP_ORIGIN;
@@ -103,12 +105,16 @@ function wireIpc(c: Core): void {
     // in-flight requests and drop it here, so the removed key leaves memory too.
     forgetKey: () => undefined,
   });
+  const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
   registered = wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
     keys,
     sessions: { db: c.db, tracer: c.telemetry.tracer },
+    voice: { models: voiceModels, pickFile: pickModelFile },
   });
+  // Re-check stored models in the background; voice:status says 'checking' until it's done.
+  void voiceModels.verify();
 }
 
 function createWindow(): void {

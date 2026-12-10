@@ -17,6 +17,7 @@ import {
 import { guarded, type IpcLike, type IpcListener, type IpcSyncListener } from './ipcGuard.js';
 import type { Registered } from './ipcSurface.js';
 import { registerSessionIpc, type SessionIpcDeps } from './sessions/sessionIpc.js';
+import { registerVoiceIpc, type VoiceIpcDeps } from './voice/voiceIpc.js';
 
 /** What the handlers call. KeyStore fits keys. */
 export interface IpcDeps {
@@ -28,6 +29,7 @@ export interface IpcDeps {
     remove(): Promise<KeyRemoveResult>;
   };
   readonly sessions: SessionIpcDeps;
+  readonly voice: VoiceIpcDeps;
 }
 
 /** No arguments, or one undefined (what invoke(channel, undefined) sends). */
@@ -79,5 +81,6 @@ export function registerIpc(target: IpcLike, deps: IpcDeps): Registered {
     run: () => deps.keys.remove(),
   });
   registerSessionIpc(ipc, deps.sessions);
+  registerVoiceIpc(ipc, deps.voice);
   return { invoke, sync };
 }
