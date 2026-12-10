@@ -8,9 +8,7 @@ import { TutorMarkdown } from '../../renderer/app/tutorMarkdown.js';
 // HTML is never rendered as HTML; it shows as the text it is (review of PR #15: dropping it lost
 // ordinary text like List<T>).
 function html(text: string, id = 'm1'): string {
-  return renderToStaticMarkup(
-    createElement(TutorMarkdown, { text, id, openLink: () => undefined }),
-  );
+  return renderToStaticMarkup(createElement(TutorMarkdown, { text, id }));
 }
 
 /** Any element in rendered HTML that carries an event handler, style or src attribute. */

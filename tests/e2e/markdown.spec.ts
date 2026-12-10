@@ -45,11 +45,12 @@ interface PageDocument {
 }
 
 async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   const app = await electron.launch({
     args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,
-      APOCO_DATA_DIR: mkdtempSync(join(tmpdir(), 'apoco-e2e-')),
+      APOCO_DATA_DIR: dataDir,
       APOCO_ENV: 'ci',
       APOCO_TEST_KEY_VERIFIER: 'accept',
       APOCO_TEST_CLAUDE: 'fake-markdown',
@@ -71,7 +72,9 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
   });
   // Every request leaving the app's session, cancelled so nothing reaches the network, and
   // every download. Main's own will-download listener runs first, so `refused` is what it did.
-  await app.evaluate(({ session }) => {
+  // Then this one cancels it too, with its save path in the temp data folder: if main's refusal
+  // ever regresses, the test fails without writing into the real ~/Downloads.
+  await app.evaluate(({ session }, folder) => {
     const probe = globalThis as unknown as Probe;
     probe.__apocoRequests = [];
     probe.__apocoDownloads = [];
@@ -82,8 +85,11 @@ async function launch(): Promise<{ app: ElectronApplication; win: Page }> {
     });
     session.defaultSession.on('will-download', (event, item) => {
       probe.__apocoDownloads?.push({ url: item.getURL(), refused: event.defaultPrevented });
+      item.setSavePath(`${folder}/test-download-${String(Date.now())}`);
+      event.preventDefault();
+      item.cancel();
     });
-  });
+  }, dataDir);
   return { app, win };
 }
 
