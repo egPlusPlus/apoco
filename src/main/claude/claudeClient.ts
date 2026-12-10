@@ -1,0 +1,302 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import type {
+  BetaMessage,
+  BetaMessageParam,
+  BetaTextBlockParam,
+  MessageCreateParamsNonStreaming,
+} from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import { SpanStatusCode, type Tracer } from '@opentelemetry/api';
+import type { z } from 'zod';
+import type { Db } from '../db/db.js';
+import type { ApiKey } from '../key/apiKey.js';
+import { createClaudeSdk, type Fetch } from '../key/claudeSdk.js';
+import { recordAgentRun, type StopReason } from './agentRuns.js';
+import { CLAUDE_MODEL, effortFor, STOP_REASONS, type AgentName } from './agents.js';
+import { classifyThrown, errorClassName, PARSE_ERROR_NAME, type ClaudeError } from './errors.js';
+
+/** A safety refusal reroutes to the server's default fallback instead of failing the turn. */
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+
+/** Without streaming, keep replies under the SDK's HTTP timeout; streamed ones get room. */
+const DEFAULT_MAX_TOKENS = 16_000;
+const DEFAULT_STREAM_MAX_TOKENS = 64_000;
+
+/** Who is calling, for the agent_runs row. Effort follows from the agent. */
+export interface CallMeta {
+  readonly agent: AgentName;
+  /** prompt_versions.version of the system prompt the caller sent; 0 before versioning. */
+  readonly promptVersion: number;
+  readonly sessionId?: string | null;
+}
+
+export interface CallInput {
+  readonly system: string | readonly BetaTextBlockParam[];
+  readonly messages: readonly BetaMessageParam[];
+  readonly maxTokens?: number;
+  readonly signal?: AbortSignal;
+}
+
+export type ClaudeResult<T> =
+  | { readonly ok: true; readonly value: T; readonly runId: string }
+  | { readonly ok: false; readonly error: ClaudeError; readonly runId: string };
+
+export interface ClaudeClientDeps {
+  readonly db: Db;
+  readonly tracer: Tracer;
+  /** Called on a 401, so the key state can become invalid and the gate can show (key-04). */
+  readonly onKeyRejected?: () => void;
+  /** Tests inject a fake transport; the app uses the real one. */
+  readonly fetch?: Fetch;
+  readonly maxRetries?: number;
+}
+
+/** Where the decrypted key comes from: KeyStore in the app. */
+export interface KeySource {
+  load(): Promise<ApiKey | undefined>;
+}
+
+type Outcome<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: ClaudeError; readonly errorName: string | null };
+
+interface Attempt {
+  readonly message: Promise<BetaMessage>;
+  /** What had arrived when a stream failed, so the tokens it spent still get recorded. */
+  readonly partial?: () => BetaMessage | undefined;
+}
+
+/**
+ * Main's only way to call Claude. Each call: claude-opus-5-5, adaptive thinking, the agent's
+ * effort, server-side fallbacks; then exactly one agent_runs row and one claude.call span,
+ * success or failure, holding counts and names only.
+ */
+export class ClaudeClient {
+  private readonly sdk: Anthropic;
+
+  constructor(
+    key: ApiKey,
+    private readonly deps: ClaudeClientDeps,
+  ) {
+    this.sdk = createClaudeSdk(key, {
+      ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+      ...(deps.maxRetries === undefined ? {} : { maxRetries: deps.maxRetries }),
+    });
+  }
+
+  /** A client for the saved key, or undefined when there is none. */
+  static async fromKeyStore(
+    keys: KeySource,
+    deps: ClaudeClientDeps,
+  ): Promise<ClaudeClient | undefined> {
+    const key = await keys.load();
+    return key === undefined ? undefined : new ClaudeClient(key, deps);
+  }
+
+  /**
+   * A JSON reply in the shape of schema (structured outputs via output_config.format).
+   * stream: true for long outputs (extraction, planning), so they don't hit HTTP timeouts.
+   */
+  structured<S extends z.ZodType>(
+    meta: CallMeta,
+    input: CallInput,
+    schema: S,
+    options: { readonly stream?: boolean } = {},
+  ): Promise<ClaudeResult<z.infer<S>>> {
+    const { type, schema: jsonSchema } = betaZodOutputFormat(schema);
+    const body = this.body(meta.agent, input, options.stream === true, {
+      type,
+      schema: jsonSchema,
+    });
+    return this.run(
+      meta,
+      () => {
+        if (options.stream !== true)
+          return { message: this.sdk.beta.messages.create(body, requestOptions(input)) };
+        const stream = this.sdk.beta.messages.stream(body, requestOptions(input));
+        return { message: stream.finalMessage(), partial: () => stream.currentMessage };
+      },
+      (message) => parseStructured(message, schema),
+    );
+  }
+
+  /** A streamed text reply: onText gets each delta as it arrives. */
+  streamText(
+    meta: CallMeta,
+    input: CallInput,
+    onText: (delta: string) => void,
+  ): Promise<ClaudeResult<{ readonly text: string }>> {
+    const body = this.body(meta.agent, input, true, undefined);
+    return this.run(
+      meta,
+      () => {
+        const stream = this.sdk.beta.messages.stream(body, requestOptions(input));
+        stream.on('text', (delta) => {
+          onText(delta);
+        });
+        return { message: stream.finalMessage(), partial: () => stream.currentMessage };
+      },
+      (message) => ({ ok: true, value: { text: textOf(message) } }),
+    );
+  }
+
+  private body(
+    agent: AgentName,
+    input: CallInput,
+    streaming: boolean,
+    format: { type: 'json_schema'; schema: Record<string, unknown> } | undefined,
+  ): MessageCreateParamsNonStreaming {
+    return {
+      model: CLAUDE_MODEL,
+      max_tokens: input.maxTokens ?? (streaming ? DEFAULT_STREAM_MAX_TOKENS : DEFAULT_MAX_TOKENS),
+      system: typeof input.system === 'string' ? input.system : [...input.system],
+      messages: [...input.messages],
+      thinking: { type: 'adaptive' },
+      output_config: {
+        effort: effortFor(agent),
+        ...(format === undefined ? {} : { format }),
+      },
+      betas: [FALLBACK_BETA],
+      fallbacks: 'default',
+    };
+  }
+
+  private run<T>(
+    meta: CallMeta,
+    start: () => Attempt,
+    interpret: (message: BetaMessage) => Outcome<T>,
+  ): Promise<ClaudeResult<T>> {
+    const effort = effortFor(meta.agent);
+    return this.deps.tracer.startActiveSpan(
+      'claude.call',
+      {
+        attributes: {
+          'claude.agent': meta.agent,
+          'claude.model': CLAUDE_MODEL,
+          'claude.effort': effort,
+        },
+      },
+      async (span): Promise<ClaudeResult<T>> => {
+        try {
+          const started = performance.now();
+          let message: BetaMessage | undefined;
+          let outcome: Outcome<T>;
+          let attempt: Attempt | undefined;
+          try {
+            attempt = start();
+            message = await attempt.message;
+            outcome = interpretStop(message) ?? interpret(message);
+          } catch (error: unknown) {
+            message = attempt?.partial?.();
+            outcome = { ok: false, error: classifyThrown(error), errorName: errorClassName(error) };
+          }
+          const latencyMs = Math.max(0, Math.round(performance.now() - started));
+
+          const usage = message?.usage;
+          const stopReason = knownStopReason(message?.stop_reason);
+          const tokens = {
+            inputTokens: usage?.input_tokens ?? 0,
+            outputTokens: usage?.output_tokens ?? 0,
+            cacheRead: usage?.cache_read_input_tokens ?? 0,
+            cacheWrite: usage?.cache_creation_input_tokens ?? 0,
+          };
+          const runId = recordAgentRun(this.deps.db, {
+            agent: meta.agent,
+            model: message?.model ?? CLAUDE_MODEL,
+            effort,
+            sessionId: meta.sessionId ?? null,
+            promptVersion: meta.promptVersion,
+            ...tokens,
+            stopReason,
+            // The row needs a stop_reason or an error; a reply without one is itself the error.
+            error: outcome.ok
+              ? null
+              : (outcome.errorName ?? (stopReason === null ? 'MissingStopReason' : null)),
+            latencyMs,
+          });
+
+          span.setAttributes({
+            'claude.input_tokens': tokens.inputTokens,
+            'claude.output_tokens': tokens.outputTokens,
+            'claude.cache_read': tokens.cacheRead,
+            'claude.cache_write': tokens.cacheWrite,
+          });
+          if (stopReason !== null) span.setAttribute('claude.stop_reason', stopReason);
+
+          if (outcome.ok) {
+            span.setStatus({ code: SpanStatusCode.OK });
+            return { ok: true, value: outcome.value, runId };
+          }
+          span.setStatus({ code: SpanStatusCode.ERROR, message: outcome.error.kind });
+          if (outcome.error.kind === 'auth') this.deps.onKeyRejected?.();
+          return { ok: false, error: outcome.error, runId };
+        } catch (error: unknown) {
+          span.setStatus({ code: SpanStatusCode.ERROR, message: errorClassName(error) });
+          throw error;
+        } finally {
+          span.end();
+        }
+      },
+    );
+  }
+}
+
+function requestOptions(input: CallInput): { signal?: AbortSignal } {
+  return input.signal === undefined ? {} : { signal: input.signal };
+}
+
+function knownStopReason(value: string | null | undefined): StopReason | null {
+  return STOP_REASONS.find((reason) => reason === value) ?? null;
+}
+
+function textOf(message: BetaMessage): string {
+  return message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('');
+}
+
+/** Turns a stop_reason other than end_turn / stop_sequence into its ClaudeError. */
+function interpretStop(message: BetaMessage): Outcome<never> | undefined {
+  const reason = message.stop_reason;
+  switch (reason) {
+    case 'end_turn':
+    case 'stop_sequence':
+      return undefined;
+    case 'refusal':
+      return {
+        ok: false,
+        error: { kind: 'refusal', category: message.stop_details?.category ?? null },
+        errorName: null,
+      };
+    case 'max_tokens':
+      return {
+        ok: false,
+        error: { kind: 'max_tokens', partialText: textOf(message) },
+        errorName: null,
+      };
+    case 'model_context_window_exceeded':
+      return { ok: false, error: { kind: 'context_window' }, errorName: null };
+    case 'tool_use':
+    case 'pause_turn':
+    case 'compaction':
+    case null:
+      return { ok: false, error: { kind: 'unexpected_stop', stopReason: reason }, errorName: null };
+  }
+}
+
+function parseStructured<S extends z.ZodType>(
+  message: BetaMessage,
+  schema: S,
+): Outcome<z.infer<S>> {
+  const failed: Outcome<never> = {
+    ok: false,
+    error: { kind: 'parse' },
+    errorName: PARSE_ERROR_NAME,
+  };
+  let json: unknown;
+  try {
+    json = JSON.parse(textOf(message));
+  } catch {
+    return failed;
+  }
+  const parsed = schema.safeParse(json);
+  return parsed.success ? { ok: true, value: parsed.data } : failed;
+}
