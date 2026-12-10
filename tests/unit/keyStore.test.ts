@@ -321,4 +321,39 @@ describe('KeyStore.save is all-or-nothing', () => {
     expect((await store.save(KEY_B)).ok).toBe(false);
   });
 });
+
+/**
+ * Makes the next write to settings fail at COMMIT, after KeyStore has already renamed the new
+ * file into place: a deferred foreign key is only checked when the transaction commits.
+ */
+function failAtCommit(db: Db, on: 'INSERT' | 'UPDATE'): void {
+  db.exec(`
+    CREATE TABLE p (id INTEGER PRIMARY KEY);
+    CREATE TABLE c (pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER bad AFTER ${on} ON settings BEGIN INSERT INTO c VALUES (999); END;
+  `);
+}
+
+describe('KeyStore.save when the commit fails after the rename', () => {
+  it('puts the earlier key file back', async () => {
+    const { dir, store, db } = setup();
+    expect((await store.save(KEY_A)).ok).toBe(true);
+    failAtCommit(db, 'UPDATE');
+
+    expect(await store.save(KEY_B)).toEqual({ ok: false, error: 'storage-failed' });
+    expect(store.status()).toEqual({ state: 'ok', last4: 'AAAA' });
+    expect(decode(readFileSync(keyFile(dir)))).toBe(KEY_A);
+    expect(statSync(keyFile(dir)).mode & 0o777).toBe(0o600);
+    expect(readdirSync(join(dir, 'secrets'))).toEqual(['anthropic.key']);
+  });
+
+  it('removes the new key file on the first-ever save', async () => {
+    const { dir, store, db } = setup();
+    failAtCommit(db, 'INSERT');
+
+    expect(await store.save(KEY_A)).toEqual({ ok: false, error: 'storage-failed' });
+    expect(store.status()).toEqual({ state: 'missing' });
+    nothingWritten(dir);
+  });
+});
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

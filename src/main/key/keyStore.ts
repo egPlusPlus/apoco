@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -137,7 +138,8 @@ export class KeyStore {
    * Puts the ciphertext and last4 in place together or not at all. The ciphertext goes to a
    * 0600 temp file first; then, in one transaction, last4 is recorded and the temp file is
    * renamed over the key. If the row fails the rename never happens; if the rename fails the
-   * row rolls back; if the commit itself fails after the rename, the earlier file is put back.
+   * row rolls back; if the commit itself fails after the rename, the earlier file is put back
+   * from a hard-link backup (a rename, so it needs no free space).
    */
   private commit(cipher: Buffer, last4: string): void {
     const secrets = join(this.deps.dir, 'secrets');
@@ -145,10 +147,14 @@ export class KeyStore {
     /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */
     mkdirSync(secrets, { recursive: true, mode: 0o700 });
     chmodSync(secrets, 0o700);
-    const previous = existsSync(target) ? readFileSync(target) : undefined;
     const temp = writePrivate(secrets, cipher);
+    let backup: string | undefined;
     const done = { rename: false };
     try {
+      if (existsSync(target)) {
+        backup = tempName(secrets, 'bak');
+        linkSync(target, backup);
+      }
       this.deps.db.transaction(() => {
         this.deps.db
           .prepare(
@@ -160,11 +166,10 @@ export class KeyStore {
       })();
     } catch (error: unknown) {
       rmSync(temp, { force: true });
-      if (done.rename) {
-        if (previous === undefined) rmSync(target, { force: true });
-        else renameSync(writePrivate(secrets, previous), target);
-      }
+      if (done.rename) restore(target, backup);
       throw error;
+    } finally {
+      if (backup !== undefined) rmSync(backup, { force: true });
     }
     /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
   }
@@ -180,9 +185,33 @@ export class KeyStore {
   }
 }
 
+function tempName(dir: string, ext: 'tmp' | 'bak'): string {
+  return join(dir, `.anthropic.key.${randomBytes(6).toString('hex')}.${ext}`);
+}
+
+/**
+ * Puts the earlier key file back after a failed commit, or removes the new one if there was
+ * none. If putting it back fails too, the key file is deleted: status() then says missing,
+ * which is honest, rather than ok with the old last4 over the new key. (If even the delete
+ * fails, the error propagates and the save still reports storage-failed.)
+ */
+function restore(target: string, backup: string | undefined): void {
+  /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */
+  if (backup === undefined) {
+    rmSync(target, { force: true });
+    return;
+  }
+  try {
+    renameSync(backup, target);
+  } catch {
+    rmSync(target, { force: true });
+  }
+  /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
+}
+
 /** Writes bytes to a new 0600 temp file in dir and returns its path. */
 function writePrivate(dir: string, bytes: Buffer): string {
-  const temp = join(dir, `.anthropic.key.${randomBytes(6).toString('hex')}.tmp`);
+  const temp = tempName(dir, 'tmp');
   /* eslint-disable security/detect-non-literal-fs-filename -- a fresh name under the app's data folder */
   try {
     writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
