@@ -16,6 +16,14 @@ const NO_KEY_REVEAL = {
   message: 'ApiKey.reveal() is only for src/main/key/. Pass the ApiKey, never its text.',
 };
 
+// IPC handlers are registered only through registerIpc (src/main/ipcHandlers.ts), whose guard
+// checks the sender and payload. Calling ipcMain directly would skip both.
+const NO_RAW_IPC = {
+  selector:
+    "MemberExpression[object.name='ipcMain'][property.name=/^(handle|handleOnce|on|once|addListener)$/]",
+  message: 'Register IPC handlers through registerIpc in src/main/ipcHandlers.ts, never ipcMain.',
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -51,16 +59,16 @@ export default tseslint.config(
         { 'ts-expect-error': 'allow-with-description' },
       ],
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: false }],
-      'no-restricted-syntax': ['error', NO_PROCESS_ENV, NO_KEY_REVEAL],
+      'no-restricted-syntax': ['error', NO_PROCESS_ENV, NO_KEY_REVEAL, NO_RAW_IPC],
     },
   },
   {
     files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**', 'tests/e2e/**'],
-    rules: { 'no-restricted-syntax': ['error', NO_KEY_REVEAL] },
+    rules: { 'no-restricted-syntax': ['error', NO_KEY_REVEAL, NO_RAW_IPC] },
   },
   {
     files: ['src/main/key/**', 'tests/unit/apiKey.test.ts'],
-    rules: { 'no-restricted-syntax': ['error', NO_PROCESS_ENV] },
+    rules: { 'no-restricted-syntax': ['error', NO_PROCESS_ENV, NO_RAW_IPC] },
   },
   {
     files: ['renderer/**/*.tsx', 'renderer/**/*.ts'],

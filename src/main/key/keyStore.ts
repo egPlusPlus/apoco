@@ -82,10 +82,11 @@ export class KeyStore {
   /** The tail of the queue that saves, tests and removals run on. Never rejects. */
   private queue: Promise<unknown> = Promise.resolve();
   /**
-   * Set when Anthropic rejected the saved key on a test; cleared by a good save, a good test or
-   * a removal. Kept in memory only: after a restart the next call to Anthropic finds out again.
+   * Set when the saved key is no good: Anthropic rejected it on a test, or this Mac can't
+   * decrypt it into a key. Cleared by a good save, a good test or a removal. Kept in memory
+   * only: after a restart the next load or call to Anthropic finds out again.
    */
-  private rejected = false;
+  private invalid = false;
 
   constructor(private readonly deps: KeyStoreDeps) {}
 
@@ -93,7 +94,7 @@ export class KeyStore {
     const last4 = this.readLast4();
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
     if (!existsSync(keyFile(this.deps.dir)) || last4 === undefined) return { state: 'missing' };
-    return { state: this.rejected ? 'invalid' : 'ok', last4 };
+    return { state: this.invalid ? 'invalid' : 'ok', last4 };
   }
 
   /** Runs work after everything asked for earlier, so saves, tests and removals never overlap. */
@@ -103,13 +104,23 @@ export class KeyStore {
     return result;
   }
 
-  /** The saved key, decrypted, for main's Claude client. Never for the window. */
+  /**
+   * The saved key, decrypted, for main's Claude client. Never for the window. Undefined when
+   * there is none, or when it can't be decrypted into a key, which also marks it invalid.
+   */
   async load(): Promise<ApiKey | undefined> {
     const file = keyFile(this.deps.dir);
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
     if (!existsSync(file)) return undefined;
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
-    return ApiKey.parse(await this.deps.encryptor.decrypt(readFileSync(file)));
+    let key: ApiKey | undefined;
+    try {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
+      key = ApiKey.parse(await this.deps.encryptor.decrypt(readFileSync(file)));
+    } catch {
+      key = undefined;
+    }
+    if (key === undefined) this.invalid = true;
+    return key;
   }
 
   /**
@@ -145,17 +156,12 @@ export class KeyStore {
       status: this.status(),
     });
     if (this.status().state === 'missing') return fail('missing');
-    let key: ApiKey | undefined;
-    try {
-      key = await this.load();
-    } catch {
-      key = undefined;
-    }
+    const key = await this.load();
     if (key === undefined) return fail('unreadable');
 
     const outcome = await this.verify(key);
-    if (outcome === 'ok') this.rejected = false;
-    if (outcome === 'rejected') this.rejected = true;
+    if (outcome === 'ok') this.invalid = false;
+    if (outcome === 'rejected') this.invalid = true;
     return outcome === 'ok' ? { ok: true, status: this.status() } : fail(outcome);
   }
 
@@ -192,7 +198,7 @@ export class KeyStore {
       return { ok: false, error: 'storage-failed', status: this.status() };
     }
     /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
-    this.rejected = false;
+    this.invalid = false;
     return { ok: true, status: { state: 'missing' } };
   }
 
@@ -211,7 +217,7 @@ export class KeyStore {
     } catch {
       return { ok: false, error: 'storage-failed' };
     }
-    this.rejected = false;
+    this.invalid = false;
     return { ok: true, status: this.status() };
   }
 

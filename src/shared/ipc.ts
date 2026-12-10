@@ -44,10 +44,10 @@ export type KeySetResult = z.infer<typeof KeySetResultSchema>;
 /** key:test and key:remove carry nothing; anything else is refused. */
 export const NoPayloadSchema = z.undefined();
 
-/** Why a test of the saved key did not pass. Only 'rejected' changes the state (to invalid). */
+/** Why a test of the saved key did not pass. 'rejected' and 'unreadable' make the state invalid. */
 export const KeyTestErrorSchema = z.enum([
   'missing', // no key is saved; Anthropic was not asked
-  'unreadable', // the saved key could not be decrypted on this Mac; Anthropic was not asked
+  'unreadable', // the saved key could not be decrypted on this Mac (now invalid); Anthropic was not asked
   'rejected', // Anthropic answered 401: the key is now invalid
   'unreachable', // no answer from Anthropic
   'failed', // Anthropic answered with some other error

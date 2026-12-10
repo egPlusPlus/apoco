@@ -51,7 +51,7 @@ function savedText(status: KeyStatus): string | undefined {
     case 'ok':
       return `Key saved · ending in ${status.last4}`;
     case 'invalid':
-      return `Anthropic rejected the saved key · ending in ${status.last4}`;
+      return `The saved key isn’t working · ending in ${status.last4}`;
     case 'missing':
       return undefined;
   }

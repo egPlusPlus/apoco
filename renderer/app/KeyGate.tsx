@@ -1,15 +1,14 @@
 import { KeyStatusSchema } from '../../src/shared/ipc';
-import type { KeyView } from '../../src/shared/keyGate';
+import { askKeyStatus, type KeyView } from '../../src/shared/keyGate';
 
-/** Asks main for the key's status. A broken answer counts as no key: the gate is the safe side. */
-export async function loadKeyView(): Promise<KeyView> {
+/** The key's status from main, or no-bridge outside the Mac app. Never hangs (askKeyStatus). */
+export function loadKeyView(): Promise<KeyView> {
   const bridge = window.apoco;
-  if (bridge === undefined) return { kind: 'no-bridge' };
-  try {
-    return { kind: 'known', status: KeyStatusSchema.parse(await bridge.keyStatus()) };
-  } catch {
-    return { kind: 'known', status: { state: 'missing' } };
-  }
+  if (bridge === undefined) return Promise.resolve({ kind: 'no-bridge' });
+  return askKeyStatus(
+    () => bridge.keyStatus(),
+    (raw) => KeyStatusSchema.parse(raw),
+  );
 }
 
 /** Shown instead of every screen but Settings while there is no working key. */

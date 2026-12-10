@@ -30,6 +30,7 @@ import {
   type VerifyOutcome,
 } from '../../src/main/key/keyStore.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
+import { mainArea } from '../../src/shared/keyGate.js';
 
 // Fake values only. Never a real key (AGENTS.md).
 const KEY = 'sk-ant-fake-0123456789-abcdefghij-WXYZ';
@@ -48,6 +49,14 @@ class FakeEncryptor implements Encryptor {
   }
   decrypt(cipher: Buffer): Promise<string> {
     return Promise.resolve(decode(cipher));
+  }
+}
+
+/** Like FakeEncryptor, but decrypt fails while locked (a Keychain this Mac can't open, say). */
+class LockableEncryptor extends FakeEncryptor {
+  locked = false;
+  override decrypt(cipher: Buffer): Promise<string> {
+    return this.locked ? Promise.reject(new Error('keychain locked')) : super.decrypt(cipher);
   }
 }
 
@@ -208,6 +217,23 @@ describe('KeyStore.load', () => {
     await store.save(KEY);
     const loaded = await store.load();
     expect(loaded?.last4).toBe('WXYZ');
+  });
+
+  it('has nothing, and marks the key invalid, when the file cannot be decrypted', async () => {
+    const encryptor = new LockableEncryptor();
+    const { store } = setup({ encryptor });
+    await store.save(KEY);
+    encryptor.locked = true;
+    expect(await store.load()).toBeUndefined();
+    expect(store.status()).toEqual({ state: 'invalid', last4: 'WXYZ' });
+  });
+
+  it('has nothing, and marks the key invalid, when the file decrypts to something not a key', async () => {
+    const { dir, store } = setup();
+    await store.save(KEY);
+    writeFileSync(keyFile(dir), encode('not a claude key'));
+    expect(await store.load()).toBeUndefined();
+    expect(store.status()).toEqual({ state: 'invalid', last4: 'WXYZ' });
   });
 });
 
@@ -573,37 +599,32 @@ describe('KeyStore.test', () => {
     }
   });
 
-  it('reports unreadable when the saved key cannot be decrypted', async () => {
-    const { dir, db, tracer } = setup();
-    const good = new KeyStore({
-      dir,
-      db,
-      encryptor: new FakeEncryptor(),
-      verifier: new FakeVerifier('ok'),
-      tracer,
-      forgetKey: () => undefined,
-    });
-    expect((await good.save(KEY)).ok).toBe(true);
-    const locked: Encryptor = {
-      isAvailable: () => Promise.resolve(true),
-      encrypt: () => Promise.reject(new Error('unused')),
-      decrypt: () => Promise.reject(new Error('keychain locked')),
-    };
-    const verifier = new FakeVerifier('ok');
-    const store = new KeyStore({
-      dir,
-      db,
-      encryptor: locked,
-      verifier,
-      tracer,
-      forgetKey: () => undefined,
-    });
-    expect(await store.test()).toEqual({
+  // Deliberate change from the first version of this PR: a key this Mac can't decrypt is not a
+  // valid key, so it is invalid (and the gate shows), not ok.
+  it('marks the key invalid when it cannot be decrypted, until a good save or a remove', async () => {
+    const encryptor = new LockableEncryptor();
+    const { store, verifier } = setup({ encryptor });
+    expect((await store.save(KEY)).ok).toBe(true);
+    encryptor.locked = true;
+    const calls = verifier.calls;
+
+    const result = await store.test();
+    expect(result).toEqual({
       ok: false,
       error: 'unreadable',
-      status: { state: 'ok', last4: 'WXYZ' },
+      status: { state: 'invalid', last4: 'WXYZ' },
     });
-    expect(verifier.calls).toBe(0);
+    expect(verifier.calls).toBe(calls);
+    expect(mainArea({ kind: 'known', status: result.status }, false)).toBe('gate');
+    expect(mainArea({ kind: 'known', status: store.status() }, false)).toBe('gate');
+
+    encryptor.locked = false;
+    expect(await store.save(KEY_B)).toEqual({ ok: true, status: { state: 'ok', last4: 'BBBB' } });
+    encryptor.locked = true;
+    await store.test();
+    expect(store.status().state).toBe('invalid');
+    expect((await store.remove()).ok).toBe(true);
+    expect(store.status()).toEqual({ state: 'missing' });
   });
 
   it('results match the IPC schema and never contain the key', async () => {

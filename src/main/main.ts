@@ -1,28 +1,10 @@
-import {
-  app,
-  BrowserWindow,
-  ipcMain,
-  net,
-  protocol,
-  safeStorage,
-  session,
-  shell,
-  type IpcMainInvokeEvent,
-} from 'electron';
+import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  channels,
-  HealthReportSchema,
-  KeyRemoveResultSchema,
-  KeySetRequestSchema,
-  KeySetResultSchema,
-  KeyStatusSchema,
-  KeyTestResultSchema,
-  NoPayloadSchema,
-} from '../shared/ipc.js';
+import { channels } from '../shared/ipc.js';
 import { boot, type Core } from './boot.js';
 import { checkHealth } from './health.js';
+import { registerIpc } from './ipcHandlers.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
@@ -84,19 +66,8 @@ function lockDown(): void {
   });
 }
 
-function assertFromApp(event: IpcMainInvokeEvent): void {
-  if (!isAppSender(event.senderFrame?.url)) throw new Error('unknown sender');
-}
-
-function registerIpc(c: Core): void {
-  ipcMain.handle(channels.health, async (event) => {
-    assertFromApp(event);
-    const report = await checkHealth(c.db, c.telemetry.tracer, app.getVersion(), {
-      'ipc.channel': channels.health,
-    });
-    return HealthReportSchema.parse(report);
-  });
-
+/** Every IPC handler, each behind the sender and payload guard in ipcHandlers.ts. */
+function wireIpc(c: Core): void {
   const keys = new KeyStore({
     dir: dataDir(c.env),
     db: c.db,
@@ -106,27 +77,10 @@ function registerIpc(c: Core): void {
     // No Claude client yet. When one exists, cancel its in-flight requests and drop its key here.
     forgetKey: () => undefined,
   });
-  ipcMain.handle(channels.keyStatus, (event) => {
-    assertFromApp(event);
-    return KeyStatusSchema.parse(keys.status());
-  });
-  ipcMain.handle(channels.keySet, async (event, payload: unknown) => {
-    assertFromApp(event);
-    const text = KeySetRequestSchema.safeParse(payload);
-    const result = text.success
-      ? await keys.save(text.data)
-      : ({ ok: false, error: 'malformed' } as const);
-    return KeySetResultSchema.parse(result);
-  });
-  ipcMain.handle(channels.keyTest, async (event, payload: unknown) => {
-    assertFromApp(event);
-    NoPayloadSchema.parse(payload);
-    return KeyTestResultSchema.parse(await keys.test());
-  });
-  ipcMain.handle(channels.keyRemove, async (event, payload: unknown) => {
-    assertFromApp(event);
-    NoPayloadSchema.parse(payload);
-    return KeyRemoveResultSchema.parse(await keys.remove());
+  registerIpc(ipcMain, {
+    health: () =>
+      checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
+    keys,
   });
 }
 
@@ -153,7 +107,7 @@ app
     lockDown();
     core = await boot();
     serveRenderer();
-    registerIpc(core);
+    wireIpc(core);
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
