@@ -162,10 +162,10 @@
     "behavior": "Tutor replies render as Markdown with raw HTML stripped, and links open in the default browser, never in the app",
     "depends_on": ["chat-02"],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/chat-06",
     "verify": null,
-    "pr": null
+    "pr": "https://github.com/egPlusPlus/apoco/pull/15"
   },
   {
     "id": "chat-07",
@@ -330,10 +330,10 @@
     "behavior": "Settings shows this month's input and output tokens from agent_runs",
     "depends_on": ["claude-01"],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null
+    "status": "merged",
+    "branch": "feat/settings-01",
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/usage.spec.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/14"
   },
   {
     "id": "ship-01",
