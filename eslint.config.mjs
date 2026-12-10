@@ -5,6 +5,17 @@ import security from 'eslint-plugin-security';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+const NO_PROCESS_ENV = {
+  selector: "MemberExpression[object.name='process'][property.name='env']",
+  message: 'Read the environment only through parseEnv in src/shared/env.ts.',
+};
+
+// The plaintext API key leaves ApiKey only inside src/main/key/ (encrypt, verify).
+const NO_KEY_REVEAL = {
+  selector: "CallExpression[callee.property.name='reveal']",
+  message: 'ApiKey.reveal() is only for src/main/key/. Pass the ApiKey, never its text.',
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -40,18 +51,16 @@ export default tseslint.config(
         { 'ts-expect-error': 'allow-with-description' },
       ],
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: false }],
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: "MemberExpression[object.name='process'][property.name='env']",
-          message: 'Read the environment only through parseEnv in src/shared/env.ts.',
-        },
-      ],
+      'no-restricted-syntax': ['error', NO_PROCESS_ENV, NO_KEY_REVEAL],
     },
   },
   {
     files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**', 'tests/e2e/**'],
-    rules: { 'no-restricted-syntax': 'off' },
+    rules: { 'no-restricted-syntax': ['error', NO_KEY_REVEAL] },
+  },
+  {
+    files: ['src/main/key/**', 'tests/unit/apiKey.test.ts'],
+    rules: { 'no-restricted-syntax': ['error', NO_PROCESS_ENV] },
   },
   {
     files: ['renderer/**/*.tsx', 'renderer/**/*.ts'],
