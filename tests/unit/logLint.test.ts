@@ -9,7 +9,13 @@ import { describe, expect, it } from 'vitest';
 
 const ROOT = join(__dirname, '..', '..');
 const FIXTURES = join(ROOT, 'tests', 'lint-fixtures', 'log-bypass');
-const LOG_RULES = new Set(['no-console', 'no-restricted-globals', 'no-restricted-properties']);
+const LOG_RULES = new Set([
+  'no-console',
+  'no-restricted-globals',
+  'no-restricted-imports',
+  'no-restricted-properties',
+  'no-restricted-syntax',
+]);
 
 /** Lints files with the repo's own config, including the fixtures it normally ignores. */
 async function logErrors(files: string[]): Promise<Map<string, string[]>> {
@@ -42,10 +48,18 @@ describe('lint refuses every way around the logger', () => {
       'globalThisConsoleComputed.ts',
       'globalThisConsoleDestructure.ts',
       'globalThisProcess.ts',
+      'importConsole.ts',
+      'importConsoleBare.ts',
+      'importStderrBare.ts',
+      'importStdout.ts',
       'plainConsole.ts',
       'processAlias.ts',
       'processComputed.ts',
       'processDestructure.ts',
+      'reflectGetConsole.ts',
+      'reflectGetProcess.ts',
+      'writeFileSyncFd.ts',
+      'writeSyncFd.ts',
     ]);
   });
 

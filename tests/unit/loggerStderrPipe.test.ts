@@ -1,39 +1,26 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are fresh mkdtemp folders made by this test */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { writeLoggerChild } from './helpers/loggerChild.js';
 
 // The stderr copy runs in a real process whose stderr pipe the reader has closed, as when the app
-// is launched with `2>&1 | head`. The logger's two modules are transpiled to plain JS for it.
-
-const SRC = join(__dirname, '..', '..', 'src', 'main', 'log');
+// is launched with `2>&1 | head`.
 
 let work: string;
 beforeEach(() => {
   work = mkdtempSync(join(tmpdir(), 'apoco-log-pipe-'));
-  for (const name of ['logger', 'redact']) {
-    const source = readFileSync(join(SRC, `${name}.ts`), 'utf8');
-    const { outputText } = ts.transpileModule(source, {
-      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-    });
-    writeFileSync(join(work, `${name}.js`), outputText);
-  }
-  writeFileSync(join(work, 'package.json'), '{"type":"module"}');
-  writeFileSync(
-    join(work, 'child.js'),
-    [
-      "import { writeFileSync } from 'node:fs';",
-      "import { createLogger } from './logger.js';",
-      'const log = createLogger({ dir: process.argv[2], stderr: true });',
-      "const pad = 'p'.repeat(200);",
-      'for (let i = 0; i < 20000; i++) log.info(`line ${i}`, { pad });',
-      // Give the async EPIPE error events time to fire before declaring success.
-      "setTimeout(() => writeFileSync(process.argv[3], 'done'), 200);",
-    ].join('\n'),
-  );
+  writeLoggerChild(work, [
+    "import { writeFileSync } from 'node:fs';",
+    "import { createLogger } from './logger.js';",
+    'const log = createLogger({ dir: process.argv[2], stderr: true });',
+    "const pad = 'p'.repeat(200);",
+    'for (let i = 0; i < 20000; i++) log.info(`line ${i}`, { pad });',
+    // Give the async EPIPE error events time to fire before declaring success.
+    "setTimeout(() => writeFileSync(process.argv[3], 'done'), 200);",
+  ]);
 });
 afterEach(() => {
   rmSync(work, { recursive: true, force: true });

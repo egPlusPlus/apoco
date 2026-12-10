@@ -28,6 +28,28 @@ const NO_STDIO_PROPERTIES = ['stdout', 'stderr'].map((property) => ({
   property,
   message: LOG_MESSAGE,
 }));
+// Named imports of stdio from process, and any import of the console module.
+const NO_STDIO_IMPORTS = ['node:process', 'process']
+  .map((name) => ({ name, importNames: ['stdout', 'stderr'], message: LOG_MESSAGE }))
+  .concat(['node:console', 'console'].map((name) => ({ name, message: LOG_MESSAGE })));
+// Repo-wide: reflection on process/console, and writes straight to fd 1 or 2. Deliberate
+// indirection beyond these (and the rules above) is out of scope for lint.
+const NO_RAW_OUTPUT_SYNTAX = [
+  {
+    selector:
+      "CallExpression[callee.object.name='Reflect'][callee.property.name=/^(get|apply)$/][arguments.0.name=/^(process|console)$/]",
+    message: LOG_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression:matches([callee.name=/^(writeSync|writeFileSync|appendFileSync)$/], [callee.property.name=/^(writeSync|writeFileSync|appendFileSync)$/]):matches([arguments.0.value=1], [arguments.0.value=2])',
+    message: LOG_MESSAGE,
+  },
+];
+const NO_CHILD_PROCESS = {
+  name: 'child_process',
+  message: 'Use node:child_process execFile with fixed args.',
+};
 const LOGGED_FILES = [
   'src/main/**/*.ts',
   'src/shared/**/*.ts',
@@ -71,16 +93,16 @@ export default tseslint.config(
         { 'ts-expect-error': 'allow-with-description' },
       ],
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: false }],
-      'no-restricted-syntax': ['error', NO_PROCESS_ENV, NO_KEY_REVEAL],
+      'no-restricted-syntax': ['error', NO_PROCESS_ENV, NO_KEY_REVEAL, ...NO_RAW_OUTPUT_SYNTAX],
     },
   },
   {
     files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**', 'tests/e2e/**'],
-    rules: { 'no-restricted-syntax': ['error', NO_KEY_REVEAL] },
+    rules: { 'no-restricted-syntax': ['error', NO_KEY_REVEAL, ...NO_RAW_OUTPUT_SYNTAX] },
   },
   {
     files: ['src/main/key/**', 'tests/unit/apiKey.test.ts'],
-    rules: { 'no-restricted-syntax': ['error', NO_PROCESS_ENV] },
+    rules: { 'no-restricted-syntax': ['error', NO_PROCESS_ENV, ...NO_RAW_OUTPUT_SYNTAX] },
   },
   {
     files: ['renderer/**/*.tsx', 'renderer/**/*.ts'],
@@ -90,16 +112,7 @@ export default tseslint.config(
   },
   {
     files: ['src/main/**/*.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            { name: 'child_process', message: 'Use node:child_process execFile with fixed args.' },
-          ],
-        },
-      ],
-    },
+    rules: { 'no-restricted-imports': ['error', { paths: [NO_CHILD_PROCESS] }] },
   },
   {
     files: LOGGED_FILES,
@@ -108,6 +121,7 @@ export default tseslint.config(
       'no-console': 'error',
       'no-restricted-globals': ['error', NO_CONSOLE_GLOBAL],
       'no-restricted-properties': ['error', NO_CONSOLE_PROPERTY, ...NO_STDIO_PROPERTIES],
+      'no-restricted-imports': ['error', { paths: [NO_CHILD_PROCESS, ...NO_STDIO_IMPORTS] }],
     },
   },
   {

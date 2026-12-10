@@ -44,9 +44,24 @@ const MAX_DEPTH = 6;
 const LEVELS: readonly Level[] = ['debug', 'info', 'warn', 'error'];
 
 // O_NOFOLLOW: a main.log that is a symlink fails with ELOOP instead of writing (or chmodding)
-// wherever it points. The line is dropped, like any other write failure.
+// wherever it points. O_NONBLOCK: a FIFO with no reader fails at once instead of blocking main
+// forever. Whatever opens is then checked to be a regular file. A failure drops the line.
 const NOFOLLOW = constants.O_NOFOLLOW; // macOS and Linux, the only platforms this app runs on.
-const APPEND_FLAGS = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | NOFOLLOW;
+const SAFE = NOFOLLOW | constants.O_NONBLOCK;
+const APPEND_FLAGS = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | SAFE;
+
+/** Opens path and returns its fd and size, or throws (fd closed) unless it is a regular file. */
+function openRegular(path: string, flags: number): { fd: number; size: number } {
+  const fd = openSync(path, flags, 0o600);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error('not a regular file');
+    return { fd, size: stat.size };
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
 
 /**
  * The main-process log: JSON lines in <dir>/main.log, size-rotated, owner-only.
@@ -84,19 +99,11 @@ export function createLogger(options: LoggerOptions): Logger {
 
   function append(line: string): void {
     const bytes = Buffer.byteLength(line);
-    const fd = openSync(file, APPEND_FLAGS, 0o600);
-    const size = (() => {
-      try {
-        return fstatSync(fd).size;
-      } catch (error) {
-        closeSync(fd);
-        throw error;
-      }
-    })();
+    const { fd, size } = openRegular(file, APPEND_FLAGS);
     if (size > 0 && size + bytes > maxBytes) {
       closeSync(fd);
       rotate();
-      writeLine(openSync(file, APPEND_FLAGS, 0o600), line);
+      writeLine(openRegular(file, APPEND_FLAGS).fd, line);
     } else {
       writeLine(fd, line);
     }
@@ -126,14 +133,14 @@ export function createLogger(options: LoggerOptions): Logger {
   /** Rotated files stay 0600, even ones left too open by something else. Never follows links. */
   function tighten(path: string): void {
     try {
-      const fd = openSync(path, constants.O_RDONLY | NOFOLLOW);
+      const { fd } = openRegular(path, constants.O_RDONLY | SAFE);
       try {
         fchmodSync(fd, 0o600);
       } finally {
         closeSync(fd);
       }
     } catch {
-      // Missing or a symlink: leave it.
+      // Missing, a symlink or not a regular file: leave it.
     }
   }
 
