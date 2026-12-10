@@ -319,10 +319,10 @@
     "behavior": "Builder mode lists each agent's prompt, saves edits as new prompt_versions, and each agent_run records which version ran",
     "depends_on": ["claude-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/agents-01",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/17",
     "reference": "prototype/Main.dc.html (agents screen, 00-engine.md)"
   },
   {
