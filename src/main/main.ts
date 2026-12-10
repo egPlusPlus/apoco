@@ -33,6 +33,8 @@ import { TurnRunner } from './sessions/turns.js';
 import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
 import { inSpan } from './telemetry/tracing.js';
 import { pickModelFile } from './voice/modelDialog.js';
+import { Listener } from './voice/listener.js';
+import { selectTranscriber } from './voice/selectTranscriber.js';
 import { VoiceModels } from './voice/voiceModels.js';
 
 const SCHEME = 'app';
@@ -64,6 +66,8 @@ let registered: Registered | undefined;
 /** The notes folder's watcher; stopped on quit. */
 let notes: NotesLibrary | undefined;
 let turns: TurnRunner | undefined;
+/** The held mic's listen and its whisper-cli runs; closed (runs killed) on quit. */
+let listener: Listener | undefined;
 const log = openLog();
 
 function rendererRoot(): string {
@@ -180,6 +184,15 @@ function wireIpc(c: Core): void {
     log,
   });
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
+  const whisperHost = {
+    isPackaged: app.isPackaged,
+    getAppPath: () => app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+  };
+  listener = new Listener({
+    source: selectTranscriber(c.env, whisperHost, () => voiceModels.whisperPath()),
+    tracer: c.telemetry.tracer,
+  });
   notes = new NotesLibrary({
     db: c.db,
     tracer: c.telemetry.tracer,
@@ -193,6 +206,7 @@ function wireIpc(c: Core): void {
     sessions: { db: c.db, tracer: c.telemetry.tracer, drafts },
     turns,
     voice: { models: voiceModels, pickFile: pickModelFile },
+    listen: { listener },
     notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
     usage: { db: c.db, tracer: c.telemetry.tracer },
   });
@@ -286,6 +300,8 @@ async function closeDown(): Promise<void> {
   // Stop watching first: a pass that is still hashing then drops its result instead of
   // writing to a database that is about to close.
   notes?.close();
+  // Ends a held mic's listen and kills any whisper-cli still running.
+  listener?.close();
   const running = turns;
   if (running !== undefined) {
     running.abortAll();

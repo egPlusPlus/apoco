@@ -62,6 +62,12 @@ export class VoiceModels implements VoiceModelStore {
     return { whisper: find('whisper'), piper: find('piper') };
   }
 
+  /** The Whisper model's path, for main's own use, while it is there and passed this run's check. */
+  whisperPath(): string | undefined {
+    const row = this.rows().find((r) => r.kind === 'whisper');
+    return row !== undefined && this.stateOf(row) === 'ok' ? row.path : undefined;
+  }
+
   /** Starts this run's check of every stored row not yet checked; resolves when all are done. */
   async verify(): Promise<void> {
     await Promise.all(this.rows().map((row) => this.checkOnce(row)));

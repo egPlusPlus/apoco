@@ -7,6 +7,8 @@ import { inSpan } from './telemetry/tracing.js';
 /** The part of an IPC event the guard reads. Electron's IpcMainInvokeEvent fits. */
 export interface IpcSenderEvent {
   readonly senderFrame?: { readonly url: string } | null;
+  /** The sending window's webContents; its id says which window asked. */
+  readonly sender?: { readonly id: number };
 }
 /** An IpcMainEvent from sendSync: the reply is the first value assigned to returnValue. */
 export interface IpcSyncEvent extends IpcSenderEvent {
@@ -52,7 +54,7 @@ function accept<A extends unknown[]>(
   return parsed.success ? { ok: true, args: parsed.data } : { ok: false };
 }
 
-function refuse<R>(channel: string, spec: Spec<unknown[], R>): R {
+function refuse<R>(channel: string, spec: Pick<Spec<unknown[], R>, 'refused' | 'result'>): R {
   if (spec.refused === undefined) throw new Error(`malformed payload on ${channel}`);
   return spec.result.parse(spec.refused);
 }
@@ -67,10 +69,34 @@ export function guarded<A extends unknown[], R>(
   channel: InvokeChannel,
   spec: Spec<A, R>,
 ): void {
+  register(ipc, channel, spec, (span, _event, args) => spec.run(span, ...args));
+}
+
+/** guarded(), with the asking window's webContents id passed to run() first. */
+export function guardedFrom<A extends unknown[], R>(
+  ipc: IpcLike,
+  channel: InvokeChannel,
+  spec: Omit<Spec<A, R>, 'run'> & {
+    run(span: Span | undefined, window: number, ...args: A): R | Promise<R>;
+  },
+): void {
+  register(ipc, channel, spec, (span, event, args) => {
+    const window = event.sender?.id;
+    if (window === undefined) throw new Error('unknown sender');
+    return spec.run(span, window, ...args);
+  });
+}
+
+function register<A extends unknown[], R>(
+  ipc: IpcLike,
+  channel: InvokeChannel,
+  spec: Omit<Spec<A, R>, 'run'>,
+  run: (span: Span | undefined, event: IpcSenderEvent, args: A) => R | Promise<R>,
+): void {
   const call = async (span: Span | undefined, event: IpcSenderEvent, raw: unknown[]) => {
     const accepted = accept(channel, spec.args, event, raw);
-    if (!accepted.ok) return refuse(channel, spec as Spec<unknown[], R>);
-    return spec.result.parse(await spec.run(span, ...accepted.args));
+    if (!accepted.ok) return refuse(channel, spec);
+    return spec.result.parse(await run(span, event, accepted.args));
   };
   const { trace } = spec;
   ipc.handle(channel, (event, ...raw) =>
