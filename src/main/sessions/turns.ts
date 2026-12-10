@@ -14,10 +14,9 @@ import {
   type Unsent,
 } from '../../shared/sessionIpc.js';
 import type { CallInput, CallMeta, ClaudeResult, StreamedText } from '../claude/claudeClient.js';
-import { TUTOR_SYSTEM } from '../claude/agents.js';
 import type { ClaudeError } from '../claude/errors.js';
-import { promptVersion } from '../claude/promptVersions.js';
 import type { AttachmentStore } from '../attachments/attachmentStore.js';
+import { currentPrompt } from '../claude/promptVersions.js';
 import type { Db } from '../db/db.js';
 import type { EventSink } from '../ipcEvents.js';
 import type { Logger } from '../log/logger.js';
@@ -257,7 +256,7 @@ export class TurnRunner {
   ): Promise<'done' | 'interrupted' | TurnErrorKind> {
     const { db, events } = this.deps;
     const ids = { sessionId: turn.sessionId, turnId: turn.turnId };
-    const version = promptVersion(db, 'tutor', TUTOR_SYSTEM);
+    const prompt = currentPrompt(db, 'tutor');
     let images = 0;
     const messages = tutorHistory(db, turn.sessionId, (id) => {
       const block = this.deps.attachments.imageBlock(id);
@@ -267,12 +266,12 @@ export class TurnRunner {
     span.setAttributes({
       'turn.history_messages': messages.length,
       'turn.history_images': images,
-      'prompt.version': version,
+      'prompt.version': prompt.version,
     });
 
     const result = await client.streamText(
-      { agent: 'tutor', promptVersion: version, sessionId: turn.sessionId },
-      { system: TUTOR_SYSTEM, messages, signal: turn.controller.signal },
+      { agent: 'tutor', promptVersion: prompt.version, sessionId: turn.sessionId },
+      { system: prompt.text, messages, signal: turn.controller.signal },
       (text) => {
         const seq = turn.deltas;
         turn.text += text;

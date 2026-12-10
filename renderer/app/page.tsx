@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BuilderModeSchema } from '../../src/shared/agentsIpc';
 import type { KeyStatus } from '../../src/shared/ipc';
 import {
   mainArea,
@@ -8,6 +9,7 @@ import {
   takeStatusAnswer,
   type KeyView,
 } from '../../src/shared/keyGate';
+import { AgentsScreen } from './AgentsScreen';
 import { HomeScreen } from './HomeScreen';
 import { KeyGate, watchKeyChanges, watchKeyView } from './KeyGate';
 import { NotesScreen } from './NotesScreen';
@@ -16,7 +18,11 @@ import { SettingsScreen } from './SettingsScreen';
 import { Sidebar } from './Sidebar';
 
 /** A titled, empty screen; later features fill each one in. */
-function Placeholder({ screen }: { screen: Exclude<Screen, 'home' | 'settings' | 'notes'> }) {
+function Placeholder({
+  screen,
+}: {
+  screen: Exclude<Screen, 'home' | 'settings' | 'notes' | 'agents'>;
+}) {
   return <h1>{screenLabel(screen)}</h1>;
 }
 
@@ -25,9 +31,11 @@ interface CurrentProps {
   keyView: KeyView;
   onKeyStatus: (status: KeyStatus) => void;
   onSelect: (s: Screen) => void;
+  builder: boolean;
+  onBuilder: (on: boolean) => void;
 }
 
-function Current({ screen, keyView, onKeyStatus, onSelect }: CurrentProps) {
+function Current({ screen, keyView, onKeyStatus, onSelect, builder, onBuilder }: CurrentProps) {
   switch (screen) {
     case 'home':
       return (
@@ -38,7 +46,16 @@ function Current({ screen, keyView, onKeyStatus, onSelect }: CurrentProps) {
         />
       );
     case 'settings':
-      return <SettingsScreen keyView={keyView} onKeyStatus={onKeyStatus} />;
+      return (
+        <SettingsScreen
+          keyView={keyView}
+          onKeyStatus={onKeyStatus}
+          builder={builder}
+          onBuilder={onBuilder}
+        />
+      );
+    case 'agents':
+      return <AgentsScreen />;
     case 'notes':
       return <NotesScreen />;
     default:
@@ -50,6 +67,17 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>(HOME);
   // The one copy of the key's status in the window; Settings reports every change to it here.
   const [keyView, setKeyView] = useState<KeyView>({ kind: 'loading' });
+  // settings.builder_mode: off until main says otherwise.
+  const [builder, setBuilder] = useState(false);
+
+  useEffect(() => {
+    window.apoco
+      ?.builderMode()
+      .then((mode) => {
+        setBuilder(BuilderModeSchema.parse(mode).on);
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(
     () =>
@@ -71,7 +99,7 @@ export default function App() {
 
   return (
     <div className="shell">
-      <Sidebar current={screen} onSelect={setScreen} />
+      <Sidebar current={screen} onSelect={setScreen} builder={builder} />
       <main>
         {area === 'gate' && (
           <KeyGate
@@ -85,6 +113,8 @@ export default function App() {
             screen={screen}
             keyView={keyView}
             onSelect={setScreen}
+            builder={builder}
+            onBuilder={setBuilder}
             onKeyStatus={(status) => {
               setKeyView({ kind: 'known', status });
             }}

@@ -1,5 +1,5 @@
-/** The screens the sidebar can switch between, in sidebar order. */
-export const SCREENS = ['home', 'courses', 'notes', 'review', 'settings'] as const;
+/** The screens the sidebar can switch between, in sidebar order. Agents shows in Builder mode. */
+export const SCREENS = ['home', 'courses', 'notes', 'review', 'agents', 'settings'] as const;
 export type Screen = (typeof SCREENS)[number];
 
 export const HOME: Screen = 'home';
@@ -15,6 +15,8 @@ export function screenLabel(screen: Screen): string {
       return 'Notes';
     case 'review':
       return 'Review';
+    case 'agents':
+      return 'Agents';
     case 'settings':
       return 'Settings';
   }

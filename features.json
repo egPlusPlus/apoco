@@ -151,10 +151,10 @@
     "behavior": "Pasting or dropping a PNG, JPEG, WebP or GIF stores it by hash, resized to at most 1568 px on the long edge, and sends it with the message as an image block",
     "depends_on": ["chat-02"],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/chat-05",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/22",
     "reference": "prototype/Main.dc.html (composer)"
   },
   {
@@ -364,9 +364,9 @@
     "behavior": "Builder mode lists each agent's prompt, saves edits as new prompt_versions, and each agent_run records which version ran",
     "depends_on": ["claude-01"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/agents-01",
-    "verify": null,
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/agents.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/17",
     "reference": "prototype/Main.dc.html (agents screen, 00-engine.md)"
   },

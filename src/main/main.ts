@@ -15,6 +15,7 @@ import { channels } from '../shared/ipc.js';
 import { AttachmentStore } from './attachments/attachmentStore.js';
 import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { ClientHolder } from './claude/clientHolder.js';
+import { seedPrompts } from './claude/promptVersions.js';
 import { selectClaudeTransport } from './claude/selectTransport.js';
 import { checkHealth } from './health.js';
 import { openWindowRequest } from './externalLinks.js';
@@ -143,6 +144,8 @@ function checkIpcSurface(): void {
 
 /** Every IPC handler, each behind the sender and payload guard in ipcHandlers.ts. */
 function wireIpc(c: Core): void {
+  // Shipped prompts become versions before any call (a newer one never replaces your edit).
+  seedPrompts(c.db);
   const keys = new KeyStore({
     dir: dataDir(c.env),
     db: c.db,
@@ -213,6 +216,7 @@ function wireIpc(c: Core): void {
     notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
     usage: { db: c.db, tracer: c.telemetry.tracer },
     attachments: { store: attachments, tracer: c.telemetry.tracer },
+    agents: { db: c.db, tracer: c.telemetry.tracer },
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.
   void voiceModels.verify();

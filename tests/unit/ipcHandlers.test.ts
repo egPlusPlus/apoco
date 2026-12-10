@@ -12,6 +12,7 @@ import { channels, contract, keyEvents, type KeyStatus } from '../../src/shared/
 import { notesChannels } from '../../src/shared/notesIpc.js';
 import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
 import { usageChannels } from '../../src/shared/usageIpc.js';
+import { agentsChannels } from '../../src/shared/agentsIpc.js';
 import { listenChannels } from '../../src/shared/listenIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
@@ -123,6 +124,7 @@ function setup() {
     turns: turns(),
     usage: scratch,
     attachments: { store: noAttachments, tracer: scratch.tracer },
+    agents: scratch,
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
     await Promise.resolve();
@@ -152,7 +154,7 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session, turn, notes, usage, listen and attachment channel', () => {
+  it('the contract is every key, session, turn, notes, usage, agents, listen and attachment channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
       [
         ...ALL,
@@ -161,6 +163,7 @@ describe('registerIpc', () => {
         ...Object.values(notesChannels),
         ...Object.values(usageChannels),
         ...Object.values(attachmentChannels),
+        ...Object.values(agentsChannels),
         ...Object.values(listenChannels),
       ].sort(),
     );
@@ -236,6 +239,7 @@ describe('registerIpc', () => {
         turns: turns(),
         usage: scratch,
         attachments: { store: noAttachments, tracer: scratch.tracer },
+        agents: scratch,
       },
     );
     const status = listeners.get(channels.keyStatus);

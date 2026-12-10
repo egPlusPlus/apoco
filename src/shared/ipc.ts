@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AttachmentBridge, attachmentChannels } from './attachmentIpc.js';
+import type { AgentsBridge, agentsChannels } from './agentsIpc.js';
 import type { ListenBridge, listenChannels } from './listenIpc.js';
 import type { NotesBridge, notesChannels } from './notesIpc.js';
 import type {
@@ -164,6 +165,7 @@ type Turns = typeof turnChannels;
 type TurnEvents = typeof turnEvents;
 type Usage = typeof usageChannels;
 type Attachments = typeof attachmentChannels;
+type Agents = typeof agentsChannels;
 type Listen = typeof listenChannels;
 
 /**
@@ -194,6 +196,10 @@ export const contract = {
     'query:usage' satisfies Usage['month'],
     'attachment:add' satisfies Attachments['add'],
     'query:attachment' satisfies Attachments['get'],
+    'query:agents' satisfies Agents['list'],
+    'agent:prompt:save' satisfies Agents['save'],
+    'query:builder-mode' satisfies Agents['builderMode'],
+    'settings:builder-mode' satisfies Agents['setBuilderMode'],
     'voice:listen:start' satisfies Listen['start'],
     'voice:pcm' satisfies Listen['pcm'],
     'voice:listen:stop' satisfies Listen['stop'],
@@ -217,7 +223,14 @@ export type EventChannel = (typeof contract.events)[number];
 
 /** The API the preload script exposes as window.apoco. */
 export interface ApocoBridge
-  extends SessionBridge, TurnBridge, NotesBridge, UsageBridge, ListenBridge, AttachmentBridge {
+  extends
+    SessionBridge,
+    TurnBridge,
+    NotesBridge,
+    UsageBridge,
+    AgentsBridge,
+    ListenBridge,
+    AttachmentBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */

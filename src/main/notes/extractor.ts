@@ -1,9 +1,8 @@
 import { SpanStatusCode, type Tracer } from '@opentelemetry/api';
 import { z } from 'zod';
-import { EXTRACTOR_SYSTEM } from '../claude/agents.js';
 import type { ClaudeClient } from '../claude/claudeClient.js';
 import type { ClaudeError } from '../claude/errors.js';
-import { promptVersion } from '../claude/promptVersions.js';
+import { currentPrompt } from '../claude/promptVersions.js';
 import type { Db } from '../db/db.js';
 
 /** A current passage of the note, as the extractor needs it. */
@@ -91,9 +90,9 @@ export interface Prompt {
   readonly text: string;
 }
 
-/** The extractor's system prompt and its prompt_versions.version. */
+/** The extractor's current system prompt (shipped or edited in Builder mode) and its version. */
 export function extractorPrompt(db: Db): Prompt {
-  return { version: promptVersion(db, 'extractor', EXTRACTOR_SYSTEM), text: EXTRACTOR_SYSTEM };
+  return currentPrompt(db, 'extractor');
 }
 
 export interface ExtractorDeps {

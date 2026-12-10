@@ -138,7 +138,7 @@ SCHEMA = [
   ('agent_runs','One row per Claude call. No prompt text, no headers, no key.',[('id','TEXT PK',''),('agent','TEXT',''),('model','TEXT',''),('effort','TEXT',''),
     ('session_id','TEXT NULL',''),('prompt_version','INTEGER',''),('input_tokens, output_tokens','INTEGER',''),('cache_read, cache_write','INTEGER','to check caching works'),
     ('stop_reason','TEXT','end_turn · max_tokens · refusal'),('error','TEXT NULL','SDK error class'),('latency_ms','INTEGER',''),('created_at','INTEGER','')]),
-  ('prompt_versions','Agent prompts you can edit in builder mode.',[('agent','TEXT','PK with version'),('version','INTEGER',''),('system_text','TEXT',''),('created_at','INTEGER','')]),
+  ('prompt_versions','Agent prompts you can edit in builder mode. Append-only: every save is a new version, and triggers reject UPDATE and DELETE.',[('agent','TEXT','PK with version'),('version','INTEGER',''),('system_text','TEXT',''),('created_at','INTEGER','')]),
  ]),
 ]
 ntables = sum(len(g[2]) for g in SCHEMA)

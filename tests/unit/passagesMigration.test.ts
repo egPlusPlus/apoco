@@ -32,8 +32,8 @@ const insertPassage = (db: Db, id: string, ord: number, supersededAt: number | n
     .run(id, SOURCE, ord, supersededAt);
 
 describe('migration 6: passage offsets', () => {
-  it('is the last migration', () => {
-    expect(migrations.map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6]);
+  it('comes after migration 5', () => {
+    expect(migrations.map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(migrations.find((m) => m.id === OFFSETS_ID)?.sql).toContain('passages_new');
   });
 
