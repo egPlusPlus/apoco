@@ -650,3 +650,35 @@ h1 {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.8125rem;
 }
+
+/* Images pasted or dropped into the composer (chat-05). */
+img.attachment {
+  display: block;
+  max-width: min(100%, 20rem);
+  max-height: 14rem;
+  border-radius: 0.5rem;
+  object-fit: contain;
+}
+.message img.attachment {
+  margin-bottom: 0.5rem;
+}
+.attachment-pending {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+.attachment-pending img.attachment {
+  max-height: 6rem;
+}
+.attachment-pending button {
+  border: 1px solid color-mix(in srgb, var(--grey) 45%, transparent);
+  border-radius: 0.5rem;
+  background: var(--selected);
+  color: var(--ink);
+  font: inherit;
+  padding: 0.25rem 0.625rem;
+}
+.attachment-pending button:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}

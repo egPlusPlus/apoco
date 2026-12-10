@@ -222,6 +222,8 @@ export const SessionSendRequestSchema = z.strictObject({
   sessionId: UlidSchema,
   text: TurnTextSchema,
   via: z.enum(VIA),
+  /** An image from attachment:add, sent before the text (chat-05). */
+  attachmentId: UlidSchema.optional(),
 });
 export type SessionSendRequest = z.input<typeof SessionSendRequestSchema>;
 
@@ -248,6 +250,8 @@ export const MessageViewSchema = z.strictObject({
   role: z.enum(MESSAGE_ROLES),
   text: z.string(),
   interrupted: z.boolean(),
+  /** The image sent with it, shown through query:attachment. */
+  attachmentId: UlidSchema.optional(),
 });
 export type MessageView = z.infer<typeof MessageViewSchema>;
 
@@ -331,6 +335,8 @@ export const UnsentSchema = z.strictObject({
   draft: z.string().max(MAX_TURN_TEXT),
   /** The draft's new revision: later saves name it (SessionDraftRequest.rev). */
   rev: z.number().int().positive(),
+  /** The image sent with it (chat-05), back in the composer with the text. */
+  attachmentId: UlidSchema.optional(),
 });
 export type Unsent = z.infer<typeof UnsentSchema>;
 

@@ -1,5 +1,6 @@
 import type {
   BetaContentBlockParam,
+  BetaImageBlockParam,
   BetaMessageParam,
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { ulid } from 'ulid';
@@ -20,6 +21,7 @@ const MessageRow = z.object({
   role: z.enum(MESSAGE_ROLES),
   text: z.string(),
   content_json: z.string().nullable(),
+  attachment_id: z.string().nullable(),
   interrupted: z.union([z.literal(0), z.literal(1)]),
 });
 type MessageRow = z.infer<typeof MessageRow>;
@@ -30,6 +32,7 @@ const toView = (r: MessageRow): MessageView =>
     role: r.role,
     text: r.text,
     interrupted: r.interrupted === 1,
+    ...(r.attachment_id === null ? {} : { attachmentId: r.attachment_id }),
   });
 
 /** Claude content blocks as stored: an array of objects that each name their type. */
@@ -39,7 +42,7 @@ function rows(db: Db, sessionId: string): MessageRow[] {
   return z.array(MessageRow).parse(
     db
       .prepare(
-        `SELECT id, role, text, content_json, interrupted FROM messages
+        `SELECT id, role, text, content_json, attachment_id, interrupted FROM messages
            WHERE session_id = ? ORDER BY created_at, rowid`,
       )
       .all(sessionId),
@@ -59,8 +62,9 @@ export function isOpen(db: Db, sessionId: string): boolean {
 
 /**
  * Stores a message you sent as text with content_json [{type:'text'}] (as chat-01 stores the
- * question), and clears the session's draft, in one transaction. Null when the session is
- * unknown or not open; then nothing is written.
+ * question), and its image's attachment id, and clears the session's draft, in one
+ * transaction. Null when the session is unknown or not open; then nothing is written. Throws,
+ * writing nothing, for an attachment id that isn't stored (the foreign key).
  */
 export function addUserMessage(
   db: Db,
@@ -68,6 +72,7 @@ export function addUserMessage(
   text: string,
   via: (typeof VIA)[number],
   now = Date.now(),
+  attachmentId?: string,
 ): MessageView | null {
   const id = ulid(now);
   const content = JSON.stringify([{ type: 'text', text }]);
@@ -77,12 +82,14 @@ export function addUserMessage(
       .run(now, sessionId);
     if (changes !== 1) return false;
     db.prepare(
-      `INSERT INTO messages (id, session_id, role, text, content_json, via, created_at)
-       VALUES (?, ?, 'user', ?, ?, ?, ?)`,
-    ).run(id, sessionId, text, content, via, now);
+      `INSERT INTO messages (id, session_id, role, text, content_json, attachment_id, via,
+         created_at)
+       VALUES (?, ?, 'user', ?, ?, ?, ?, ?)`,
+    ).run(id, sessionId, text, content, attachmentId ?? null, via, now);
     return true;
   })();
-  return stored ? { id, role: 'user', text, interrupted: false } : null;
+  if (!stored) return null;
+  return { id, role: 'user', text, interrupted: false, ...(attachmentId && { attachmentId }) };
 }
 
 /**
@@ -176,23 +183,73 @@ export function lastRole(db: Db, sessionId: string): (typeof MESSAGE_ROLES)[numb
   return rows(db, sessionId).at(-1)?.role ?? null;
 }
 
+/** How many images one request replays: the most recent ones, within a base64 budget. */
+export const MAX_REPLAYED_IMAGES = 3;
+/** The API refuses a request over 32 MB; images past this much base64 are left out, oldest first. */
+export const MAX_REPLAYED_IMAGE_BASE64 = 15 * 1024 * 1024;
+/** What a message whose image is no longer sent carries in its place. */
+export const IMAGE_PLACEHOLDER = '[image shared earlier]';
+
+export interface TutorHistory {
+  readonly messages: BetaMessageParam[];
+  /** Image blocks sent, and images left out (over the limits, or their file is gone). */
+  readonly imagesSent: number;
+  readonly imagesOmitted: number;
+}
+
 /**
  * The thread as the tutor is sent it: each message's content_json unchanged (thinking blocks
- * included), or its text when content_json is missing. A message with neither (a reply
- * stopped before any text) is left out, and neighbours from the same role are joined, since
- * the API takes alternating turns.
+ * included), or its text when content_json is missing. The most recent MAX_REPLAYED_IMAGES
+ * images that fit in MAX_REPLAYED_IMAGE_BASE64 go before their message's text; older ones are
+ * replaced by IMAGE_PLACEHOLDER, so a long thread never grows past the API's request limit. An
+ * image whose file is gone is left out. A message with no content (a reply stopped before any
+ * text) is left out, and neighbours from the same role are joined, since the API takes
+ * alternating turns.
  */
-export function tutorHistory(db: Db, sessionId: string): BetaMessageParam[] {
-  const history: BetaMessageParam[] = [];
-  for (const row of rows(db, sessionId)) {
-    const content = contentOf(row);
+export function tutorHistory(
+  db: Db,
+  sessionId: string,
+  image: (attachmentId: string) => BetaImageBlockParam | null,
+): TutorHistory {
+  const all = rows(db, sessionId);
+  const sent = new Map<string, BetaImageBlockParam>();
+  const placeholders = new Set<string>();
+  let budget = MAX_REPLAYED_IMAGE_BASE64;
+  let full = false;
+  let omitted = 0;
+  // Newest first: once one doesn't fit, every older image is left out too.
+  for (const row of all.toReversed()) {
+    if (row.attachment_id === null) continue;
+    if (sent.size >= MAX_REPLAYED_IMAGES) full = true;
+    const block = full ? null : image(row.attachment_id);
+    const size = block?.source.type === 'base64' ? block.source.data.length : 0;
+    if (block !== null && size <= budget) {
+      sent.set(row.id, block);
+      budget -= size;
+      continue;
+    }
+    omitted += 1;
+    // A file that is gone is just left out; an image over the limits leaves a placeholder.
+    if (block !== null) full = true;
+    if (full) placeholders.add(row.id);
+  }
+  const messages: BetaMessageParam[] = [];
+  for (const row of all) {
+    const block = sent.get(row.id);
+    const before: BetaContentBlockParam[] =
+      block !== undefined
+        ? [block]
+        : placeholders.has(row.id)
+          ? [{ type: 'text', text: IMAGE_PLACEHOLDER }]
+          : [];
+    const content = [...before, ...contentOf(row)];
     if (content.length === 0) continue;
     const role = row.role === 'user' ? 'user' : 'assistant';
-    const last = history.at(-1);
+    const last = messages.at(-1);
     if (last?.role === role && Array.isArray(last.content)) last.content.push(...content);
-    else history.push({ role, content });
+    else messages.push({ role, content });
   }
-  return history;
+  return { messages, imagesSent: sent.size, imagesOmitted: omitted };
 }
 
 function contentOf(row: MessageRow): BetaContentBlockParam[] {

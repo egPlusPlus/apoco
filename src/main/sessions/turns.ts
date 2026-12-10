@@ -15,6 +15,7 @@ import {
 } from '../../shared/sessionIpc.js';
 import type { CallInput, CallMeta, ClaudeResult, StreamedText } from '../claude/claudeClient.js';
 import type { ClaudeError } from '../claude/errors.js';
+import type { AttachmentStore } from '../attachments/attachmentStore.js';
 import { currentPrompt } from '../claude/promptVersions.js';
 import type { Db } from '../db/db.js';
 import type { EventSink } from '../ipcEvents.js';
@@ -54,6 +55,8 @@ export interface TurnDeps {
   /** Where turn events go: every app window, each keeping its own session's (ipcEvents.ts). */
   readonly events: EventSink;
   readonly log: Pick<Logger, 'error'>;
+  /** Where the images sent with messages are read from, each turn. */
+  readonly attachments: Pick<AttachmentStore, 'imageBlock'>;
 }
 
 interface Turn {
@@ -69,7 +72,8 @@ interface Turn {
   /** The call has returned and its reply is being stored: too late to stop. */
   settling: boolean;
   /** The message this turn answers, when the turn came from send(): a 401 returns it to the draft. */
-  readonly sent: { readonly id: string; readonly text: string } | undefined;
+  readonly sent:
+    { readonly id: string; readonly text: string; readonly attachmentId?: string } | undefined;
 }
 
 /**
@@ -97,9 +101,21 @@ export class TurnRunner {
       span?.setAttribute('turn.refused', refused ?? 'no-key');
       return { ok: false, error: refused ?? 'no-key' };
     }
-    const message = addUserMessage(this.deps.db, request.sessionId, request.text, request.via);
+    const { db } = this.deps;
+    const message = addUserMessage(
+      db,
+      request.sessionId,
+      request.text,
+      request.via,
+      Date.now(),
+      request.attachmentId,
+    );
     if (message === null) return { ok: false, error: 'closed' };
-    const turnId = this.start(request.sessionId, client, { id: message.id, text: message.text });
+    const turnId = this.start(request.sessionId, client, {
+      id: message.id,
+      text: message.text,
+      ...(message.attachmentId !== undefined && { attachmentId: message.attachmentId }),
+    });
     span?.setAttributes({ 'turn.id': turnId, 'message.id': message.id });
     return { ok: true, turnId, message };
   }
@@ -170,7 +186,8 @@ export class TurnRunner {
       const draft = returnToDraft(this.deps.db, turn.sessionId, sent.id);
       if (draft === null) return undefined;
       const rev = this.deps.drafts.bump(turn.sessionId);
-      return { messageId: sent.id, text: sent.text, draft, rev };
+      const image = sent.attachmentId === undefined ? {} : { attachmentId: sent.attachmentId };
+      return { messageId: sent.id, text: sent.text, draft, rev, ...image };
     } catch (error: unknown) {
       this.deps.log.error('turn.unsend_failed', {
         sessionId: turn.sessionId,
@@ -246,9 +263,12 @@ export class TurnRunner {
     const { db, events } = this.deps;
     const ids = { sessionId: turn.sessionId, turnId: turn.turnId };
     const prompt = currentPrompt(db, 'tutor');
-    const messages = tutorHistory(db, turn.sessionId);
+    const history = tutorHistory(db, turn.sessionId, (id) => this.deps.attachments.imageBlock(id));
+    const { messages } = history;
     span.setAttributes({
       'turn.history_messages': messages.length,
+      'turn.history_images': history.imagesSent,
+      'turn.history_images_omitted': history.imagesOmitted,
       'prompt.version': prompt.version,
     });
 

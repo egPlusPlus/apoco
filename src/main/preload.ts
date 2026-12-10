@@ -29,6 +29,11 @@ import type {
 import type { NotesBridge, NotesPickResult, NotesView, notesChannels } from '../shared/notesIpc.js';
 import type { UsageMonth, usageChannels } from '../shared/usageIpc.js';
 import type {
+  AttachmentAddResult,
+  AttachmentBridge,
+  attachmentChannels,
+} from '../shared/attachmentIpc.js';
+import type {
   AgentsBridge,
   AgentView,
   BuilderMode,
@@ -109,6 +114,16 @@ const turns: TurnBridge = {
   },
 };
 
+const ATTACHMENT_ADD: (typeof attachmentChannels)['add'] = 'attachment:add';
+const QUERY_ATTACHMENT: (typeof attachmentChannels)['get'] = 'query:attachment';
+
+// Only the image's bytes cross; main checks, resizes and stores them.
+const attachments: AttachmentBridge = {
+  addAttachment: (bytes) =>
+    ipcRenderer.invoke(ATTACHMENT_ADD, bytes) as Promise<AttachmentAddResult>,
+  getAttachment: (id) => ipcRenderer.invoke(QUERY_ATTACHMENT, id) as Promise<string | null>,
+};
+
 const QUERY_AGENTS: (typeof agentsChannels)['list'] = 'query:agents';
 const PROMPT_SAVE: (typeof agentsChannels)['save'] = 'agent:prompt:save';
 const QUERY_BUILDER: (typeof agentsChannels)['builderMode'] = 'query:builder-mode';
@@ -158,6 +173,7 @@ const bridge: ApocoBridge = {
   ...sessions,
   ...notes,
   ...turns,
+  ...attachments,
   ...agents,
   ...listen,
 };

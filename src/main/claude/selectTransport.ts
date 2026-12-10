@@ -1,5 +1,8 @@
+import sharp from 'sharp';
+import { z } from 'zod';
 import type { AppEnv } from '../../shared/env.js';
 import type { Fetch } from '../key/claudeSdk.js';
+import { invalidMessages, lastImages } from './requestShape.js';
 
 /** How ClaudeClient reaches Anthropic: the SDK's own fetch unless set. */
 export interface ClaudeTransport {
@@ -104,6 +107,28 @@ export function replyEvents(chunks: readonly string[]): string[] {
 }
 
 /**
+ * What the scripted transport answers: a 400 for messages the real API would refuse, a line
+ * naming the type and size of the images in the last message (so e2e can see what was sent),
+ * or `reply`.
+ */
+async function scriptedAnswer(body: unknown, reply: string): Promise<string | Response> {
+  const parsed = z
+    .record(z.string(), z.unknown())
+    .safeParse(typeof body === 'string' ? JSON.parse(body) : undefined);
+  if (!parsed.success || invalidMessages(parsed.data) !== undefined) {
+    const error = { type: 'error', error: { type: 'invalid_request_error', message: 'scripted' } };
+    return new Response(JSON.stringify(error), { status: 400 });
+  }
+  const images = await Promise.all(
+    lastImages(parsed.data).map(async ({ mime, bytes }) => {
+      const meta = await sharp(bytes).metadata();
+      return `I see your ${mime} image, ${String(meta.width)}×${String(meta.height)} px.`;
+    }),
+  );
+  return images.length === 0 ? reply : images.join(' ');
+}
+
+/**
  * A key holding this is one the scripted transport answers 401: a key Anthropic accepted when it
  * was saved and has since revoked, for key-04's e2e test. Only fake keys are ever used there.
  */
@@ -144,8 +169,8 @@ function revokedAfter(ms: number, signal: AbortSignal | undefined): Promise<Resp
 }
 
 /**
- * A fetch that answers every request with SCRIPTED_TUTOR_REPLY as a stream, one word each
- * SCRIPTED_CHUNK_MS, and stops when the request is aborted; or, when the key holds
+ * A fetch that answers every request with SCRIPTED_TUTOR_REPLY (or see scriptedAnswer) as a
+ * stream, one word each SCRIPTED_CHUNK_MS, and stops when the request is aborted; or, when the key holds
  * SCRIPTED_REVOKED_MARKER, with a 401 after revokedMs. It never touches the network.
  */
 export function scriptedTutorFetch(
@@ -153,9 +178,11 @@ export function scriptedTutorFetch(
   chunkMs = SCRIPTED_CHUNK_MS,
   revokedMs = SCRIPTED_REVOKED_MS,
 ): Fetch {
-  return (input, init) => {
+  return async (input, init) => {
     if (revoked(input, init)) return revokedAfter(revokedMs, init?.signal ?? undefined);
-    const words = reply.split(/(?<= )/);
+    const answer = await scriptedAnswer(init?.body, reply);
+    if (answer instanceof Response) return answer;
+    const words = answer.split(/(?<= )/);
     const events = replyEvents(words);
     const encoder = new TextEncoder();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -190,8 +217,6 @@ export function scriptedTutorFetch(
         if (timer !== undefined) clearTimeout(timer);
       },
     });
-    return Promise.resolve(
-      new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
-    );
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   };
 }

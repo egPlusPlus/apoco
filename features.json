@@ -151,9 +151,9 @@
     "behavior": "Pasting or dropping a PNG, JPEG, WebP or GIF stores it by hash, resized to at most 1568 px on the long edge, and sends it with the message as an image block",
     "depends_on": ["chat-02"],
     "risky": false,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/chat-05",
-    "verify": null,
+    "verify": "npx vitest run tests/unit/attachments.test.ts tests/unit/attachmentIpc.test.ts tests/unit/turns.test.ts && npm run build && APOCO_ENV=ci npx playwright test tests/e2e/attach.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/22",
     "reference": "prototype/Main.dc.html (composer)"
   },

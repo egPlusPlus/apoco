@@ -193,5 +193,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-016",
+    "title": "An image attached while a send is in flight may be cleared when the send finishes",
+    "expected": "Only the image that was sent is cleared",
+    "saw": "Unproven: clearIf(sentId) should keep it but no test covers it",
+    "repro": "Mutate clearIf(id) to clear() and add an e2e that attaches a second image during a slow send",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]

@@ -39,6 +39,7 @@ export function registerTurnIpc(ipc: IpcLike, deps: TurnIpcDeps): void {
         'session.id': request.sessionId,
         'message.chars': request.text.length,
         'message.via': request.via,
+        ...(request.attachmentId && { 'message.attachment_id': request.attachmentId }),
       });
       return turns.send(request, span);
     },
