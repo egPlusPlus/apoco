@@ -377,4 +377,38 @@ export const migrations: readonly Migration[] = [
       FROM problems p JOIN problem_done d ON d.problem_id = p.id;
     `,
   },
+  {
+    id: 4,
+    name: 'agent_runs stop_reason matches the SDK',
+    // @anthropic-ai/sdk 1.19.0's BetaStopReason adds 'compaction' and
+    // 'model_context_window_exceeded' to migration 2's list; a call that ended with one must
+    // still get its row. SQLite can't alter a CHECK, so the table is rebuilt (the documented
+    // 12-step way: migrate() runs this with foreign keys off and checks them before commit).
+    sql: `
+      CREATE TABLE agent_runs_new (
+        id             TEXT PRIMARY KEY CHECK (length(id) = 26),
+        agent          TEXT NOT NULL CHECK (agent <> ''),
+        model          TEXT NOT NULL CHECK (model <> ''),
+        effort         TEXT NOT NULL CHECK (effort IN ('low', 'medium', 'high', 'max')),
+        session_id     TEXT REFERENCES sessions (id),
+        prompt_version INTEGER NOT NULL CHECK (prompt_version >= 0),
+        input_tokens   INTEGER NOT NULL CHECK (input_tokens >= 0),
+        output_tokens  INTEGER NOT NULL CHECK (output_tokens >= 0),
+        cache_read     INTEGER NOT NULL CHECK (cache_read >= 0),
+        cache_write    INTEGER NOT NULL CHECK (cache_write >= 0),
+        stop_reason    TEXT CHECK (stop_reason IN (
+                         'end_turn', 'max_tokens', 'refusal', 'stop_sequence', 'tool_use', 'pause_turn',
+                         'compaction', 'model_context_window_exceeded')),
+        error          TEXT,
+        latency_ms     INTEGER NOT NULL CHECK (latency_ms >= 0),
+        created_at     INTEGER NOT NULL,
+        CHECK (stop_reason IS NOT NULL OR error IS NOT NULL)
+      ) STRICT;
+      INSERT INTO agent_runs_new SELECT * FROM agent_runs;
+      DROP TABLE agent_runs;
+      ALTER TABLE agent_runs_new RENAME TO agent_runs;
+      CREATE INDEX agent_runs_session ON agent_runs (session_id);
+      CREATE INDEX agent_runs_created ON agent_runs (created_at);
+    `,
+  },
 ];
