@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   VoicePickResultSchema,
-  VoiceStatusSchema,
   voiceReady,
   type VoiceKind,
   type VoiceModel,
   type VoiceModelError,
   type VoiceStatus,
 } from '../../src/shared/ipc';
+import { publishVoiceStatus, useVoiceStatus } from './voiceStatusStore';
 
 interface Row {
   readonly kind: VoiceKind;
@@ -62,40 +62,14 @@ const STATE_NOTE: Record<Exclude<VoiceModel['state'], 'ok'>, string> = {
   missing: 'file missing, so voice is off. Choose it again.',
   changed: 'this file changed since you added it, so voice is off. Choose it again.',
 };
-/** How often Settings asks again while a stored model is still being checked. */
-const CHECKING_POLL_MS = 500;
-
 const NO_BRIDGE = 'Open Apoco from the Mac app, not a browser.';
 const BROKE = 'Something went wrong. Nothing was changed.';
 const EMPTY: VoiceStatus = { whisper: null, piper: null };
 
 export function VoiceSection() {
-  const [status, setStatus] = useState<VoiceStatus>(EMPTY);
+  const status = useVoiceStatus() ?? EMPTY;
   const [busy, setBusy] = useState<VoiceKind | undefined>();
   const [errors, setErrors] = useState<Partial<Record<VoiceKind, string>>>({});
-
-  const checking = status.whisper?.state === 'checking' || status.piper?.state === 'checking';
-
-  // Loads the status, and asks again while main is still checking a stored model.
-  useEffect(() => {
-    let live = true;
-    const bridge = window.apoco;
-    if (bridge === undefined) return;
-    const load = () => {
-      bridge
-        .voiceStatus()
-        .then((s) => {
-          if (live) setStatus(VoiceStatusSchema.parse(s));
-        })
-        .catch(() => undefined);
-    };
-    const timer = checking ? window.setInterval(load, CHECKING_POLL_MS) : undefined;
-    if (!checking) load();
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-    };
-  }, [checking]);
 
   async function choose(kind: VoiceKind) {
     const bridge = window.apoco;
@@ -107,7 +81,7 @@ export function VoiceSection() {
     setErrors((e) => ({ ...e, [kind]: undefined }));
     try {
       const result = VoicePickResultSchema.parse(await bridge.pickVoiceModel(kind));
-      if (result.ok) setStatus(result.status);
+      if (result.ok) publishVoiceStatus(result.status);
       else if (result.error !== 'canceled') {
         const text = errorText(kind, result.error);
         setErrors((e) => ({ ...e, [kind]: text }));

@@ -1,5 +1,11 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are fresh mkdtemp folders made by this test */
-import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test';
+import {
+  _electron as electron,
+  expect,
+  test,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,20 +20,45 @@ test.afterEach(async () => {
   for (const app of opened.splice(0)) await app.close();
 });
 
-async function launch(dataDir: string) {
+async function launch(dataDir: string, screen: 'Settings' | 'Home' = 'Settings') {
   const app = await electron.launch({
     args: ['.'],
     env: { ...process.env, APOCO_DATA_DIR: dataDir, APOCO_ENV: 'ci' },
   });
   opened.push(app);
   const win = await app.firstWindow();
-  await win
-    .getByRole('navigation', { name: 'Sidebar' })
-    .getByRole('button', { name: 'Settings' })
-    .click();
-  await expect(win.getByRole('heading', { name: 'Voice' })).toBeVisible();
+  await go(win, screen);
   return { app, win };
 }
+
+async function go(win: Page, screen: 'Settings' | 'Home') {
+  await win
+    .getByRole('navigation', { name: 'Sidebar' })
+    .getByRole('button', { name: screen })
+    .click();
+  await expect(
+    screen === 'Settings'
+      ? win.getByRole('heading', { name: 'Voice' })
+      : win.getByRole('heading', { name: 'Apoco', level: 1 }),
+  ).toBeVisible();
+}
+
+/** Adds both fake models through Settings, with main's dialog stubbed. */
+async function addBoth(app: ElectronApplication, win: Page) {
+  const { put } = models();
+  const bin = put('ggml-tiny.en.bin', fakeWhisper());
+  const onnx = put('en_US-test-medium.onnx', fakeOnnx());
+  put('en_US-test-medium.onnx.json', fakePiperConfig(22050));
+  await nextPick(app, bin);
+  await win.getByRole('button', { name: 'Choose Whisper model…' }).click();
+  await expect(win.getByTestId('voice-whisper-model')).toHaveText('ggml-tiny.en.bin');
+  await nextPick(app, onnx);
+  await win.getByRole('button', { name: 'Choose Piper voice…' }).click();
+  await expect(win.getByTestId('voice-status')).toHaveText('Voice mode is ready.');
+}
+
+const NOT_SET_UP =
+  'Voice mode isn’t set up yet. Add a Whisper model and a Piper voice in Settings.';
 
 /** Makes main's next open dialog return this path (or a cancel). */
 async function nextPick(app: ElectronApplication, path: string | undefined): Promise<void> {
@@ -163,5 +194,88 @@ test('the window cannot hand main a path to read', async () => {
     ).apoco.pickVoiceModel('/etc/passwd'),
   );
   expect(result).toEqual({ ok: false, error: 'malformed' });
+});
+test('with no models, tapping the mic says voice isn’t set up and links to Settings', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { win } = await launch(dataDir, 'Home');
+  const mic = win.getByRole('button', { name: 'Voice mode' });
+  await expect(mic).toHaveAttribute('data-voice', 'not-set-up');
+  await expect(win.getByTestId('mic-notice')).toHaveCount(0);
+
+  await mic.click();
+  await expect(win.getByTestId('mic-notice')).toContainText(NOT_SET_UP);
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+
+  await win.getByRole('button', { name: 'Open settings' }).click();
+  await expect(win.getByRole('heading', { name: 'Voice' })).toBeVisible();
+  await expect(
+    win.getByRole('navigation', { name: 'Sidebar' }).getByRole('button', { name: 'Settings' }),
+  ).toHaveAttribute('aria-current', 'page');
+});
+
+test('the reply composer’s mic is gated the same way', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { win } = await launch(dataDir, 'Home');
+  const ask = win.getByPlaceholder('What’s on your mind?');
+  await ask.fill('What is cache-aside?');
+  await ask.press('Enter');
+  await expect(win.getByTestId('pinned-question')).toHaveText('What is cache-aside?');
+
+  const mic = win.getByRole('button', { name: 'Voice mode' });
+  await expect(mic).toHaveCount(1);
+  await mic.click();
+  await expect(win.getByTestId('mic-notice')).toContainText(NOT_SET_UP);
+  await win.getByRole('button', { name: 'Open settings' }).click();
+  await expect(win.getByRole('heading', { name: 'Voice' })).toBeVisible();
+});
+
+test('with both models added the mic is enabled and toggles voice mode', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir, 'Home');
+  const mic = win.getByRole('button', { name: 'Voice mode' });
+  await expect(mic).toHaveAttribute('data-voice', 'not-set-up');
+
+  await go(win, 'Settings');
+  await addBoth(app, win);
+  await go(win, 'Home');
+
+  await expect(mic).toHaveAttribute('data-voice', 'ready');
+  await mic.click();
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await expect(win.getByTestId('mic-notice')).toHaveCount(0);
+  await mic.click();
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+
+  // After a restart the launch check runs in the background; the mic follows it without a reload.
+  await app.close();
+  opened.splice(0);
+  const again = await launch(dataDir, 'Home');
+  await expect(again.win.getByRole('button', { name: 'Voice mode' })).toHaveAttribute(
+    'data-voice',
+    'ready',
+  );
+});
+
+test('a model that fails the launch check turns the mic off', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { put } = models();
+  const bin = put('ggml-tiny.en.bin', fakeWhisper());
+  const onnx = put('v.onnx', fakeOnnx());
+  put('v.onnx.json', fakePiperConfig());
+  const { app, win } = await launch(dataDir);
+  await nextPick(app, bin);
+  await win.getByRole('button', { name: 'Choose Whisper model…' }).click();
+  await nextPick(app, onnx);
+  await win.getByRole('button', { name: 'Choose Piper voice…' }).click();
+  await expect(win.getByTestId('voice-status')).toHaveText('Voice mode is ready.');
+  await app.close();
+  opened.splice(0);
+
+  writeFileSync(bin, 'junk');
+  const again = await launch(dataDir, 'Home');
+  const mic = again.win.getByRole('button', { name: 'Voice mode' });
+  await mic.click();
+  await expect(again.win.getByTestId('mic-notice')).toContainText(NOT_SET_UP);
+  await expect(mic).toHaveAttribute('data-voice', 'not-set-up');
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

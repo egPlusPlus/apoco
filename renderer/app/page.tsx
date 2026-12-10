@@ -11,10 +11,16 @@ function Placeholder({ screen }: { screen: Exclude<Screen, 'home' | 'settings'> 
   return <h1>{screenLabel(screen)}</h1>;
 }
 
-function Current({ screen }: { screen: Screen }) {
+function Current({ screen, onSelect }: { screen: Screen; onSelect: (s: Screen) => void }) {
   switch (screen) {
     case 'home':
-      return <HomeScreen />;
+      return (
+        <HomeScreen
+          onOpenSettings={() => {
+            onSelect('settings');
+          }}
+        />
+      );
     case 'settings':
       return <SettingsScreen />;
     default:
@@ -29,7 +35,7 @@ export default function App() {
     <div className="shell">
       <Sidebar current={screen} onSelect={setScreen} />
       <main>
-        <Current screen={screen} />
+        <Current screen={screen} onSelect={setScreen} />
       </main>
     </div>
   );

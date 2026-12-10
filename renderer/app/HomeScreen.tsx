@@ -12,6 +12,7 @@ import {
   type OpenQuestion,
   type SessionView,
 } from '../../src/shared/sessionIpc';
+import { MicButton } from './MicButton';
 import { SessionScreen } from './SessionScreen';
 
 declare global {
@@ -74,7 +75,13 @@ function Health() {
 }
 
 /** Enter asks (opens an ask session), Shift+Enter adds a line, blank input does nothing. */
-function AskComposer({ onOpen }: { onOpen: (session: SessionView) => void }) {
+function AskComposer({
+  onOpen,
+  onOpenSettings,
+}: {
+  onOpen: (session: SessionView) => void;
+  onOpenSettings: () => void;
+}) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -125,9 +132,12 @@ function AskComposer({ onOpen }: { onOpen: (session: SessionView) => void }) {
           if (action === 'send' && !busy) void ask(e.currentTarget.value);
         }}
       />
-      <p id="ask-hint" className="muted small">
-        Enter to ask · Shift+Enter for a new line
-      </p>
+      <div className="composer-foot">
+        <p id="ask-hint" className="muted small">
+          Enter to ask · Shift+Enter for a new line
+        </p>
+        <MicButton onOpenSettings={onOpenSettings} />
+      </div>
       {note !== undefined && (
         <p className="muted small count" data-testid="ask-count">
           {note}
@@ -187,13 +197,14 @@ function OpenQuestions({ onOpen }: { onOpen: (session: SessionView) => void }) {
   );
 }
 
-export function HomeScreen() {
+export function HomeScreen({ onOpenSettings }: { onOpenSettings: () => void }) {
   const [session, setSession] = useState<SessionView | undefined>();
 
   if (session !== undefined)
     return (
       <SessionScreen
         session={session}
+        onOpenSettings={onOpenSettings}
         onBack={() => {
           setSession(undefined);
         }}
@@ -205,7 +216,7 @@ export function HomeScreen() {
       <h1>Apoco</h1>
       <p className="muted">A tutor that asks until you work it out.</p>
       <Health />
-      <AskComposer onOpen={setSession} />
+      <AskComposer onOpen={setSession} onOpenSettings={onOpenSettings} />
       <OpenQuestions onOpen={setSession} />
     </>
   );
