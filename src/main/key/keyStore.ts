@@ -74,6 +74,21 @@ function saveError(outcome: Exclude<VerifyOutcome, 'ok'>): KeySaveError {
   }
 }
 
+/**
+ * Which saved key a client was made from. Bumped by every save and removal, so a 401 for a key
+ * that has since been replaced or removed can be told apart from one for the key in use now.
+ */
+export type KeyGeneration = number & { readonly __brand: 'KeyGeneration' };
+
+/** The saved key, decrypted, with the generation it belongs to. For main's Claude client only. */
+export interface LoadedKey {
+  readonly key: ApiKey;
+  readonly generation: KeyGeneration;
+}
+
+/** What markRejected did, for its span. */
+type RejectedOutcome = 'invalidated' | 'already-invalid' | 'stale' | 'missing';
+
 /** What reading the saved key found. */
 type Read =
   | { kind: 'ok'; key: ApiKey }
@@ -98,6 +113,8 @@ export class KeyStore {
   private unavailable = false;
   /** The current file has been decrypted into a key, so status() needn't read it again. */
   private readable = false;
+  /** The saved key's generation (see KeyGeneration). */
+  private generation = 0;
 
   constructor(private readonly deps: KeyStoreDeps) {}
 
@@ -140,6 +157,42 @@ export class KeyStore {
       const read = await this.read();
       return read.kind === 'ok' ? read.key : undefined;
     });
+  }
+
+  /**
+   * The saved key and its generation, for main's Claude client: undefined when there is none,
+   * it can't be decrypted, or it is invalid (Anthropic rejected it), so no call is made with a
+   * key the gate is up for. On the queue, so the key and generation always belong together.
+   */
+  loadCurrent(): Promise<LoadedKey | undefined> {
+    return this.enqueue(async () => {
+      const read = await this.read();
+      if (read.kind !== 'ok' || this.invalid) return undefined;
+      return { key: read.key, generation: this.generation as KeyGeneration };
+    });
+  }
+
+  /**
+   * Anthropic answered 401 to a call made with this generation's key: it becomes invalid and
+   * the gate shows. Returns the new status, or undefined when nothing changed: the key has
+   * been replaced or removed since (a stale 401 must not invalidate a newer key), or it was
+   * already invalid (a second 401 from calls that were in flight together).
+   */
+  markRejected(generation: KeyGeneration): Promise<KeyStatus | undefined> {
+    return this.enqueue(() =>
+      inSpan(this.deps.tracer, 'key.rejected', (span) => {
+        let outcome: RejectedOutcome;
+        if (generation !== this.generation) outcome = 'stale';
+        else if (this.fileStatus().state === 'missing') outcome = 'missing';
+        else if (this.invalid) outcome = 'already-invalid';
+        else {
+          this.invalid = true;
+          outcome = 'invalidated';
+        }
+        span.setAttribute('key.rejected.outcome', outcome);
+        return Promise.resolve(outcome === 'invalidated' ? this.fileStatus() : undefined);
+      }),
+    );
   }
 
   /**
@@ -256,6 +309,9 @@ export class KeyStore {
 
   private tryRemove(): KeyRemoveResult {
     this.deps.forgetKey();
+    // Whatever the outcome, a 401 for the key being removed no longer says anything about
+    // whichever key is saved next.
+    this.generation += 1;
     const secrets = join(this.deps.dir, 'secrets');
     const target = keyFile(this.deps.dir);
     /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */
@@ -290,6 +346,7 @@ export class KeyStore {
     } catch {
       return { ok: false, error: 'storage-failed' };
     }
+    this.generation += 1;
     this.reset(true);
     return { ok: true, status: this.fileStatus() };
   }

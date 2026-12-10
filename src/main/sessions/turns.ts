@@ -11,6 +11,7 @@ import {
   type SessionSendRequest,
   type SessionSendResult,
   type TurnErrorKind,
+  type Unsent,
 } from '../../shared/sessionIpc.js';
 import type { CallInput, CallMeta, ClaudeResult, StreamedText } from '../claude/claudeClient.js';
 import { TUTOR_SYSTEM } from '../claude/agents.js';
@@ -20,7 +21,14 @@ import type { Db } from '../db/db.js';
 import type { EventSink } from '../ipcEvents.js';
 import type { Logger } from '../log/logger.js';
 import { inSpan } from '../telemetry/tracing.js';
-import { addTutorMessage, addUserMessage, isOpen, lastRole, tutorHistory } from './messageStore.js';
+import {
+  addTutorMessage,
+  addUserMessage,
+  isOpen,
+  lastRole,
+  returnToDraft,
+  tutorHistory,
+} from './messageStore.js';
 
 /** The part of ClaudeClient a turn uses. Tests pass a ClaudeClient on a fake transport. */
 export interface TutorClient {
@@ -53,6 +61,8 @@ interface Turn {
   stopped: boolean;
   /** The call has returned and its reply is being stored: too late to stop. */
   settling: boolean;
+  /** The message this turn answers, when the turn came from send(): a 401 returns it to the draft. */
+  readonly sent: string | undefined;
 }
 
 /**
@@ -82,7 +92,7 @@ export class TurnRunner {
     }
     const message = addUserMessage(this.deps.db, request.sessionId, request.text, request.via);
     if (message === null) return { ok: false, error: 'closed' };
-    const turnId = this.start(request.sessionId, client);
+    const turnId = this.start(request.sessionId, client, message.id);
     span?.setAttributes({ 'turn.id': turnId, 'message.id': message.id });
     return { ok: true, turnId, message };
   }
@@ -142,7 +152,7 @@ export class TurnRunner {
     return undefined;
   }
 
-  private start(sessionId: string, client: TutorClient): string {
+  private start(sessionId: string, client: TutorClient, sent?: string): string {
     const turn: Turn = {
       turnId: ulid(),
       sessionId,
@@ -151,6 +161,7 @@ export class TurnRunner {
       deltas: 0,
       stopped: false,
       settling: false,
+      sent,
     };
     this.bySession.set(sessionId, turn);
     const done = this.run(turn, client).finally(() => {
@@ -238,12 +249,32 @@ export class TurnRunner {
     } else {
       const failure = turnError(result.error);
       span.setAttribute('turn.error_kind', failure.kind);
-      events.send(turnEvents.error, TurnErrorSchema.parse({ ...ids, ...failure }));
+      const unsent = unsendFor(db, turn, result.error);
+      if (failure.kind === 'auth') span.setAttribute('turn.unsent_restored', unsent !== undefined);
+      events.send(
+        turnEvents.error,
+        TurnErrorSchema.parse({ ...ids, ...failure, ...(unsent === undefined ? {} : { unsent }) }),
+      );
       return failure.kind;
     }
     events.send(turnEvents.done, TurnDoneSchema.parse({ ...ids, message }));
     return message.interrupted ? 'interrupted' : 'done';
   }
+}
+
+/**
+ * After a 401 the message this turn sent goes back to the session's draft (key-04): the gate is
+ * about to cover the session, and the message was never answered. A first reply (respond) has
+ * nothing to return: its message is the session's own question.
+ */
+function unsendFor(
+  db: Db,
+  turn: Turn,
+  error: ClaudeError | { readonly kind: 'unrecorded' },
+): Unsent | undefined {
+  if (error.kind !== 'auth' || turn.sent === undefined) return undefined;
+  const draft = returnToDraft(db, turn.sessionId, turn.sent);
+  return draft === null ? undefined : { messageId: turn.sent, draft };
 }
 
 /** What the window is told about a failed call: a kind it can word, and when to retry. */

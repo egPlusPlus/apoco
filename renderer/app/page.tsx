@@ -2,9 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import type { KeyStatus } from '../../src/shared/ipc';
-import { mainArea, takeStatusAnswer, type KeyView } from '../../src/shared/keyGate';
+import {
+  mainArea,
+  takePushedStatus,
+  takeStatusAnswer,
+  type KeyView,
+} from '../../src/shared/keyGate';
 import { HomeScreen } from './HomeScreen';
-import { KeyGate, watchKeyView } from './KeyGate';
+import { KeyGate, watchKeyChanges, watchKeyView } from './KeyGate';
 import { HOME, screenLabel, type Screen } from './screens';
 import { SettingsScreen } from './SettingsScreen';
 import { Sidebar } from './Sidebar';
@@ -47,6 +52,14 @@ export default function App() {
     () =>
       watchKeyView((view) => {
         setKeyView((prev) => takeStatusAnswer(prev, view));
+      }),
+    [],
+  );
+  // A 401 mid-session: main pushes invalid and the gate shows at once (key-04).
+  useEffect(
+    () =>
+      watchKeyChanges((view) => {
+        setKeyView((prev) => takePushedStatus(prev, view));
       }),
     [],
   );

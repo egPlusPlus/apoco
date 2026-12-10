@@ -19,6 +19,7 @@ import { appWindowsSink } from './ipcEvents.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
+import { keyRejectedHandler } from './key/keyRejected.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
@@ -129,19 +130,22 @@ function wireIpc(c: Core): void {
     },
   });
   const transport = selectClaudeTransport(c.env, app);
+  // Turn and key events outlive the window that caused them: they go to every app window.
+  const events = appWindowsSink(() => webContents.getAllWebContents());
   const claude: ClientHolder = new ClientHolder(
     keys,
     { db: c.db, tracer: c.telemetry.tracer, ...transport },
     () => {
       turns?.abortAll();
     },
+    // A 401 makes that key invalid, and every window shows the gate at once (key-04).
+    keyRejectedHandler({ keys, events, log }),
   );
   turns = new TurnRunner({
     db: c.db,
     tracer: c.telemetry.tracer,
     client: () => claude.get(),
-    // A turn outlives the window that started it: its events go to every app window open now.
-    events: appWindowsSink(() => webContents.getAllWebContents()),
+    events,
     log,
   });
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
@@ -156,7 +160,12 @@ function wireIpc(c: Core): void {
         if (result.ok) claude.reset();
         return result;
       },
-      test: () => keys.test(),
+      // A key the test found invalid isn't used again: the next call reloads, and finds none.
+      test: async () => {
+        const result = await keys.test();
+        if (result.status.state === 'invalid') claude.reset();
+        return result;
+      },
       remove: () => keys.remove(),
     },
     sessions: { db: c.db, tracer: c.telemetry.tracer },

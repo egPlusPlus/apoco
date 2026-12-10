@@ -28,6 +28,8 @@ export interface ThreadState {
   readonly problem: string | null;
   /** Turns that have ended, so a late "started" can't bring one back. */
   readonly ended: readonly string[];
+  /** Messages a 401 returned to the draft, so a stored thread read earlier can't bring one back. */
+  readonly withdrawn: readonly string[];
 }
 
 export const EMPTY_THREAD: ThreadState = {
@@ -35,6 +37,7 @@ export const EMPTY_THREAD: ThreadState = {
   streaming: null,
   problem: null,
   ended: [],
+  withdrawn: [],
 };
 
 export type ThreadAction =
@@ -84,7 +87,7 @@ function end(state: ThreadState, turnId: string): Pick<ThreadState, 'streaming' 
 export function threadReducer(state: ThreadState, action: ThreadAction): ThreadState {
   switch (action.type) {
     case 'loaded': {
-      const stored = action.thread.messages;
+      const stored = action.thread.messages.filter((m) => !state.withdrawn.includes(m.id));
       const later = state.messages.filter((m) => !stored.some((s) => s.id === m.id));
       const turn = action.thread.turn;
       let streaming = state.streaming;
@@ -99,6 +102,8 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
       return { ...state, messages: [...stored, ...later], streaming };
     }
     case 'sent':
+      // A 401 can withdraw the message before the send itself answers.
+      if (state.withdrawn.includes(action.message.id)) return state;
       return start(
         { ...state, messages: withMessage(state.messages, action.message) },
         action.turnId,
@@ -123,12 +128,18 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
         ...end(state, action.event.turnId),
         messages: withMessage(state.messages, action.event.message),
       };
-    case 'error':
+    case 'error': {
+      const { unsent } = action.event;
+      const ended = { ...state, ...end(state, action.event.turnId) };
+      if (unsent === undefined)
+        return { ...ended, problem: turnErrorText(action.event.kind, action.event.retryAfter) };
       return {
-        ...state,
-        ...end(state, action.event.turnId),
-        problem: turnErrorText(action.event.kind, action.event.retryAfter),
+        ...ended,
+        messages: state.messages.filter((m) => m.id !== unsent.messageId),
+        withdrawn: [...state.withdrawn, unsent.messageId],
+        problem: UNSENT_TEXT,
       };
+    }
     case 'problem':
       return { ...state, problem: action.text };
   }
@@ -158,6 +169,10 @@ export function startErrorText(error: Exclude<TurnStartError, 'answered'>): stri
       return 'This session is closed, so it can’t take new messages.';
   }
 }
+
+/** After a 401 took your message back out of the thread (key-04). */
+export const UNSENT_TEXT =
+  'Anthropic didn’t accept your API key, so your message wasn’t sent. It’s back in the reply box: save a working key in Settings, then send it again.';
 
 /** What the screen says when a turn ends without a reply. Your message stays in the thread. */
 export function turnErrorText(kind: TurnErrorKind, retryAfter?: number): string {

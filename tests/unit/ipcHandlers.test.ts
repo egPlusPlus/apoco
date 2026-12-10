@@ -6,7 +6,7 @@ import { migrate, openDb } from '../../src/main/db/db.js';
 import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ipcGuard.js';
 import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
-import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
+import { channels, contract, keyEvents, type KeyStatus } from '../../src/shared/ipc.js';
 import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
 import { usageChannels } from '../../src/shared/usageIpc.js';
 
@@ -130,7 +130,7 @@ describe('registerIpc', () => {
         ...Object.values(usageChannels),
       ].sort(),
     );
-    expect(contract.events).toEqual(Object.values(turnEvents));
+    expect(contract.events).toEqual([...Object.values(keyEvents), ...Object.values(turnEvents)]);
     expect(SYNC).toEqual([sessionChannels.draftNow]);
   });
 

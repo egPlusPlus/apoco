@@ -212,7 +212,8 @@ export const SessionThreadResultSchema = SessionThreadSchema.nullable();
 
 /**
  * Why a turn ended without a reply (architecture "When a call fails"). The message you sent
- * stays in the thread. retryAfter (seconds) comes with rate_limit when Anthropic gave one.
+ * stays in the thread, except after a 401, when it goes back to the draft (TurnError.unsent).
+ * retryAfter (seconds) comes with rate_limit when Anthropic gave one.
  */
 export const TURN_ERROR_KINDS = [
   'auth',
@@ -238,11 +239,23 @@ export const TurnDoneSchema = z.strictObject({
   turnId: UlidSchema,
   message: MessageViewSchema,
 });
+/**
+ * A message you sent that a 401 took back out of the thread (key-04): it is the session's draft
+ * now, the text below, so the composer can show it to send again once a working key is saved.
+ */
+export const UnsentSchema = z.strictObject({
+  messageId: UlidSchema,
+  draft: z.string().max(MAX_TURN_TEXT),
+});
+export type Unsent = z.infer<typeof UnsentSchema>;
+
 export const TurnErrorSchema = z.strictObject({
   sessionId: UlidSchema,
   turnId: UlidSchema,
   kind: z.enum(TURN_ERROR_KINDS),
   retryAfter: z.number().int().nonnegative().optional(),
+  /** Only with kind auth, on a turn that sent a message. */
+  unsent: UnsentSchema.optional(),
 });
 export type TurnDelta = z.infer<typeof TurnDeltaSchema>;
 export type TurnDone = z.infer<typeof TurnDoneSchema>;

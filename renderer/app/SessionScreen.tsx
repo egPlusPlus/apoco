@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import { composerKeyAction } from '../../src/shared/composer';
 import {
   DRAFT_TRUNCATED,
@@ -94,10 +94,23 @@ interface ComposerProps {
   /** Sends the text; true when it was stored, so the composer can clear. */
   onSend: (text: string) => Promise<boolean>;
   onStop: (() => void) | undefined;
+  /**
+   * The composer hands over how to put a message a 401 took back into the box. Called straight from the
+   * turn event, so a pending save is dropped before the gate can unmount the composer and
+   * flush it over the restored draft.
+   */
+  onRestorer: (restore: ((draft: string) => void) | undefined) => void;
 }
 
 /** Enter sends, Shift+Enter adds a line (architecture "The composer"); Stop while it streams. */
-function ReplyComposer({ session, onOpenSettings, busy, onSend, onStop }: ComposerProps) {
+function ReplyComposer({
+  session,
+  onOpenSettings,
+  busy,
+  onSend,
+  onStop,
+  onRestorer,
+}: ComposerProps) {
   const [text, setText] = useState(session.draft);
   const [failed, setFailed] = useState(false);
   const [truncated, setTruncated] = useState(false);
@@ -108,12 +121,31 @@ function ReplyComposer({ session, onOpenSettings, busy, onSend, onStop }: Compos
   const { schedule, flush, take } = useDraftSaver(session.id, onResult);
   const note = lengthNote(text.length);
 
+  /** Counts restores, so a send that answers after one doesn't clear the restored text. */
+  const restores = useRef(0);
+
+  // main already stored this draft (text typed meanwhile included), so nothing is saved here.
+  useEffect(() => {
+    onRestorer((draft) => {
+      restores.current += 1;
+      take();
+      setText(draft);
+      setTruncated(false);
+    });
+    return () => {
+      onRestorer(undefined);
+    };
+  }, [onRestorer, take]);
+
   async function send(value: string) {
     // main clears the stored draft with the send; a pending save must not write it back.
     take();
     setSending(true);
+    const before = restores.current;
     const sent = await onSend(value);
     setSending(false);
+    // A 401 can put the message back before the send itself answers: keep what it restored.
+    if (sent && restores.current !== before) return;
     if (sent) {
       setText('');
       setTruncated(false);
@@ -180,7 +212,11 @@ const NOT_LOADED = 'Couldn’t load this conversation.';
  * The thread and its turns: loads the stored messages, follows this session's turn events
  * (parsed, since they cross IPC), and starts, sends and stops turns.
  */
-function useThread(sessionId: string, startTurn: boolean) {
+function useThread(
+  sessionId: string,
+  startTurn: boolean,
+  restore: RefObject<((draft: string) => void) | undefined>,
+) {
   const [state, dispatch] = useReducer(threadReducer, EMPTY_THREAD);
   const started = useRef(false);
 
@@ -203,6 +239,8 @@ function useThread(sessionId: string, startTurn: boolean) {
       const parsed = TurnEventSchema.safeParse(raw);
       if (!live || !parsed.success || parsed.data.payload.sessionId !== sessionId) return;
       const { data } = parsed;
+      if (data.type === 'error' && data.payload.unsent !== undefined)
+        restore.current?.(data.payload.unsent.draft);
       const action: ThreadAction =
         data.type === 'delta'
           ? { type: 'delta', event: data.payload }
@@ -224,7 +262,7 @@ function useThread(sessionId: string, startTurn: boolean) {
       live = false;
       unsubscribe();
     };
-  }, [sessionId]);
+  }, [sessionId, restore]);
 
   // A question just asked on Home gets its first reply at once; reopened ones don't spend.
   useEffect(() => {
@@ -277,7 +315,11 @@ export function SessionScreen({
   /** Start the tutor's first reply on open: a question just asked on Home. */
   startTurn?: boolean;
 }) {
-  const { state, send, stop, respond } = useThread(session.id, startTurn);
+  const restore = useRef<((draft: string) => void) | undefined>(undefined);
+  const onRestorer = useCallback((fn: ((draft: string) => void) | undefined) => {
+    restore.current = fn;
+  }, []);
+  const { state, send, stop, respond } = useThread(session.id, startTurn, restore);
   const messages = visibleMessages(state.messages, session.originText);
 
   return (
@@ -325,6 +367,7 @@ export function SessionScreen({
         busy={state.streaming !== null}
         onSend={send}
         onStop={state.streaming === null ? undefined : stop}
+        onRestorer={onRestorer}
       />
     </>
   );

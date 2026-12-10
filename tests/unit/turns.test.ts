@@ -10,6 +10,7 @@ import { offlineFetch } from '../../src/main/claude/selectTransport.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import type { EventSink } from '../../src/main/ipcEvents.js';
 import { ApiKey } from '../../src/main/key/apiKey.js';
+import type { KeyGeneration } from '../../src/main/key/keyStore.js';
 import { createAskSession } from '../../src/main/sessions/sessionStore.js';
 import { TurnRunner, type TutorClient } from '../../src/main/sessions/turns.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
@@ -90,10 +91,10 @@ function setup(
   const logs: { msg: string; fields: unknown }[] = [];
   let loads = 0;
   const keys = {
-    load: async () => {
+    loadCurrent: async () => {
       loads += 1;
       await options.gate;
-      return options.key === false ? undefined : fakeKey();
+      return options.key === false ? undefined : { key: fakeKey(), generation: 1 as KeyGeneration };
     },
   };
 
@@ -371,7 +372,6 @@ describe('one turn at a time', () => {
 
 describe('a turn that fails', () => {
   it.each([
-    ['401', apiError(401, 'authentication_error'), { kind: 'auth' }],
     ['403', apiError(403, 'permission_error'), { kind: 'permission' }],
     ['529', apiError(529, 'overloaded_error'), { kind: 'overloaded' }],
     [
@@ -433,6 +433,108 @@ describe('a turn that fails', () => {
     expect(s.of('turn:error').map((e) => e.payload['kind'])).toEqual(['failed']);
     expect(s.logs.map((l) => l.msg)).toEqual(['turn.failed']);
     expect(s.turns.active(s.session.id)).toBeNull();
+  });
+});
+
+// key-04: "A 401 mid-session flips the state to invalid: the turn you were sending stays as a
+// draft" (architecture "The Claude API key"). The 401 itself still costs one agent_runs row.
+describe('a 401 on a message you sent', () => {
+  const draftOf = (s: ReturnType<typeof setup>) =>
+    z
+      .object({ draft: z.string() })
+      .parse(s.db.prepare('SELECT draft FROM sessions WHERE id = ?').get(s.session.id)).draft;
+
+  it('takes the message out of the thread and puts it back as the session draft', async () => {
+    const s = setup([apiError(401, 'authentication_error'), streamed(REPLY)]);
+    const started = await send(s);
+    await s.turns.settled();
+    if (!started.ok) throw new Error('expected the send to start');
+
+    expect(s.messages().map((m) => [m.role, m.text])).toEqual([['user', QUESTION]]);
+    expect(draftOf(s)).toBe(SENT);
+    expect(s.runs()).toEqual([
+      expect.objectContaining({
+        agent: 'tutor',
+        session_id: s.session.id,
+        error: 'AuthenticationError',
+      }),
+    ]);
+    expect(s.of('turn:error').map((e) => e.payload)).toEqual([
+      {
+        sessionId: s.session.id,
+        turnId: started.turnId,
+        kind: 'auth',
+        unsent: { messageId: started.message.id, draft: SENT },
+      },
+    ]);
+    expect(s.of('turn:done')).toEqual([]);
+    const turn = s.spans().find((sp) => sp.name === 'tutor.turn');
+    expect(JSON.parse(turn?.attributes ?? '{}')).toMatchObject({
+      'turn.outcome': 'auth',
+      'turn.unsent_restored': true,
+    });
+
+    // Sent again once a key works, it is in the thread once and the tutor sees it once.
+    const again = await send(s);
+    await s.turns.settled();
+    expect(again).toMatchObject({ ok: true });
+    expect(s.messages().map((m) => [m.role, m.text])).toEqual([
+      ['user', QUESTION],
+      ['user', SENT],
+      ['tutor', REPLY.join('')],
+    ]);
+    expect(draftOf(s)).toBe('');
+    expect(s.seen.at(-1)?.body['messages']).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: QUESTION },
+          { type: 'text', text: SENT },
+        ],
+      },
+    ]);
+    expect(s.runs()).toHaveLength(2);
+  });
+
+  it('keeps text typed while it was sending, after the returned message', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const s = setup([
+      async (init) => {
+        await held;
+        return apiError(401, 'authentication_error')(init);
+      },
+    ]);
+    await send(s);
+    s.db.prepare('UPDATE sessions SET draft = ? WHERE id = ?').run('TYPED-later', s.session.id);
+    release();
+    await s.turns.settled();
+    expect(draftOf(s)).toBe(`${SENT}\n\nTYPED-later`);
+    expect(s.of('turn:error').map((e) => e.payload['unsent'])).toEqual([
+      expect.objectContaining({ draft: `${SENT}\n\nTYPED-later` }),
+    ]);
+  });
+
+  it('on the first reply to a question keeps the question: it is the session itself', async () => {
+    const s = setup([apiError(401, 'authentication_error')]);
+    const started = await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    expect(s.messages().map((m) => [m.role, m.text])).toEqual([['user', QUESTION]]);
+    expect(draftOf(s)).toBe('');
+    expect(s.of('turn:error').map((e) => e.payload)).toEqual([
+      { sessionId: s.session.id, turnId: started.ok ? started.turnId : '', kind: 'auth' },
+    ]);
+    expect(s.runs()).toHaveLength(1);
+  });
+
+  it('other failures still keep your message in the thread', async () => {
+    const s = setup([apiError(403, 'permission_error')]);
+    await send(s);
+    await s.turns.settled();
+    expect(s.messages().map((m) => m.text)).toEqual([QUESTION, SENT]);
+    expect(draftOf(s)).toBe('');
   });
 });
 

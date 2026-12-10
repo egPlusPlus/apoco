@@ -9,6 +9,7 @@ import type {
   VoiceStatus,
   KeyTestResult,
   channels,
+  keyEvents,
 } from '../shared/ipc.js';
 import type {
   OpenQuestion,
@@ -35,6 +36,7 @@ const VOICE_STATUS: (typeof channels)['voiceStatus'] = 'voice:status';
 const VOICE_PICK: (typeof channels)['voicePick'] = 'voice:model:pick';
 const KEY_TEST: (typeof channels)['keyTest'] = 'key:test';
 const KEY_REMOVE: (typeof channels)['keyRemove'] = 'key:remove';
+const KEY_CHANGED: (typeof keyEvents)['status'] = 'key:changed';
 
 const SESSION_CREATE: (typeof sessionChannels)['create'] = 'session:create';
 const SESSION_DRAFT: (typeof sessionChannels)['draft'] = 'session:draft';
@@ -91,6 +93,14 @@ const bridge: ApocoBridge = {
   pickVoiceModel: (kind) => ipcRenderer.invoke(VOICE_PICK, { kind }) as Promise<VoicePickResult>,
   testKey: () => ipcRenderer.invoke(KEY_TEST) as Promise<KeyTestResult>,
   removeKey: () => ipcRenderer.invoke(KEY_REMOVE) as Promise<KeyRemoveResult>,
+  // Only the payload is handed over, never the IpcRendererEvent; the window parses it.
+  onKeyStatus: (listener) => {
+    const handler = (_event: IpcRendererEvent, payload: unknown) => {
+      listener(payload);
+    };
+    ipcRenderer.on(KEY_CHANGED, handler);
+    return () => ipcRenderer.removeListener(KEY_CHANGED, handler);
+  },
   usageThisMonth: () => ipcRenderer.invoke(QUERY_USAGE) as Promise<UsageMonth>,
   ...sessions,
   ...turns,
