@@ -639,6 +639,68 @@ describe('ClaudeClient review findings', () => {
   });
 });
 
+describe('ClaudeClient re-review findings', () => {
+  it('a mid-stream error type the client has never seen is unknown, with one row', async () => {
+    const { client, runs } = setup([erroringStream('brand_new_error')]);
+    const result = await client.streamText(meta('tutor'), input, () => undefined);
+    expect(result).toMatchObject({ ok: false, error: { kind: 'unknown' } });
+    expect(runs()).toEqual([
+      expect.objectContaining({ stop_reason: null, error: 'APIError', input_tokens: 120 }),
+    ]);
+  });
+
+  it('bad model and usage values from the server are cleaned before the insert', async () => {
+    const bad = message('{"answer":2}', 'end_turn', {
+      model: '',
+      usage: {
+        input_tokens: 12.6,
+        output_tokens: -1,
+        cache_read_input_tokens: null,
+        cache_creation_input_tokens: 'lots',
+      },
+    });
+    const { client, runs } = setup([json(200, bad)]);
+    const result = await client.structured(meta(), input, Answer);
+    expect(result).toMatchObject({ ok: true, value: { answer: 2 } });
+    expect(runs()).toEqual([
+      expect.objectContaining({
+        model: 'claude-opus-5-5',
+        input_tokens: 13,
+        output_tokens: 0,
+        cache_read: 0,
+        cache_write: 0,
+        stop_reason: 'end_turn',
+        error: null,
+      }),
+    ]);
+  });
+
+  it('a reply with no stop_reason is unexpected_stop, recorded as MissingStopReason', async () => {
+    const { client, runs } = setup([json(200, message('{"answer":1}', null))]);
+    const result = await client.structured(meta(), input, Answer);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'unexpected_stop', stopReason: null },
+    });
+    expect(runs()).toEqual([
+      expect.objectContaining({ stop_reason: null, error: 'MissingStopReason' }),
+    ]);
+  });
+
+  it('the fallback row keeps the SDK error class when the call failed', async () => {
+    const { client, runs } = setup([apiError(429, 'rate_limit_error')]);
+    const result = await client.structured(
+      { agent: 'grader', promptVersion: 1, sessionId: '01J0000000000000000NOSUCH1' },
+      input,
+      Answer,
+    );
+    expect(result).toMatchObject({ ok: false, error: { kind: 'rate_limit' } });
+    expect(runs()).toEqual([
+      expect.objectContaining({ session_id: null, error: 'RateLimitError' }),
+    ]);
+  });
+});
+
 describe('ClaudeClient.fromKeyStore', () => {
   it('is undefined with no saved key, and a client with one', async () => {
     const db = openDb(':memory:');

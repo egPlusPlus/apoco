@@ -7,7 +7,7 @@ import type {
   MessageCreateParamsNonStreaming,
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { SpanStatusCode, type Tracer } from '@opentelemetry/api';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { Db } from '../db/db.js';
 import type { ApiKey } from '../key/apiKey.js';
 import { createClaudeSdk, type Fetch } from '../key/claudeSdk.js';
@@ -197,17 +197,11 @@ export class ClaudeClient {
           }
           const latencyMs = Math.max(0, Math.round(performance.now() - started));
 
-          const usage = message?.usage;
           const stopReason = knownStopReason(message?.stop_reason);
-          const tokens = {
-            inputTokens: usage?.input_tokens ?? 0,
-            outputTokens: usage?.output_tokens ?? 0,
-            cacheRead: usage?.cache_read_input_tokens ?? 0,
-            cacheWrite: usage?.cache_creation_input_tokens ?? 0,
-          };
+          const { model, ...tokens } = RecordedFields.parse(message ?? {});
           const run: AgentRun = {
             agent: meta.agent,
-            model: message?.model ?? CLAUDE_MODEL,
+            model,
             effort,
             sessionId: meta.sessionId ?? null,
             promptVersion: meta.promptVersion,
@@ -264,7 +258,8 @@ export class ClaudeClient {
             Number.isSafeInteger(run.promptVersion) && run.promptVersion >= 0
               ? run.promptVersion
               : 0,
-          error: RECORD_ERROR_NAME,
+          // The call's own error says more than the recording problem does.
+          error: run.error ?? RECORD_ERROR_NAME,
         });
       } catch {
         return null;
@@ -281,6 +276,49 @@ export class ClaudeClient {
     }
   }
 }
+
+/** A token count from the server as agent_runs accepts it: a non-negative integer, else 0. */
+const Count = z
+  .unknown()
+  .transform((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0));
+
+/**
+ * The reply fields that reach agent_runs, validated at the boundary so a bad server value
+ * (empty model, negative or missing counts) can't make the insert fail.
+ */
+const RecordedFields = z
+  .object({
+    model: z.string().min(1).catch(CLAUDE_MODEL),
+    usage: z
+      .object({
+        input_tokens: Count,
+        output_tokens: Count,
+        cache_read_input_tokens: Count,
+        cache_creation_input_tokens: Count,
+      })
+      .catch({
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+      }),
+  })
+  .catch({
+    model: CLAUDE_MODEL,
+    usage: {
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+    },
+  })
+  .transform(({ model, usage }) => ({
+    model,
+    inputTokens: usage.input_tokens,
+    outputTokens: usage.output_tokens,
+    cacheRead: usage.cache_read_input_tokens,
+    cacheWrite: usage.cache_creation_input_tokens,
+  }));
 
 /** agent_runs.error for a row whose full form broke a constraint and was written minimal. */
 const RECORD_ERROR_NAME = 'AgentRunRecordError';

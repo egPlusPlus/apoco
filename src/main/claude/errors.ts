@@ -88,6 +88,9 @@ function classifyStreamError(type: ErrorType | null, headers: Headers | undefine
       return { kind: 'invalid_request', status: null };
     case null:
       return { kind: 'unknown' };
+    // The API can send a type newer than the SDK's ErrorType; never fall through to undefined.
+    default:
+      return { kind: 'unknown' };
   }
 }
 
