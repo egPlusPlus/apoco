@@ -10,6 +10,8 @@ import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
+import { pickNotesFolder } from './notes/folderDialog.js';
+import { NotesLibrary } from './notes/notesLibrary.js';
 import { dataDir } from './paths.js';
 import { pickModelFile } from './voice/modelDialog.js';
 import { VoiceModels } from './voice/voiceModels.js';
@@ -34,6 +36,8 @@ protocol.registerSchemesAsPrivileged([
 let core: Core | undefined;
 /** What registerIpc registered; the runtime surface check compares against it. */
 let registered: Registered | undefined;
+/** The notes folder's watcher; stopped on quit. */
+let notes: NotesLibrary | undefined;
 const log = openLog();
 
 function rendererRoot(): string {
@@ -106,15 +110,24 @@ function wireIpc(c: Core): void {
     forgetKey: () => undefined,
   });
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
+  notes = new NotesLibrary({
+    db: c.db,
+    tracer: c.telemetry.tracer,
+    log,
+    appDataDir: dataDir(c.env),
+  });
   registered = wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
     keys,
     sessions: { db: c.db, tracer: c.telemetry.tracer },
     voice: { models: voiceModels, pickFile: pickModelFile },
+    notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.
   void voiceModels.verify();
+  // Watch the folder chosen on an earlier run, if any; query:notes says 'scanning' meanwhile.
+  void notes.resume();
 }
 
 function createWindow(): void {
@@ -158,5 +171,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  notes?.close();
   void core?.close();
 });

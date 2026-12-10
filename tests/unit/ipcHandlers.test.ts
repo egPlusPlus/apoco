@@ -7,6 +7,7 @@ import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ip
 import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
+import { notesChannels } from '../../src/shared/notesIpc.js';
 import { sessionChannels } from '../../src/shared/sessionIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
@@ -37,6 +38,17 @@ function voice(): IpcDeps['voice'] {
       add: () => Promise.resolve({ ok: false, error: 'missing' }),
     },
     pickFile: () => Promise.resolve(undefined),
+  };
+}
+
+/** Notes deps that never open a dialog; the notes channels' behavior is notesIpc.test.ts's. */
+function notes(): IpcDeps['notes'] {
+  return {
+    store: {
+      view: () => ({ folder: null, files: [], total: 0, skipped: 0 }),
+      choose: () => Promise.resolve({ ok: false, error: 'not-a-folder' }),
+    },
+    pickFolder: () => Promise.resolve(undefined),
   };
 }
 
@@ -79,6 +91,7 @@ function setup() {
     },
     sessions: sessions(),
     voice: voice(),
+    notes: notes(),
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
     await Promise.resolve();
@@ -108,8 +121,10 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key channel and every session channel', () => {
-    expect([...INVOKE, ...SYNC].sort()).toEqual([...ALL, ...Object.values(sessionChannels)].sort());
+  it('the contract is every key channel, every session channel and every notes channel', () => {
+    expect([...INVOKE, ...SYNC].sort()).toEqual(
+      [...ALL, ...Object.values(sessionChannels), ...Object.values(notesChannels)].sort(),
+    );
     expect(SYNC).toEqual([sessionChannels.draftNow]);
   });
 
@@ -175,6 +190,7 @@ describe('registerIpc', () => {
         },
         sessions: sessions(),
         voice: voice(),
+        notes: notes(),
       },
     );
     const status = listeners.get(channels.keyStatus);

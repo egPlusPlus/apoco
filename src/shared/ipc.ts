@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { NotesBridge, notesChannels } from './notesIpc.js';
 import type { SessionBridge, sessionChannels } from './sessionIpc.js';
 
 /** Every channel the window may use. main validates each payload with these schemas. */
@@ -141,6 +142,7 @@ export const channels = {
 } as const;
 
 type Sessions = typeof sessionChannels;
+type Notes = typeof notesChannels;
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
@@ -161,6 +163,8 @@ export const contract = {
     'session:draft' satisfies Sessions['draft'],
     'query:session' satisfies Sessions['get'],
     'query:questions' satisfies Sessions['questions'],
+    'notes:folder:pick' satisfies Notes['pick'],
+    'query:notes' satisfies Notes['get'],
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ['session:draft-now' satisfies Sessions['draftNow']],
@@ -169,7 +173,7 @@ export type InvokeChannel = (typeof contract.invoke)[number];
 export type SyncChannel = (typeof contract.sync)[number];
 
 /** The API the preload script exposes as window.apoco. */
-export interface ApocoBridge extends SessionBridge {
+export interface ApocoBridge extends SessionBridge, NotesBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */

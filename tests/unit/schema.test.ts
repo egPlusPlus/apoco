@@ -37,6 +37,12 @@ const DESIGN_TABLES = [
   'prompt_versions',
 ] as const;
 
+/**
+ * Tables the design doesn't list but a feature needed. extraction_queue (notes-01): the hash of
+ * a note still waiting for the extractor, which architecture/ has nowhere to keep.
+ */
+const ADDED_TABLES = ['extraction_queue'] as const;
+
 const Names = z.array(z.object({ name: z.string() }));
 const Ids = z.array(z.object({ passage_id: z.string() }));
 
@@ -156,11 +162,11 @@ afterEach(async () => {
 });
 
 describe('schema on launch', () => {
-  it('creates tutor.db with exactly the 23 design tables, passages_fts and spans', async () => {
+  it('creates tutor.db with exactly the 23 design tables, the added ones, passages_fts and spans', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'apoco-schema-'));
     core = await boot({ APOCO_DATA_DIR: dir, APOCO_ENV: 'ci' });
     expect(core.db.name).toBe(join(dir, 'tutor.db'));
-    expect(tables(core.db, 'table')).toEqual([...DESIGN_TABLES, 'spans'].sort());
+    expect(tables(core.db, 'table')).toEqual([...DESIGN_TABLES, ...ADDED_TABLES, 'spans'].sort());
     expect(DESIGN_TABLES).toHaveLength(23);
     expect(tables(core.db, 'virtual')).toEqual(['passages_fts']);
   });
@@ -172,8 +178,8 @@ describe('schema on launch', () => {
       .object({ attributes: z.string() })
       .parse(core.db.prepare("SELECT attributes FROM spans WHERE name = 'app.boot'").get());
     expect(JSON.parse(row.attributes)).toMatchObject({
-      'db.schema_version': 4,
-      'db.migrations_applied': 4,
+      'db.schema_version': 5,
+      'db.migrations_applied': 5,
     });
   });
 

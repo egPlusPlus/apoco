@@ -17,6 +17,7 @@ import type {
   SessionView,
   sessionChannels,
 } from '../shared/sessionIpc.js';
+import type { NotesBridge, NotesPickResult, NotesView, notesChannels } from '../shared/notesIpc.js';
 
 // Sandboxed preloads can only require 'electron', so channel names are type-checked, not imported.
 const HEALTH: (typeof channels)['health'] = 'app:health';
@@ -32,6 +33,15 @@ const SESSION_DRAFT: (typeof sessionChannels)['draft'] = 'session:draft';
 const SESSION_DRAFT_NOW: (typeof sessionChannels)['draftNow'] = 'session:draft-now';
 const QUERY_SESSION: (typeof sessionChannels)['get'] = 'query:session';
 const QUERY_QUESTIONS: (typeof sessionChannels)['questions'] = 'query:questions';
+
+const NOTES_PICK: (typeof notesChannels)['pick'] = 'notes:folder:pick';
+const QUERY_NOTES: (typeof notesChannels)['get'] = 'query:notes';
+
+// Nothing but the channel crosses: main opens the folder dialog and reads the folder itself.
+const notes: NotesBridge = {
+  notes: () => ipcRenderer.invoke(QUERY_NOTES) as Promise<NotesView>,
+  pickNotesFolder: () => ipcRenderer.invoke(NOTES_PICK) as Promise<NotesPickResult>,
+};
 
 const sessions: SessionBridge = {
   createSession: (request) => ipcRenderer.invoke(SESSION_CREATE, request) as Promise<SessionView>,
@@ -51,6 +61,7 @@ const bridge: ApocoBridge = {
   testKey: () => ipcRenderer.invoke(KEY_TEST) as Promise<KeyTestResult>,
   removeKey: () => ipcRenderer.invoke(KEY_REMOVE) as Promise<KeyRemoveResult>,
   ...sessions,
+  ...notes,
 };
 
 contextBridge.exposeInMainWorld('apoco', bridge);
