@@ -120,6 +120,7 @@ function wireIpc(c: Core): void {
     keys,
     sessions: { db: c.db, tracer: c.telemetry.tracer },
     voice: { models: voiceModels, pickFile: pickModelFile },
+    usage: { db: c.db, tracer: c.telemetry.tracer },
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.
   void voiceModels.verify();
