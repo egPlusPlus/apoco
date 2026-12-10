@@ -2,7 +2,7 @@ import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from '
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
-import { boot, openLog, type Core } from './boot.js';
+import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { checkHealth } from './health.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
@@ -13,6 +13,8 @@ import { selectVerifier } from './key/selectVerifier.js';
 import { pickNotesFolder } from './notes/folderDialog.js';
 import { NotesLibrary } from './notes/notesLibrary.js';
 import { dataDir } from './paths.js';
+import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
+import { inSpan } from './telemetry/tracing.js';
 import { pickModelFile } from './voice/modelDialog.js';
 import { VoiceModels } from './voice/voiceModels.js';
 
@@ -32,6 +34,12 @@ const CSP = [
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
+
+// One Apoco per data folder (bug-001), with Electron's profile inside that folder (bug-004).
+// Runs before anything opens a file there; a second launch on the same folder quits untouched
+// and the running instance brings its window forward ('second-instance' below).
+const ownsDataDir = claimDataDir(app, earlyDataDir());
+if (!ownsDataDir) app.quit();
 
 let core: Core | undefined;
 /** What registerIpc registered; the runtime surface check compares against it. */
@@ -146,10 +154,37 @@ function createWindow(): void {
   void win.loadURL(`${ORIGIN}/`);
 }
 
+/** A second launch on this data folder: bring the window forward, or open one if none is left. */
+const secondInstance = secondInstanceRelay((deferred) => {
+  let reopened = false;
+  const bringForward = (): void => {
+    const win = BrowserWindow.getAllWindows()[0];
+    reopened = win === undefined;
+    if (win === undefined) createWindow();
+    else showWindow(win);
+  };
+  // After startup core is always set; the fallback keeps the window logic out of reach of a
+  // missing tracer. inSpan calls its function synchronously, so `reopened` is set below.
+  if (core === undefined) bringForward();
+  else {
+    void inSpan(
+      core.telemetry.tracer,
+      'app.second_instance',
+      (span) => {
+        bringForward();
+        span.setAttribute('window.reopened', reopened);
+      },
+      { deferred },
+    );
+  }
+  log.info('app.second_instance', { 'window.reopened': reopened, deferred });
+});
+
 app.enableSandbox();
 app
   .whenReady()
   .then(async () => {
+    if (!ownsDataDir) return;
     lockDown();
     core = await boot();
     log.info('app.boot', { version: app.getVersion(), env: core.env.APOCO_ENV });
@@ -157,6 +192,7 @@ app
     wireIpc(core);
     createWindow();
     checkIpcSurface();
+    secondInstance.ready();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
@@ -165,6 +201,10 @@ app
     log.error('app.start_failed', { error });
     app.exit(1);
   });
+
+app.on('second-instance', () => {
+  secondInstance.arrive();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
