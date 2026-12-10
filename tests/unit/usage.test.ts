@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordAgentRun, type AgentRun } from '../../src/main/claude/agentRuns.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import { monthBounds, usageBetween, usageThisMonth } from '../../src/main/usage/usageStore.js';
@@ -8,13 +8,11 @@ import { formatTokens, UsageMonthSchema } from '../../src/shared/usageIpc.js';
 // month's tokens from agent_runs"; agent_runs keeps cache_read and cache_write apart).
 // "This month" is the calendar month in the Mac's local time zone.
 
-const savedTz = process.env.TZ;
 beforeEach(() => {
-  process.env.TZ = 'America/Los_Angeles';
+  vi.stubEnv('TZ', 'America/Los_Angeles');
 });
 afterEach(() => {
-  if (savedTz === undefined) delete process.env.TZ;
-  else process.env.TZ = savedTz;
+  vi.unstubAllEnvs();
 });
 
 function db(): Db {
@@ -63,7 +61,7 @@ describe('monthBounds', () => {
   });
 
   it('follows a daylight-saving change inside the month', () => {
-    process.env.TZ = 'America/New_York';
+    vi.stubEnv('TZ', 'America/New_York');
     // March 2026 starts in EST (UTC-5) and ends in EDT (UTC-4): an hour short of 31 days.
     const { from, to } = monthBounds(at('2026-03-15T12:00:00Z'));
     expect(from).toBe(at('2026-03-01T05:00:00Z'));
@@ -72,7 +70,7 @@ describe('monthBounds', () => {
   });
 
   it('handles a half-hour offset ahead of UTC', () => {
-    process.env.TZ = 'Asia/Kolkata';
+    vi.stubEnv('TZ', 'Asia/Kolkata');
     // 30 Nov 20:00 UTC is 1 Dec 01:30 in India (UTC+5:30).
     expect(monthBounds(at('2026-11-30T20:00:00Z'))).toEqual({
       from: at('2026-11-30T18:30:00Z'),

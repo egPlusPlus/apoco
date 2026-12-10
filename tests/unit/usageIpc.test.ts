@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { recordAgentRun } from '../../src/main/claude/agentRuns.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
@@ -17,14 +17,12 @@ const NOW = Date.parse('2026-12-10T20:00:00Z'); // 10 Dec 2026, noon in Los Ange
 const FROM = Date.parse('2026-12-01T08:00:00Z');
 const TO = Date.parse('2027-01-01T08:00:00Z');
 
-const savedTz = process.env.TZ;
 let telemetry: Telemetry | undefined;
 beforeEach(() => {
-  process.env.TZ = 'America/Los_Angeles';
+  vi.stubEnv('TZ', 'America/Los_Angeles');
 });
 afterEach(async () => {
-  if (savedTz === undefined) delete process.env.TZ;
-  else process.env.TZ = savedTz;
+  vi.unstubAllEnvs();
   await telemetry?.shutdown();
   telemetry = undefined;
 });

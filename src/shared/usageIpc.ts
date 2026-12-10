@@ -31,7 +31,7 @@ export const UsageMonthSchema = z
     cacheReadTokens: TokenCountSchema,
     cacheWriteTokens: TokenCountSchema,
   })
-  .refine((u) => u.from < u.to, { message: 'from must be before to' });
+  .refine((u) => u.from < u.to, { error: 'from must be before to' });
 export type UsageMonth = z.infer<typeof UsageMonthSchema>;
 
 /** "1,234,567": grouped, exact for any TokenCount. */

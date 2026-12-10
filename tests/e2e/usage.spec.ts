@@ -12,9 +12,6 @@ import { APP_ARGS_WITH_KEYRING, startWithFakeKey } from './fakeKey';
 // agent_runs. Rows are seeded straight into a fresh tutor.db before launch; no Claude call is
 // made and the key is a fake one checked by the scripted verifier.
 
-// The app and this test share one time zone, so both agree on where the month starts.
-const TZ = 'America/Los_Angeles';
-
 const opened: ElectronApplication[] = [];
 test.afterEach(async () => {
   for (const app of opened.splice(0)) await app.close();
@@ -36,11 +33,8 @@ const RUN: AgentRun = {
 };
 
 function seed(dir: string): void {
-  const savedTz = process.env.TZ;
-  process.env.TZ = TZ;
+  // The app inherits this process's time zone, so both agree on where the month starts.
   const { from } = monthBounds(Date.now());
-  if (savedTz === undefined) delete process.env.TZ;
-  else process.env.TZ = savedTz;
 
   const db = openDb(dbPath(dir));
   migrate(db);
@@ -74,7 +68,6 @@ test("Settings shows this month's tokens from agent_runs, and not last month's",
       APOCO_DATA_DIR: dir,
       APOCO_ENV: 'ci',
       APOCO_TEST_KEY_VERIFIER: 'accept',
-      TZ,
     },
   });
   opened.push(app);
@@ -94,7 +87,6 @@ test("Settings shows this month's tokens from agent_runs, and not last month's",
   const month = new Date().toLocaleDateString('en-US', {
     month: 'long',
     year: 'numeric',
-    timeZone: TZ,
   });
   await expect(section.getByTestId('usage-month')).toContainText(month);
 });

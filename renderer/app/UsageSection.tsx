@@ -25,18 +25,13 @@ export function UsageSection() {
 
   useEffect(() => {
     const bridge = window.apoco;
-    if (bridge === undefined) {
-      setView({ kind: 'error', text: NO_BRIDGE });
-      return;
-    }
     let live = true;
-    bridge
-      .usageThisMonth()
+    (bridge === undefined ? Promise.reject(new Error('no bridge')) : bridge.usageThisMonth())
       .then((raw) => {
         if (live) setView({ kind: 'ready', usage: UsageMonthSchema.parse(raw) });
       })
       .catch(() => {
-        if (live) setView({ kind: 'error', text: BROKE });
+        if (live) setView({ kind: 'error', text: bridge === undefined ? NO_BRIDGE : BROKE });
       });
     return () => {
       live = false;
