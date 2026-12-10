@@ -17,7 +17,7 @@ function setup() {
     },
   };
   const calls: string[] = [];
-  registerIpc(ipc, {
+  const registered = registerIpc(ipc, {
     health: () => {
       calls.push('health');
       return Promise.resolve({ db: 'ok', schemaVersion: 2, version: '0.1.0' });
@@ -48,7 +48,7 @@ function setup() {
     const event: InvokeEvent = { senderFrame: url === undefined ? null : { url } };
     return listener(event, ...args);
   };
-  return { listeners, calls, invoke };
+  return { listeners, calls, invoke, registered };
 }
 
 const APP = 'app://apoco/';
@@ -56,9 +56,10 @@ const ALL = Object.values(channels);
 const NO_PAYLOAD = [channels.health, channels.keyStatus, channels.keyTest, channels.keyRemove];
 
 describe('registerIpc', () => {
-  it('registers exactly the channels in the contract', () => {
-    const { listeners } = setup();
+  it('registers exactly the channels in the contract, and says so', () => {
+    const { listeners, registered } = setup();
     expect([...listeners.keys()].sort()).toEqual([...ALL].sort());
+    expect([...registered].sort()).toEqual([...ALL].sort());
   });
 
   it.each(ALL)('%s refuses a foreign or missing sender and runs nothing', async (channel) => {

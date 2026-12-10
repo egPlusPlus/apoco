@@ -66,8 +66,18 @@ function guarded<P, R>(ipc: IpcLike, channel: Channel, spec: Spec<P, R>): void {
   });
 }
 
-/** Registers every channel in the contract (src/shared/ipc.ts), each behind the guard. */
-export function registerIpc(ipc: IpcLike, deps: IpcDeps): void {
+/**
+ * Registers every channel in the contract (src/shared/ipc.ts), each behind the guard, and
+ * returns the channels it registered, for main's runtime check of the IPC surface.
+ */
+export function registerIpc(target: IpcLike, deps: IpcDeps): readonly string[] {
+  const registered: string[] = [];
+  const ipc: IpcLike = {
+    handle(channel, listener) {
+      registered.push(channel);
+      target.handle(channel, listener);
+    },
+  };
   guarded(ipc, channels.health, {
     payload: NoPayloadSchema,
     result: HealthReportSchema,
@@ -95,4 +105,5 @@ export function registerIpc(ipc: IpcLike, deps: IpcDeps): void {
     result: KeyRemoveResultSchema,
     run: () => deps.keys.remove(),
   });
+  return registered;
 }

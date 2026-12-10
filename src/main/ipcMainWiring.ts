@@ -1,11 +1,18 @@
-import { ipcMain } from 'electron';
+import { ipcMain, webContents } from 'electron';
 import { registerIpc, type IpcDeps } from './ipcHandlers.js';
+import { ipcSurfaceProblems } from './ipcSurface.js';
 
 /**
- * The one file that may import Electron's IPC registry, and all it does is hand it to
- * registerIpc, whose guard every handler goes through. Lint refuses the import anywhere else
- * (eslint.config.mjs); tests/unit/ipcLint.test.ts checks this file stays this small.
+ * The one file that may import Electron's IPC registry. It hands it to registerIpc, whose guard
+ * every handler goes through, and to the runtime check that nothing else got registered. Lint
+ * refuses the import anywhere else (eslint.config.mjs); tests/unit/ipcLint.test.ts checks this
+ * file stays this small.
  */
-export function wireIpcMain(deps: IpcDeps): void {
-  registerIpc(ipcMain, deps);
+export function wireIpcMain(deps: IpcDeps): readonly string[] {
+  return registerIpc(ipcMain, deps);
+}
+
+/** What is wrong with the IPC surface right now (see ipcSurfaceProblems); empty if nothing. */
+export function ipcSurfaceNow(registered: readonly string[]): string[] {
+  return ipcSurfaceProblems(ipcMain, registered, webContents.getAllWebContents());
 }

@@ -72,17 +72,19 @@ describe('the one file allowed to import ipcMain', () => {
   it('only hands it to registerIpc', () => {
     const source = code(WIRING);
     const uses = source.match(/\bipcMain\b/g) ?? [];
-    // The import, the call, and nothing else.
-    expect(uses).toHaveLength(2);
-    expect(source).toMatch(/^import \{ ipcMain \} from 'electron';$/m);
-    expect(source).toMatch(/registerIpc\(ipcMain, deps\);/);
+    // The import, the two hand-overs, and nothing else.
+    expect(uses).toHaveLength(3);
+    expect(source).toMatch(/^import \{ ipcMain, webContents \} from 'electron';$/m);
+    expect(source).toMatch(/return registerIpc\(ipcMain, deps\);/);
+    expect(source).toMatch(/return ipcSurfaceProblems\(ipcMain, registered, /);
   });
 
   it('is the only file in src/ that mentions ipcMain', () => {
     const src = join(ROOT, 'src');
     const mentions = readdirSync(src, { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.ts'))
-      .filter((f) => /\bipcMain\b/.test(code(join(src, f))));
+      // String literals (labels in error messages) aren't uses either.
+      .filter((f) => /\bipcMain\b/.test(code(join(src, f)).replace(/'[^'\n]*'|`[^`]*`/g, "''")));
     expect(mentions).toEqual([join('main', 'ipcMainWiring.ts')]);
   });
 });

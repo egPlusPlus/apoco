@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
 import { boot, type Core } from './boot.js';
 import { checkHealth } from './health.js';
-import { wireIpcMain } from './ipcMainWiring.js';
+import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
+import { enforceIpcSurface } from './ipcSurface.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
@@ -29,6 +30,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let core: Core | undefined;
+/** What registerIpc registered; the runtime surface check compares against it. */
+let registered: readonly string[] | undefined;
 
 function rendererRoot(): string {
   return join(app.getAppPath(), 'renderer', 'out');
@@ -56,6 +59,8 @@ function lockDown(): void {
     callback(false);
   });
   app.on('web-contents-created', (_event, contents) => {
+    // After whatever code created it has run, its IPC surface must still be empty.
+    setImmediate(checkIpcSurface);
     contents.on('will-navigate', (event, url) => {
       if (!isAppSender(url)) event.preventDefault();
     });
@@ -63,6 +68,17 @@ function lockDown(): void {
       if (url.startsWith('https://')) void shell.openExternal(url);
       return { action: 'deny' };
     });
+  });
+}
+
+/**
+ * Refuses to run with an IPC surface other than the contract: throws in dev and ci, logs and
+ * quits in prod. Runs after startup and for each new webContents.
+ */
+function checkIpcSurface(): void {
+  if (core === undefined || registered === undefined) return;
+  enforceIpcSurface(ipcSurfaceNow(registered), core.env.APOCO_ENV, (code) => {
+    app.exit(code);
   });
 }
 
@@ -77,7 +93,7 @@ function wireIpc(c: Core): void {
     // No Claude client yet. When one exists, cancel its in-flight requests and drop its key here.
     forgetKey: () => undefined,
   });
-  wireIpcMain({
+  registered = wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
     keys,
@@ -109,6 +125,7 @@ app
     serveRenderer();
     wireIpc(core);
     createWindow();
+    checkIpcSurface();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
