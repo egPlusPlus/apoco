@@ -67,6 +67,7 @@ test("Settings shows this month's tokens from agent_runs, and not last month's",
   const dir = mkdtempSync(join(tmpdir(), 'apoco-usage-e2e-'));
   seed(dir);
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,

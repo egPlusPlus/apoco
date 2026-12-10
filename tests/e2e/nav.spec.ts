@@ -21,6 +21,7 @@ let app: ElectronApplication;
 test.beforeEach(async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   app = await electron.launch({
+    chromiumSandbox: true,
     args: APP_ARGS_WITH_KEYRING,
     env: {
       ...process.env,

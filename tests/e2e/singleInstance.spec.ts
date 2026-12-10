@@ -21,7 +21,7 @@ function appEnv(dataDir: string): Record<string, string> {
 }
 
 async function launch(dataDir: string): Promise<ElectronApplication> {
-  const app = await electron.launch({ args: ['.'], env: appEnv(dataDir) });
+  const app = await electron.launch({ args: ['.'], env: appEnv(dataDir), chromiumSandbox: true });
   const win = await app.firstWindow();
   await expect(win.getByRole('heading', { name: GATE_HEADING })).toBeVisible();
   return app;

@@ -20,6 +20,7 @@ async function launch(dataDir: string, whisper: 'fake' | undefined) {
   const env: Record<string, string> = { ...(process.env as Record<string, string>) };
   delete env['APOCO_TEST_WHISPER'];
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: ['.'],
     env: {
       ...env,

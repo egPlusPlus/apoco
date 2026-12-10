@@ -13,6 +13,7 @@ const ELECTRON_OWN = ['IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN'];
 
 async function launch(): Promise<ElectronApplication> {
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: ['.'],
     env: {
       ...process.env,

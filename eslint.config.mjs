@@ -154,6 +154,31 @@ const NOTES_OPENER = [
   'tests/lint-fixtures/notes-write/opener/**/*.ts',
 ];
 
+// Playwright launches Electron with --no-sandbox on Linux unless told otherwise, which would test
+// an app whose renderers run unsandboxed (main.ts calls app.enableSandbox()). In tests/e2e every
+// launch is `electron.launch({ chromiumSandbox: true, ... })`: an object literal with that exact
+// property directly on it and no spread that could override it. Playwright's _electron is reached
+// only through a named import called electron: no namespace import, dynamic import or require of
+// @playwright/test, and no `._electron` member. tests/unit/e2eSandboxLint.test.ts lints samples in
+// tests/lint-fixtures/e2e-sandbox.
+const E2E_SANDBOX_MESSAGE =
+  'Launch the app with electron.launch({ chromiumSandbox: true, ... }) and a named `_electron as electron` import: without it Playwright turns the sandbox off on Linux.';
+const E2E_LAUNCH = "CallExpression[callee.object.name='electron'][callee.property.name='launch']";
+const E2E_SANDBOX_SYNTAX = [
+  `${E2E_LAUNCH}:not([arguments.0.type='ObjectExpression'])`,
+  `${E2E_LAUNCH} > ObjectExpression:not(:has(> Property[key.name='chromiumSandbox'][value.value=true]))`,
+  `${E2E_LAUNCH} > ObjectExpression > SpreadElement`,
+  "ImportSpecifier[imported.name='_electron'][local.name!='electron']",
+  "ImportDeclaration[source.value='@playwright/test'] > ImportNamespaceSpecifier",
+  "ImportDeclaration[source.value='@playwright/test'] > ImportDefaultSpecifier",
+  'ImportExpression',
+  "CallExpression[callee.name='require'][arguments.0.value='@playwright/test']",
+  "MemberExpression[property.name='_electron']",
+  "MemberExpression[property.value='_electron']",
+  "Identifier[name='electron']:not(ImportSpecifier > .local, MemberExpression[computed=false][property.name='launch'] > .object)",
+].map((selector) => ({ selector, message: E2E_SANDBOX_MESSAGE }));
+const E2E_FILES = ['tests/e2e/**/*.ts', 'tests/lint-fixtures/e2e-sandbox/**/*.ts'];
+
 export default tseslint.config(
   {
     ignores: [
@@ -203,9 +228,21 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**', 'tests/e2e/**'],
+    files: ['src/shared/env.ts', 'src/main/boot.ts', 'src/main/cli/**'],
     rules: {
       'no-restricted-syntax': ['error', NO_KEY_REVEAL, ...NO_RAW_IPC, ...NO_RAW_OUTPUT_SYNTAX],
+    },
+  },
+  {
+    files: E2E_FILES,
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        NO_KEY_REVEAL,
+        ...NO_RAW_IPC,
+        ...NO_RAW_OUTPUT_SYNTAX,
+        ...E2E_SANDBOX_SYNTAX,
+      ],
     },
   },
   {

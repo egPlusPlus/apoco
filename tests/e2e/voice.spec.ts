@@ -32,6 +32,7 @@ interface KeyBridge {
 
 async function launch(dataDir: string, screen: 'Settings' | 'Home' = 'Settings') {
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: ['-r', REAL_KEYRING, '.'],
     env: {
       ...process.env,

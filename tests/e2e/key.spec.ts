@@ -17,6 +17,7 @@ const REAL_KEYRING = join(__dirname, 'real-keyring.cjs');
 
 async function launch(dataDir: string, verdict: Verdict) {
   const app = await electron.launch({
+    chromiumSandbox: true,
     args: ['-r', REAL_KEYRING, '.'],
     env: {
       ...process.env,

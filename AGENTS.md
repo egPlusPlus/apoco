@@ -5,7 +5,7 @@ A Mac app (Electron + Next.js static export) that tutors you Socratically on you
 ## Commands
 
 - Start: `scripts/start` Restart: `scripts/restart [--all]`
-- All checks: `scripts/check` Trace check: `scripts/check-trace` E2E: `npx playwright test` (after `npm run build`)
+- All checks: `scripts/check` Trace check: `scripts/check-trace` E2E: `scripts/e2e-linux [playwright args]` (builds inside a Linux container; never run `npx playwright test` on the host, its windows take the owner's focus)
 
 ## Rules code can't enforce
 
