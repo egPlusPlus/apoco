@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { composerKeyAction, type ComposerKey } from '../../src/shared/composer.js';
-import { fitDraft, lengthNote, questionTooLong } from '../../src/shared/sessionIpc.js';
+import {
+  MAX_TURN_TEXT,
+  composerReducer,
+  composerStart,
+  fitDraft,
+  lengthNote,
+  questionTooLong,
+  type ComposerAction,
+  type ComposerState,
+} from '../../src/shared/sessionIpc.js';
 
 // Written from the chat-01 entry: Enter sends, Shift+Enter adds a line, blank input does nothing.
 const key = (over: Partial<ComposerKey> = {}): ComposerKey => ({
@@ -55,5 +64,98 @@ describe('the 20,000 character limit', () => {
     expect(fitDraft(' a \n')).toEqual({ draft: ' a \n', truncated: false });
     expect(fitDraft('y'.repeat(20_000))).toEqual({ draft: 'y'.repeat(20_000), truncated: false });
     expect(fitDraft('y'.repeat(20_003))).toEqual({ draft: 'y'.repeat(20_000), truncated: true });
+  });
+});
+
+// key-04: a 401 puts the sent message back in the reply box. Written from the review of PR #16.
+describe('composerReducer', () => {
+  const run = (start: ComposerState, ...actions: ComposerAction[]) =>
+    actions.reduce(composerReducer, start);
+  const restored = (draft = 'SENT', rev = 1): ComposerAction => ({
+    type: 'restored',
+    unsent: { text: 'SENT', draft, rev },
+  });
+
+  it('a send that main stored clears the box', () => {
+    const s = run(
+      composerStart(''),
+      { type: 'typed', text: 'SENT' },
+      { type: 'sending', value: 'SENT' },
+      { type: 'sendDone', sent: true },
+    );
+    expect(s.text).toBe('');
+    expect(s.sending).toBeNull();
+  });
+
+  it('a send main refused keeps the text', () => {
+    const s = run(
+      composerStart('SENT'),
+      { type: 'sending', value: 'SENT' },
+      { type: 'sendDone', sent: false },
+    );
+    expect(s.text).toBe('SENT');
+  });
+
+  it('a restore keeps what was typed since, unsaved, after the message', () => {
+    const s = run(
+      composerStart(''),
+      { type: 'sending', value: 'SENT' },
+      { type: 'sendDone', sent: true },
+      { type: 'typed', text: 'typed meanwhile' },
+      restored(),
+    );
+    expect(s.text).toBe('SENT\n\ntyped meanwhile');
+    expect(s.rev).toBe(1);
+  });
+
+  it('does not repeat what main already saved and merged', () => {
+    const s = run(
+      composerStart(''),
+      { type: 'typed', text: 'typed meanwhile' },
+      restored('SENT\n\ntyped meanwhile'),
+    );
+    expect(s.text).toBe('SENT\n\ntyped meanwhile');
+  });
+
+  it('with nothing typed takes main’s draft as it is', () => {
+    expect(run(composerStart(''), restored('SENT\n\nfrom elsewhere')).text).toBe(
+      'SENT\n\nfrom elsewhere',
+    );
+  });
+
+  it('a restore that beats the send’s own answer is not cleared by it, nor doubled', () => {
+    const s = run(composerStart('SENT'), { type: 'sending', value: 'SENT' }, restored(), {
+      type: 'sendDone',
+      sent: true,
+    });
+    expect(s.text).toBe('SENT');
+    // Typed onto the end while it was sending: kept once, after the message.
+    const typed = run(
+      composerStart('SENT'),
+      { type: 'sending', value: 'SENT' },
+      { type: 'typed', text: 'SENT more' },
+      restored(),
+      { type: 'sendDone', sent: true },
+    );
+    expect(typed.text).toBe('SENT\n\nmore');
+  });
+
+  it('cuts a merged draft to the limit and says so', () => {
+    const s = run(
+      composerStart(''),
+      { type: 'typed', text: 'x' },
+      {
+        type: 'restored',
+        unsent: { text: 'L'.repeat(MAX_TURN_TEXT), draft: 'L'.repeat(MAX_TURN_TEXT), rev: 2 },
+      },
+    );
+    expect(s.text).toHaveLength(MAX_TURN_TEXT);
+    expect(s.truncated).toBe(true);
+    expect(s.rev).toBe(2);
+  });
+
+  it('starts from the session’s draft and revision', () => {
+    expect(composerStart('d', 3)).toMatchObject({ text: 'd', rev: 3 });
+    expect(composerStart('d')).toMatchObject({ rev: 0 });
   });
 });

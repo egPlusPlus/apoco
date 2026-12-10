@@ -1,5 +1,5 @@
 import { KeyStatusSchema } from '../../src/shared/ipc';
-import { watchKeyStatus, type KeyView } from '../../src/shared/keyGate';
+import { watchKeyPushes, watchKeyStatus, type KeyView } from '../../src/shared/keyGate';
 
 /**
  * Reports the key's status from main through onView (see watchKeyStatus), or no-bridge outside
@@ -13,6 +13,17 @@ export function watchKeyView(onView: (view: KeyView) => void): () => void {
   }
   return watchKeyStatus(
     () => bridge.keyStatus(),
+    (raw) => KeyStatusSchema.parse(raw),
+    onView,
+  );
+}
+
+/** Reports each key status main pushes (see watchKeyPushes). Returns a function that stops. */
+export function watchKeyChanges(onView: (view: KeyView) => void): () => void {
+  const bridge = window.apoco;
+  if (bridge === undefined) return () => undefined;
+  return watchKeyPushes(
+    (listener) => bridge.onKeyStatus(listener),
     (raw) => KeyStatusSchema.parse(raw),
     onView,
   );

@@ -128,5 +128,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-011",
+    "title": "notesLibrary 'switching folders mid-pass' unit test times out under heavy load",
+    "expected": "Passes reliably regardless of machine load",
+    "saw": "Hit the 5 s vitest timeout in 2 of 4 scripts/check runs at load average 33-53; passes alone",
+    "repro": "Run scripts/check while several other test suites run in parallel",
+    "severity": "low",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
