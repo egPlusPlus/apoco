@@ -28,4 +28,302 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX spans_name_start ON spans (name, start_ms);
     `,
   },
+  {
+    id: 2,
+    name: 'tutor schema',
+    // The 23 tables of architecture/ (gen.py SCHEMA). IDs are ULID TEXT, times unix ms INTEGER.
+    // Foreign keys use the default NO ACTION: deleting a parent that learning data points at fails.
+    sql: `
+      -- Knowledge graph ------------------------------------------------------------
+
+      CREATE TABLE sources (
+        id       TEXT PRIMARY KEY CHECK (length(id) = 26),
+        kind     TEXT NOT NULL CHECK (kind IN ('note', 'pdf', 'url', 'suggested')),
+        title    TEXT NOT NULL,
+        path     TEXT,
+        url      TEXT,
+        sha256   TEXT CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+        status   TEXT NOT NULL CHECK (status IN ('approved', 'pending', 'rejected')),
+        added_at INTEGER NOT NULL,
+        CHECK (path IS NOT NULL OR url IS NOT NULL),
+        CHECK (sha256 IS NOT NULL OR kind = 'suggested')
+      ) STRICT;
+
+      CREATE TABLE passages (
+        id        TEXT PRIMARY KEY CHECK (length(id) = 26),
+        source_id TEXT NOT NULL REFERENCES sources (id),
+        heading   TEXT NOT NULL,
+        ord       INTEGER NOT NULL CHECK (ord >= 0),
+        text      TEXT NOT NULL,
+        UNIQUE (source_id, ord)
+      ) STRICT;
+
+      CREATE VIRTUAL TABLE passages_fts USING fts5 (
+        passage_id UNINDEXED,
+        heading,
+        text,
+        tokenize = 'porter unicode61 remove_diacritics 2'
+      );
+      CREATE TRIGGER passages_fts_insert AFTER INSERT ON passages BEGIN
+        INSERT INTO passages_fts (passage_id, heading, text) VALUES (NEW.id, NEW.heading, NEW.text);
+      END;
+      CREATE TRIGGER passages_fts_update AFTER UPDATE OF id, heading, text ON passages BEGIN
+        DELETE FROM passages_fts WHERE passage_id = OLD.id;
+        INSERT INTO passages_fts (passage_id, heading, text) VALUES (NEW.id, NEW.heading, NEW.text);
+      END;
+      CREATE TRIGGER passages_fts_delete AFTER DELETE ON passages BEGIN
+        DELETE FROM passages_fts WHERE passage_id = OLD.id;
+      END;
+
+      CREATE TABLE concepts (
+        id      TEXT PRIMARY KEY CHECK (length(id) = 26),
+        name    TEXT NOT NULL UNIQUE,
+        summary TEXT NOT NULL,
+        status  TEXT NOT NULL CHECK (status IN ('verified', 'unverified')),
+        origin  TEXT NOT NULL CHECK (origin IN ('notes', 'explore'))
+      ) STRICT;
+
+      CREATE TABLE claims (
+        id           TEXT PRIMARY KEY CHECK (length(id) = 26),
+        concept_id   TEXT NOT NULL REFERENCES concepts (id),
+        text         TEXT NOT NULL,
+        rubric       TEXT NOT NULL,
+        status       TEXT NOT NULL CHECK (status IN ('active', 'disputed', 'dismissed')),
+        agent_run_id TEXT NOT NULL REFERENCES agent_runs (id)
+      ) STRICT;
+      CREATE INDEX claims_concept ON claims (concept_id);
+      CREATE INDEX claims_agent_run ON claims (agent_run_id);
+
+      CREATE TABLE claim_passages (
+        claim_id   TEXT NOT NULL REFERENCES claims (id),
+        passage_id TEXT NOT NULL REFERENCES passages (id),
+        PRIMARY KEY (claim_id, passage_id)
+      ) STRICT;
+      CREATE INDEX claim_passages_passage ON claim_passages (passage_id);
+
+      CREATE TABLE concept_edges (
+        from_id TEXT NOT NULL REFERENCES concepts (id),
+        to_id   TEXT NOT NULL REFERENCES concepts (id),
+        kind    TEXT NOT NULL CHECK (kind IN ('prereq', 'related', 'contrast')),
+        PRIMARY KEY (from_id, to_id, kind),
+        CHECK (from_id <> to_id)
+      ) STRICT;
+      CREATE INDEX concept_edges_to ON concept_edges (to_id);
+
+      CREATE TABLE findings (
+        id          TEXT PRIMARY KEY CHECK (length(id) = 26),
+        kind        TEXT NOT NULL CHECK (kind IN ('dispute', 'orphan', 'gap', 'conflict')),
+        claim_id    TEXT REFERENCES claims (id),
+        passage_id  TEXT REFERENCES passages (id),
+        detail      TEXT NOT NULL,
+        status      TEXT NOT NULL CHECK (status IN ('open', 'accepted', 'dismissed')),
+        resolved_at INTEGER,
+        CHECK ((status = 'open') = (resolved_at IS NULL))
+      ) STRICT;
+      CREATE INDEX findings_claim ON findings (claim_id);
+      CREATE INDEX findings_passage ON findings (passage_id);
+
+      CREATE TABLE finding_messages (
+        id         TEXT PRIMARY KEY CHECK (length(id) = 26),
+        finding_id TEXT NOT NULL REFERENCES findings (id),
+        role       TEXT NOT NULL CHECK (role IN ('user', 'verifier')),
+        text       TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX finding_messages_finding ON finding_messages (finding_id, created_at);
+
+      -- Courses --------------------------------------------------------------------
+
+      CREATE TABLE courses (
+        id             TEXT PRIMARY KEY CHECK (length(id) = 26),
+        title          TEXT NOT NULL,
+        intensity      TEXT NOT NULL CHECK (intensity IN ('sharp', 'exploring')),
+        source_mode    TEXT NOT NULL CHECK (source_mode IN ('notes', 'explore')),
+        outline_locked INTEGER NOT NULL DEFAULT 0 CHECK (outline_locked IN (0, 1)),
+        created_at     INTEGER NOT NULL,
+        archived_at    INTEGER,
+        CHECK (source_mode <> 'explore' OR intensity <> 'sharp' OR outline_locked = 1)
+      ) STRICT;
+
+      CREATE TABLE course_sources (
+        course_id TEXT NOT NULL REFERENCES courses (id),
+        source_id TEXT NOT NULL REFERENCES sources (id),
+        PRIMARY KEY (course_id, source_id)
+      ) STRICT;
+      CREATE INDEX course_sources_source ON course_sources (source_id);
+
+      CREATE TABLE problems (
+        id        TEXT PRIMARY KEY CHECK (length(id) = 26),
+        course_id TEXT NOT NULL REFERENCES courses (id),
+        n         INTEGER NOT NULL CHECK (n >= 1),
+        title     TEXT NOT NULL,
+        kind      TEXT NOT NULL CHECK (kind IN ('problem', 'mock')),
+        gx        REAL NOT NULL,
+        gy        REAL NOT NULL,
+        UNIQUE (course_id, n)
+      ) STRICT;
+
+      CREATE TABLE problem_prereqs (
+        problem_id  TEXT NOT NULL REFERENCES problems (id),
+        requires_id TEXT NOT NULL REFERENCES problems (id),
+        PRIMARY KEY (problem_id, requires_id),
+        CHECK (problem_id <> requires_id)
+      ) STRICT;
+      CREATE INDEX problem_prereqs_requires ON problem_prereqs (requires_id);
+
+      CREATE TABLE cases (
+        id          TEXT PRIMARY KEY CHECK (length(id) = 26),
+        problem_id  TEXT NOT NULL REFERENCES problems (id),
+        n           INTEGER NOT NULL CHECK (n >= 1),
+        title       TEXT NOT NULL,
+        setup       TEXT NOT NULL,
+        symptom     TEXT NOT NULL,
+        root_cause  TEXT NOT NULL,
+        red_herring TEXT,
+        status      TEXT NOT NULL CHECK (status IN ('draft', 'ready')),
+        UNIQUE (problem_id, n)
+      ) STRICT;
+
+      CREATE TABLE case_concepts (
+        case_id    TEXT NOT NULL REFERENCES cases (id),
+        concept_id TEXT NOT NULL REFERENCES concepts (id),
+        role       TEXT NOT NULL CHECK (role IN ('target', 'background', 'culprit')),
+        PRIMARY KEY (case_id, concept_id)
+      ) STRICT;
+      CREATE INDEX case_concepts_concept ON case_concepts (concept_id);
+
+      -- Learning -------------------------------------------------------------------
+
+      CREATE TABLE sessions (
+        id                   TEXT PRIMARY KEY CHECK (length(id) = 26),
+        kind                 TEXT NOT NULL
+                               CHECK (kind IN ('ask', 'case', 'review', 'quiz', 'mock', 'dispute')),
+        course_id            TEXT REFERENCES courses (id),
+        case_id              TEXT REFERENCES cases (id),
+        origin_text          TEXT NOT NULL,
+        origin_attachment_id TEXT REFERENCES attachments (id),
+        status               TEXT NOT NULL CHECK (status IN ('open', 'done', 'abandoned')),
+        summary              TEXT,
+        summary_upto         TEXT,
+        draft                TEXT NOT NULL DEFAULT '',
+        updated_at           INTEGER NOT NULL,
+        -- the summary covers a message of this same session
+        FOREIGN KEY (summary_upto, id) REFERENCES messages (id, session_id),
+        CHECK ((summary IS NULL) = (summary_upto IS NULL))
+      ) STRICT;
+      CREATE INDEX sessions_course ON sessions (course_id);
+      CREATE INDEX sessions_case ON sessions (case_id);
+      CREATE INDEX sessions_attachment ON sessions (origin_attachment_id);
+
+      CREATE TABLE messages (
+        id            TEXT PRIMARY KEY CHECK (length(id) = 26),
+        session_id    TEXT NOT NULL REFERENCES sessions (id),
+        role          TEXT NOT NULL CHECK (role IN ('user', 'tutor')),
+        text          TEXT NOT NULL,
+        content_json  TEXT CHECK (json_valid(content_json)),
+        attachment_id TEXT REFERENCES attachments (id),
+        via           TEXT NOT NULL CHECK (via IN ('typed', 'voice')),
+        interrupted   INTEGER NOT NULL DEFAULT 0 CHECK (interrupted IN (0, 1)),
+        agent_run_id  TEXT REFERENCES agent_runs (id),
+        created_at    INTEGER NOT NULL,
+        UNIQUE (id, session_id)
+      ) STRICT;
+      CREATE INDEX messages_session ON messages (session_id, created_at);
+      CREATE INDEX messages_attachment ON messages (attachment_id);
+      CREATE INDEX messages_agent_run ON messages (agent_run_id);
+
+      CREATE TABLE attachments (
+        id     TEXT PRIMARY KEY CHECK (length(id) = 26),
+        sha256 TEXT NOT NULL UNIQUE CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+        mime   TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')),
+        path   TEXT NOT NULL,
+        bytes  INTEGER NOT NULL CHECK (bytes > 0)
+      ) STRICT;
+
+      CREATE TABLE evidence (
+        id           TEXT PRIMARY KEY CHECK (length(id) = 26),
+        claim_id     TEXT NOT NULL REFERENCES claims (id),
+        session_id   TEXT NOT NULL REFERENCES sessions (id),
+        message_id   TEXT NOT NULL,
+        kind         TEXT NOT NULL CHECK (kind IN ('explained', 'applied', 'recalled', 'quiz')),
+        result       TEXT NOT NULL CHECK (result IN ('solid', 'partial', 'miss')),
+        hinted       INTEGER NOT NULL CHECK (hinted IN (0, 1)),
+        note         TEXT NOT NULL,
+        agent_run_id TEXT NOT NULL REFERENCES agent_runs (id),
+        created_at   INTEGER NOT NULL,
+        -- the turn that showed it belongs to this session
+        FOREIGN KEY (message_id, session_id) REFERENCES messages (id, session_id)
+      ) STRICT;
+      CREATE INDEX evidence_claim ON evidence (claim_id, created_at);
+      CREATE INDEX evidence_session ON evidence (session_id);
+      CREATE INDEX evidence_message ON evidence (message_id, session_id);
+      CREATE INDEX evidence_agent_run ON evidence (agent_run_id);
+
+      -- Append-only. The insert guard stops INSERT OR REPLACE, which deletes without firing
+      -- DELETE triggers while recursive_triggers is off.
+      CREATE TRIGGER evidence_no_update BEFORE UPDATE ON evidence BEGIN
+        SELECT RAISE(ABORT, 'evidence is append-only');
+      END;
+      CREATE TRIGGER evidence_no_delete BEFORE DELETE ON evidence BEGIN
+        SELECT RAISE(ABORT, 'evidence is append-only');
+      END;
+      CREATE TRIGGER evidence_no_replace BEFORE INSERT ON evidence
+        WHEN EXISTS (SELECT 1 FROM evidence WHERE id = NEW.id) BEGIN
+        SELECT RAISE(ABORT, 'evidence is append-only');
+      END;
+
+      CREATE TABLE review_queue (
+        claim_id      TEXT PRIMARY KEY REFERENCES claims (id),
+        due_at        INTEGER NOT NULL,
+        interval_days REAL NOT NULL CHECK (interval_days >= 0),
+        last_result   TEXT NOT NULL CHECK (last_result IN ('solid', 'partial', 'miss'))
+      ) STRICT;
+      CREATE INDEX review_queue_due ON review_queue (due_at);
+
+      -- App ------------------------------------------------------------------------
+
+      CREATE TABLE settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL CHECK (json_valid(value))
+      ) STRICT;
+
+      CREATE TABLE voice_models (
+        id          TEXT PRIMARY KEY CHECK (length(id) = 26),
+        kind        TEXT NOT NULL CHECK (kind IN ('whisper', 'piper')),
+        path        TEXT NOT NULL,
+        sha256      TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+        sample_rate INTEGER NOT NULL CHECK (sample_rate > 0),
+        added_at    INTEGER NOT NULL
+      ) STRICT;
+
+      CREATE TABLE agent_runs (
+        id             TEXT PRIMARY KEY CHECK (length(id) = 26),
+        agent          TEXT NOT NULL CHECK (agent <> ''),
+        model          TEXT NOT NULL CHECK (model <> ''),
+        effort         TEXT NOT NULL CHECK (effort IN ('low', 'medium', 'high', 'max')),
+        session_id     TEXT REFERENCES sessions (id),
+        prompt_version INTEGER NOT NULL CHECK (prompt_version >= 0),
+        input_tokens   INTEGER NOT NULL CHECK (input_tokens >= 0),
+        output_tokens  INTEGER NOT NULL CHECK (output_tokens >= 0),
+        cache_read     INTEGER NOT NULL CHECK (cache_read >= 0),
+        cache_write    INTEGER NOT NULL CHECK (cache_write >= 0),
+        stop_reason    TEXT CHECK (stop_reason IN (
+                         'end_turn', 'max_tokens', 'refusal', 'stop_sequence', 'tool_use', 'pause_turn')),
+        error          TEXT,
+        latency_ms     INTEGER NOT NULL CHECK (latency_ms >= 0),
+        created_at     INTEGER NOT NULL,
+        CHECK (stop_reason IS NOT NULL OR error IS NOT NULL)
+      ) STRICT;
+      CREATE INDEX agent_runs_session ON agent_runs (session_id);
+      CREATE INDEX agent_runs_created ON agent_runs (created_at);
+
+      CREATE TABLE prompt_versions (
+        agent       TEXT NOT NULL CHECK (agent <> ''),
+        version     INTEGER NOT NULL CHECK (version >= 1),
+        system_text TEXT NOT NULL,
+        created_at  INTEGER NOT NULL,
+        PRIMARY KEY (agent, version)
+      ) STRICT;
+    `,
+  },
 ];
