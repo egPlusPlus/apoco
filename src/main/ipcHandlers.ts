@@ -20,6 +20,7 @@ import { registerNotesIpc, type NotesIpcDeps } from './notes/notesIpc.js';
 import { registerSessionIpc, type SessionIpcDeps } from './sessions/sessionIpc.js';
 import { registerTurnIpc, type TurnIpcDeps } from './sessions/turnIpc.js';
 import { registerUsageIpc, type UsageIpcDeps } from './usage/usageIpc.js';
+import { registerListenIpc, type ListenIpcDeps } from './voice/listenIpc.js';
 import { registerVoiceIpc, type VoiceIpcDeps } from './voice/voiceIpc.js';
 
 /** What the handlers call. KeyStore fits keys. */
@@ -33,6 +34,7 @@ export interface IpcDeps {
   };
   readonly sessions: SessionIpcDeps;
   readonly voice: VoiceIpcDeps;
+  readonly listen: ListenIpcDeps;
   readonly notes: NotesIpcDeps;
   readonly turns: TurnIpcDeps['turns'];
   readonly usage: UsageIpcDeps;
@@ -88,6 +90,7 @@ export function registerIpc(target: IpcLike, deps: IpcDeps): Registered {
   });
   registerSessionIpc(ipc, deps.sessions);
   registerVoiceIpc(ipc, deps.voice);
+  registerListenIpc(ipc, deps.listen);
   registerNotesIpc(ipc, deps.notes);
   registerTurnIpc(ipc, { ...deps.sessions, turns: deps.turns });
   registerUsageIpc(ipc, deps.usage);
