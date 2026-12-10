@@ -7,6 +7,8 @@ import { z } from 'zod';
 export const sessionChannels = {
   create: 'session:create',
   draft: 'session:draft',
+  /** sendSync: the same save, made while the window unloads, so it lands before quitting. */
+  draftNow: 'session:draft-now',
   get: 'query:session',
   questions: 'query:questions',
 } as const;
@@ -16,6 +18,34 @@ export const UlidSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
 
 /** The longest question or draft main accepts, in UTF-16 units. */
 export const MAX_TURN_TEXT = 20_000;
+
+// The window's side of the limit. These live here rather than in composer.ts because
+// Turbopack can't resolve a './x.js' value import between shared files.
+
+/** The count shows from this many characters on, so it stays out of the way until it matters. */
+export const COUNT_FROM = MAX_TURN_TEXT - 1_000;
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+/** "19,500 / 20,000" near the limit, otherwise nothing. */
+export function lengthNote(length: number): string | undefined {
+  return length < COUNT_FROM ? undefined : `${fmt(length)} / ${fmt(MAX_TURN_TEXT)}`;
+}
+
+/** Whether main would refuse this question as too long (it trims first, as here). */
+export function questionTooLong(text: string): boolean {
+  return text.trim().length > MAX_TURN_TEXT;
+}
+
+/** The draft main will accept: the text as typed, or its first MAX_TURN_TEXT characters. */
+export function fitDraft(text: string): { draft: string; truncated: boolean } {
+  return text.length <= MAX_TURN_TEXT
+    ? { draft: text, truncated: false }
+    : { draft: text.slice(0, MAX_TURN_TEXT), truncated: true };
+}
+
+export const TOO_LONG_TO_ASK = `That’s over ${fmt(MAX_TURN_TEXT)} characters. Shorten it to ask.`;
+export const DRAFT_TRUNCATED = `Only the first ${fmt(MAX_TURN_TEXT)} characters are kept.`;
 
 /** A question as stored in sessions.origin_text: trimmed, never blank. */
 export const QuestionTextSchema = z
@@ -74,6 +104,8 @@ export const OpenQuestionsResultSchema = z.array(OpenQuestionSchema).max(MAX_OPE
 export interface SessionBridge {
   createSession(request: SessionCreateRequest): Promise<SessionView>;
   saveDraft(request: SessionDraftRequest): Promise<SessionDraftResult>;
+  /** Blocks until main has written the draft. Only for pagehide/beforeunload. */
+  saveDraftNow(request: SessionDraftRequest): SessionDraftResult;
   getSession(sessionId: string): Promise<SessionView | null>;
   openQuestions(): Promise<OpenQuestion[]>;
 }

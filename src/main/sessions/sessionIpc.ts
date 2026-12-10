@@ -9,6 +9,8 @@ import {
   SessionViewSchema,
   UlidSchema,
   sessionChannels,
+  type SessionDraftRequest,
+  type SessionDraftResult,
 } from '../../shared/sessionIpc.js';
 import type { Db } from '../db/db.js';
 import { isAppSender } from '../ipcSender.js';
@@ -20,9 +22,15 @@ export interface IpcSenderEvent {
   readonly senderFrame?: { readonly url: string } | null;
 }
 export type IpcListener = (event: IpcSenderEvent, ...args: unknown[]) => Promise<unknown>;
+/** An IpcMainEvent from sendSync: the reply is whatever returnValue holds when it returns. */
+export interface IpcSyncEvent extends IpcSenderEvent {
+  returnValue: unknown;
+}
+export type IpcSyncListener = (event: IpcSyncEvent, ...args: unknown[]) => void;
 /** ipcMain satisfies this; tests pass a fake. */
 export interface IpcRegistrar {
   handle(channel: string, listener: IpcListener): void;
+  on(channel: string, listener: IpcSyncListener): unknown;
 }
 
 export interface SessionIpcDeps {
@@ -59,6 +67,37 @@ function guarded<A extends unknown[], R>(
   );
 }
 
+/**
+ * The sendSync form of guarded(). The renderer is blocked until it returns, so it always
+ * answers: `refused` unless the sender, the arguments and the work all check out. fn runs
+ * synchronously inside the span, before the listener returns.
+ */
+function guardedSync<A extends unknown[], R>(
+  ipc: IpcRegistrar,
+  deps: SessionIpcDeps,
+  channel: string,
+  spanName: string,
+  args: z.ZodType<A>,
+  result: z.ZodType<R>,
+  refused: R,
+  fn: (span: Span, ...parsed: A) => R,
+): void {
+  ipc.on(channel, (event, ...raw) => {
+    event.returnValue = refused;
+    inSpan(
+      deps.tracer,
+      spanName,
+      (span) => {
+        if (!isAppSender(event.senderFrame?.url)) throw new Error('unknown sender');
+        const parsed = args.safeParse(raw);
+        if (!parsed.success) throw new Error('malformed payload');
+        event.returnValue = result.parse(fn(span, ...parsed.data));
+      },
+      { 'ipc.channel': channel },
+    ).catch(() => undefined);
+  });
+}
+
 export function registerSessionIpc(ipc: IpcRegistrar, deps: SessionIpcDeps): void {
   const { db } = deps;
 
@@ -80,22 +119,34 @@ export function registerSessionIpc(ipc: IpcRegistrar, deps: SessionIpcDeps): voi
     },
   );
 
+  const draft = (span: Span, request: SessionDraftRequest): SessionDraftResult => {
+    const saved = saveDraft(db, request.sessionId, request.draft);
+    span.setAttributes({
+      'session.id': request.sessionId,
+      'session.draft_chars': request.draft.length,
+      'session.draft_saved': saved,
+    });
+    return { saved };
+  };
+  const draftArgs = z.tuple([SessionDraftRequestSchema]);
   guarded(
     ipc,
     deps,
     sessionChannels.draft,
     'session.draft',
-    z.tuple([SessionDraftRequestSchema]),
+    draftArgs,
     SessionDraftResultSchema,
-    (span, request) => {
-      const saved = saveDraft(db, request.sessionId, request.draft);
-      span.setAttributes({
-        'session.id': request.sessionId,
-        'session.draft_chars': request.draft.length,
-        'session.draft_saved': saved,
-      });
-      return { saved };
-    },
+    draft,
+  );
+  guardedSync(
+    ipc,
+    deps,
+    sessionChannels.draftNow,
+    'session.draft_now',
+    draftArgs,
+    SessionDraftResultSchema,
+    { saved: false },
+    draft,
   );
 
   guarded(

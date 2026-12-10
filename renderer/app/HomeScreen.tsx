@@ -2,7 +2,11 @@ import { useEffect, useState } from 'react';
 import { composerKeyAction } from '../../src/shared/composer';
 import { HealthReportSchema, type ApocoBridge, type HealthReport } from '../../src/shared/ipc';
 import {
+  MAX_TURN_TEXT,
   OpenQuestionsResultSchema,
+  TOO_LONG_TO_ASK,
+  lengthNote,
+  questionTooLong,
   SessionGetResultSchema,
   SessionViewSchema,
   type OpenQuestion,
@@ -74,8 +78,13 @@ function AskComposer({ onOpen }: { onOpen: (session: SessionView) => void }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  const note = lengthNote(text.length);
 
   async function ask(question: string) {
+    if (questionTooLong(question)) {
+      setError(TOO_LONG_TO_ASK);
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
@@ -98,11 +107,13 @@ function AskComposer({ onOpen }: { onOpen: (session: SessionView) => void }) {
         id="ask"
         rows={2}
         placeholder="What’s on your mind?"
+        maxLength={MAX_TURN_TEXT}
         value={text}
         readOnly={busy}
         aria-describedby="ask-hint"
         onChange={(e) => {
           setText(e.target.value);
+          if (error === TOO_LONG_TO_ASK && !questionTooLong(e.target.value)) setError(undefined);
         }}
         onKeyDown={(e) => {
           const action = composerKeyAction(
@@ -117,6 +128,11 @@ function AskComposer({ onOpen }: { onOpen: (session: SessionView) => void }) {
       <p id="ask-hint" className="muted small">
         Enter to ask · Shift+Enter for a new line
       </p>
+      {note !== undefined && (
+        <p className="muted small count" data-testid="ask-count">
+          {note}
+        </p>
+      )}
       {error !== undefined && <p role="alert">{error}</p>}
     </div>
   );

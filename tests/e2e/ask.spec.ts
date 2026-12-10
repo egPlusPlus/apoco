@@ -131,3 +131,140 @@ test('unsent text in a session survives quitting the app', async () => {
     'Readers see a snapshot\nand never wait',
   );
 });
+
+const MAX = 20_000;
+
+/** The few DOM names these tests use inside the window (the test tsconfig has no DOM lib). */
+interface Dom {
+  KeyboardEvent: new (type: string, init: object) => object;
+  Event: new (type: string, init: object) => object;
+  HTMLTextAreaElement: { prototype: object };
+}
+interface Target {
+  dispatchEvent(event: object): boolean;
+}
+
+/** Opens an ask session for `question`; the window stays in the session. */
+async function askOnHome(win: Page, question: string) {
+  await win.getByLabel('What’s on your mind?').fill(question);
+  await win.getByLabel('What’s on your mind?').press('Enter');
+  await expect(win.getByTestId('pinned-question')).toHaveText(question);
+}
+
+for (const how of ['app.close()', 'app.quit()'] as const) {
+  test(`text typed just before ${how} survives quitting`, async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+    const first = await launchWithKey(dataDir);
+    await askOnHome(first.win, 'What is a write-ahead log?');
+    await first.win.getByLabel('Reply in your own words').click();
+    await first.win.keyboard.type('Changes go to the log first');
+
+    // No wait for the save: quit inside the debounce window.
+    opened.splice(0);
+    if (how === 'app.close()') await first.app.close();
+    else {
+      const closed = new Promise<void>((resolve) =>
+        first.app.once('close', () => {
+          resolve();
+        }),
+      );
+      await first.app.evaluate(({ app }) => {
+        app.quit();
+      });
+      await closed;
+    }
+
+    const { win } = await launch(dataDir);
+    await win.getByRole('button', { name: 'What is a write-ahead log?' }).click();
+    await expect(win.getByLabel('Reply in your own words')).toHaveValue(
+      'Changes go to the log first',
+    );
+  });
+}
+
+test('text typed just before leaving the session is there when it is reopened', async () => {
+  const { win } = await launchWithKey(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
+  await askOnHome(win, 'Why shard by user id?');
+  await win.getByLabel('Reply in your own words').click();
+  await win.keyboard.type('Hot users');
+  // Leave inside the debounce window, then come straight back.
+  await win.getByRole('button', { name: '← Home' }).click();
+  await win.getByRole('button', { name: 'Why shard by user id?' }).click();
+  await expect(win.getByLabel('Reply in your own words')).toHaveValue('Hot users');
+});
+
+test('Enter while an input method is composing does not ask', async () => {
+  const { win } = await launchWithKey(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
+  const ask = win.getByLabel('What’s on your mind?');
+  await ask.fill('きゃっしゅ');
+  const enter = (isComposing: boolean) =>
+    ask.evaluate((el, composing) => {
+      const dom = globalThis as unknown as Dom;
+      (el as unknown as Target).dispatchEvent(
+        new dom.KeyboardEvent('keydown', {
+          key: 'Enter',
+          isComposing: composing,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, isComposing);
+
+  await enter(true);
+  await expect(win.getByTestId('pinned-question')).toHaveCount(0);
+  expect(await openQuestions(win)).toEqual([]);
+
+  // The same synthetic Enter, not composing, does ask: the event reaches the handler.
+  await enter(false);
+  await expect(win.getByTestId('pinned-question')).toHaveText('きゃっしゅ');
+});
+
+/** Sets a React-controlled textarea's value past its maxLength, as a script could. */
+async function forceValue(win: Page, label: string, value: string) {
+  await win.getByLabel(label).evaluate((el, v) => {
+    const dom = globalThis as unknown as Dom;
+    // The prototype's setter, so React sees a real input event and not its own value.
+    Reflect.set(dom.HTMLTextAreaElement.prototype, 'value', v, el);
+    (el as unknown as Target).dispatchEvent(new dom.Event('input', { bubbles: true }));
+  }, value);
+}
+
+test('the question box stops at the limit and counts near it', async () => {
+  const { win } = await launchWithKey(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
+  const ask = win.getByLabel('What’s on your mind?');
+  await expect(ask).toHaveAttribute('maxlength', String(MAX));
+  await expect(win.getByTestId('ask-count')).toHaveCount(0);
+
+  await ask.fill('x'.repeat(MAX - 500));
+  await expect(win.getByTestId('ask-count')).toHaveText('19,500 / 20,000');
+
+  await forceValue(win, 'What’s on your mind?', 'x'.repeat(MAX + 1));
+  await ask.press('Enter');
+  await expect(win.getByRole('main').getByRole('alert')).toHaveText(
+    'That’s over 20,000 characters. Shorten it to ask.',
+  );
+  await expect(win.getByTestId('pinned-question')).toHaveCount(0);
+  expect(await openQuestions(win)).toEqual([]);
+});
+
+test('a reply over the limit keeps its first 20,000 characters and says so', async () => {
+  const { win } = await launchWithKey(mkdtempSync(join(tmpdir(), 'apoco-e2e-')));
+  await askOnHome(win, 'How big can a draft be?');
+  const reply = win.getByLabel('Reply in your own words');
+  await expect(reply).toHaveAttribute('maxlength', String(MAX));
+
+  await forceValue(win, 'Reply in your own words', 'y'.repeat(MAX + 5));
+  await expect(win.getByRole('main').getByRole('alert')).toHaveText(
+    'Only the first 20,000 characters are kept.',
+  );
+  const [row] = await openQuestions(win);
+  await expect
+    .poll(async () => {
+      const s = await win.evaluate(
+        (sid) => (globalThis as unknown as { apoco: Bridge }).apoco.getSession(sid),
+        row?.id ?? '',
+      );
+      return s?.draft.length;
+    })
+    .toBe(MAX);
+});

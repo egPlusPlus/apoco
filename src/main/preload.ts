@@ -21,12 +21,14 @@ const KEY_SET: (typeof channels)['keySet'] = 'key:set';
 
 const SESSION_CREATE: (typeof sessionChannels)['create'] = 'session:create';
 const SESSION_DRAFT: (typeof sessionChannels)['draft'] = 'session:draft';
+const SESSION_DRAFT_NOW: (typeof sessionChannels)['draftNow'] = 'session:draft-now';
 const QUERY_SESSION: (typeof sessionChannels)['get'] = 'query:session';
 const QUERY_QUESTIONS: (typeof sessionChannels)['questions'] = 'query:questions';
 
 const sessions: SessionBridge = {
   createSession: (request) => ipcRenderer.invoke(SESSION_CREATE, request) as Promise<SessionView>,
   saveDraft: (request) => ipcRenderer.invoke(SESSION_DRAFT, request) as Promise<SessionDraftResult>,
+  saveDraftNow: (request) => ipcRenderer.sendSync(SESSION_DRAFT_NOW, request) as SessionDraftResult,
   getSession: (id) => ipcRenderer.invoke(QUERY_SESSION, id) as Promise<SessionView | null>,
   openQuestions: () => ipcRenderer.invoke(QUERY_QUESTIONS) as Promise<OpenQuestion[]>,
 };

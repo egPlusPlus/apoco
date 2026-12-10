@@ -1,36 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SessionDraftResultSchema, type SessionView } from '../../src/shared/sessionIpc';
+import {
+  DRAFT_TRUNCATED,
+  MAX_TURN_TEXT,
+  SessionDraftResultSchema,
+  fitDraft,
+  lengthNote,
+  type SessionView,
+} from '../../src/shared/sessionIpc';
 
 /** How long typing must pause before the draft is written to sessions.draft. */
 const DRAFT_SAVE_MS = 300;
 const DRAFT_NOT_SAVED = 'Couldn’t save your unsent text. It’s still here; keep it open.';
 
+type SaveOutcome = 'saved' | 'failed';
+
 /**
- * Saves the composer's text to sessions.draft once typing pauses, and on blur or unmount,
- * so it survives quitting. Saves go out in order, so the last one wins.
+ * Saves the composer's text to sessions.draft once typing pauses, on blur and on unmount
+ * (async, in order, so the last one wins), and while the window unloads (sync, so it lands
+ * before the app quits).
  */
-function useDraftSaver(sessionId: string, onResult: (saved: boolean) => void) {
+function useDraftSaver(sessionId: string, onResult: (outcome: SaveOutcome) => void) {
   const pending = useRef<{ timer: number; draft: string } | undefined>(undefined);
 
-  const flush = useCallback(() => {
+  const take = useCallback((): string | undefined => {
     const p = pending.current;
-    if (p === undefined) return;
+    if (p === undefined) return undefined;
     window.clearTimeout(p.timer);
     pending.current = undefined;
+    return p.draft;
+  }, []);
+
+  const flush = useCallback(() => {
+    const draft = take();
+    if (draft === undefined) return;
     const bridge = window.apoco;
     if (bridge === undefined) {
-      onResult(false);
+      onResult('failed');
       return;
     }
     bridge
-      .saveDraft({ sessionId, draft: p.draft })
+      .saveDraft({ sessionId, draft })
       .then((r) => {
-        onResult(SessionDraftResultSchema.parse(r).saved);
+        onResult(SessionDraftResultSchema.parse(r).saved ? 'saved' : 'failed');
       })
       .catch(() => {
-        onResult(false);
+        onResult('failed');
       });
-  }, [sessionId, onResult]);
+  }, [sessionId, onResult, take]);
 
   const schedule = useCallback(
     (draft: string) => {
@@ -40,6 +56,19 @@ function useDraftSaver(sessionId: string, onResult: (saved: boolean) => void) {
     [flush],
   );
 
+  useEffect(() => {
+    const flushNow = () => {
+      const draft = take();
+      if (draft !== undefined) window.apoco?.saveDraftNow({ sessionId, draft });
+    };
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+    };
+  }, [sessionId, take]);
+
   useEffect(() => flush, [flush]);
   return { schedule, flush };
 }
@@ -47,10 +76,12 @@ function useDraftSaver(sessionId: string, onResult: (saved: boolean) => void) {
 function ReplyComposer({ session }: { session: SessionView }) {
   const [text, setText] = useState(session.draft);
   const [failed, setFailed] = useState(false);
-  const onResult = useCallback((saved: boolean) => {
-    setFailed(!saved);
+  const [truncated, setTruncated] = useState(false);
+  const onResult = useCallback((outcome: SaveOutcome) => {
+    setFailed(outcome === 'failed');
   }, []);
   const { schedule, flush } = useDraftSaver(session.id, onResult);
+  const note = lengthNote(text.length);
 
   return (
     <div className="composer">
@@ -61,14 +92,23 @@ function ReplyComposer({ session }: { session: SessionView }) {
         id="reply"
         rows={3}
         placeholder="Reply in your own words"
+        maxLength={MAX_TURN_TEXT}
         value={text}
         onChange={(e) => {
-          setText(e.target.value);
-          schedule(e.target.value);
+          const fit = fitDraft(e.target.value);
+          setText(fit.draft);
+          setTruncated(fit.truncated);
+          schedule(fit.draft);
         }}
         onBlur={flush}
       />
+      {note !== undefined && (
+        <p className="muted small count" data-testid="reply-count">
+          {note}
+        </p>
+      )}
       {failed && <p role="alert">{DRAFT_NOT_SAVED}</p>}
+      {!failed && truncated && <p role="alert">{DRAFT_TRUNCATED}</p>}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   registerSessionIpc,
   type IpcRegistrar,
   type IpcListener,
+  type IpcSyncListener,
 } from '../../src/main/sessions/sessionIpc.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { sessionChannels } from '../../src/shared/sessionIpc.js';
@@ -27,10 +28,15 @@ function setup() {
   migrate(db);
   telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
   const handlers = new Map<string, IpcListener>();
+  const syncHandlers = new Map<string, IpcSyncListener>();
   const ipc: IpcRegistrar = {
     handle(channel, listener) {
       expect(handlers.has(channel)).toBe(false);
       handlers.set(channel, listener);
+    },
+    on(channel, listener) {
+      expect(syncHandlers.has(channel)).toBe(false);
+      syncHandlers.set(channel, listener);
     },
   };
   registerSessionIpc(ipc, { db, tracer: telemetry.tracer });
@@ -39,13 +45,21 @@ function setup() {
     if (h === undefined) throw new Error(`no handler for ${channel}`);
     return await h(event as Parameters<IpcListener>[0], ...args);
   };
+  /** Like ipcRenderer.sendSync: the listener must set returnValue before it returns. */
+  const sendSync = (channel: string, frame: unknown, ...args: unknown[]) => {
+    const h = syncHandlers.get(channel);
+    if (h === undefined) throw new Error(`no sync handler for ${channel}`);
+    const event = { ...(frame as object), returnValue: undefined as unknown };
+    h(event, ...args);
+    return event.returnValue;
+  };
   const count = (table: 'sessions' | 'messages') =>
     z.object({ n: z.number() }).parse(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).n;
   const spans = () =>
     z
       .array(z.object({ name: z.string(), attributes: z.string(), status: z.string() }))
       .parse(db.prepare('SELECT name, attributes, status FROM spans ORDER BY start_ms').all());
-  return { db, handlers, invoke, count, spans };
+  return { db, handlers, syncHandlers, invoke, sendSync, count, spans };
 }
 
 const View = z.strictObject({
@@ -58,11 +72,47 @@ const View = z.strictObject({
 
 describe('session IPC', () => {
   it('registers exactly the session channels', () => {
-    const { handlers } = setup();
+    const { handlers, syncHandlers } = setup();
     expect([...handlers.keys()].sort()).toEqual(
       ['query:questions', 'query:session', 'session:create', 'session:draft'].sort(),
     );
-    expect(Object.values(sessionChannels).sort()).toEqual([...handlers.keys()].sort());
+    expect([...syncHandlers.keys()]).toEqual(['session:draft-now']);
+    expect(Object.values(sessionChannels).sort()).toEqual(
+      [...handlers.keys(), ...syncHandlers.keys()].sort(),
+    );
+  });
+
+  it('session:draft-now saves synchronously, for a window that is closing', async () => {
+    const { invoke, sendSync, spans } = setup();
+    const view = View.parse(await invoke('session:create', APP, { kind: 'ask', originText: 'q' }));
+    expect(sendSync('session:draft-now', APP, { sessionId: view.id, draft: 'last words' })).toEqual(
+      { saved: true },
+    );
+    expect(View.parse(await invoke('query:session', APP, view.id)).draft).toBe('last words');
+    const row = spans().find((s) => s.name === 'session.draft_now');
+    expect(row?.status).toBe('ok');
+    expect(row?.attributes).not.toContain('last words');
+  });
+
+  it('session:draft-now refuses a sender that is not the app window', async () => {
+    const { invoke, sendSync } = setup();
+    const view = View.parse(await invoke('session:create', APP, { kind: 'ask', originText: 'q' }));
+    const foreign = { senderFrame: { url: 'app://apocox/' } };
+    expect(sendSync('session:draft-now', foreign, { sessionId: view.id, draft: 'x' })).toEqual({
+      saved: false,
+    });
+    expect(View.parse(await invoke('query:session', APP, view.id)).draft).toBe('');
+  });
+
+  it.each([
+    ['a bad id', APP, [{ sessionId: 'not-a-ulid', draft: 'x' }]],
+    ['a huge draft', APP, [{ sessionId: '01ARZ3NDEKTSV4RRFFQ69G5FAV', draft: 'x'.repeat(20_001) }]],
+    ['two payloads', APP, [{ sessionId: '01ARZ3NDEKTSV4RRFFQ69G5FAV', draft: 'x' }, {}]],
+  ])('session:draft-now refuses %s and still answers', async (_name, frame, args) => {
+    const { invoke, sendSync } = setup();
+    const view = View.parse(await invoke('session:create', APP, { kind: 'ask', originText: 'q' }));
+    expect(sendSync('session:draft-now', frame, ...args)).toEqual({ saved: false });
+    expect(View.parse(await invoke('query:session', APP, view.id)).draft).toBe('');
   });
 
   it.each([

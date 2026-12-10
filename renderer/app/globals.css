@@ -255,6 +255,9 @@ h1 {
 .questions {
   margin-top: 2rem;
 }
+.count {
+  font-variant-numeric: tabular-nums;
+}
 .questions h2 {
   margin: 0 0 0.5rem;
   font-size: 0.8125rem;
