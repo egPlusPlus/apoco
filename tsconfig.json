@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": [
+    "tests/**/*.ts",
+    "src/main/**/*.ts",
+    "src/shared/**/*.ts",
+    "vitest.config.mts",
+    "playwright.config.ts"
+  ]
+}

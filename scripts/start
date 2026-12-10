@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds and opens Apoco from a fresh checkout. Safe to rerun. Never touches production.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -f .env ] || cp .env.example .env # never overwrite
+set -a; . ./.env; set +a
+[ -d node_modules ] || npm ci
+
+if docker info >/dev/null 2>&1; then
+  docker compose -f compose.observability.yaml up -d --wait
+  GRAFANA="http://localhost:3000/d/apoco-main"
+else
+  GRAFANA="(observability container off: Docker isn't running; spans still go to tutor.db)"
+fi
+
+npm run -s build
+# Health check against the same data folder the app uses.
+node dist/main/cli/smoke.js "start-$(date +%s)" >/dev/null
+
+mkdir -p .run
+if [ -f .run/app.pid ] && kill -0 "$(cat .run/app.pid)" 2>/dev/null; then
+  echo "Apoco is already running (pid $(cat .run/app.pid)). Use scripts/restart."
+else
+  nohup npx electron . >.run/app.log 2>&1 &
+  echo $! >.run/app.pid
+  sleep 2
+  kill -0 "$(cat .run/app.pid)" 2>/dev/null || { cat .run/app.log; echo "Apoco exited on launch" >&2; exit 1; }
+fi
+echo "Apoco: running (log: .run/app.log)"
+echo "Grafana: $GRAFANA"

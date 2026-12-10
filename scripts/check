@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Every static check, in order, stopping at the first failure. CI runs this same script.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -d node_modules ] || npm ci
+step() { printf '\n== %s\n' "$1"; }
+step format;    npx prettier --check .
+step lint;      npx eslint . --max-warnings 0
+step types;     npm run -s typecheck
+step tests;     npx vitest run
+echo; echo "check: all passed"

@@ -1,0 +1,21 @@
+# Optional dev viewer for Apoco's traces. Apoco is local-only: the app always keeps its own spans
+# in tutor.db; set OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 in .env to also send them here.
+name: apoco-observability
+services:
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.42.0
+    ports:
+      - '127.0.0.1:3000:3000' # Grafana
+      - '127.0.0.1:4317:4317' # OTLP gRPC
+      - '127.0.0.1:4318:4318' # OTLP HTTP
+    volumes:
+      - otel-lgtm-data:/data
+      - ./ops/grafana/provisioning/apoco.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/apoco.yaml:ro
+      - ./ops/grafana/dashboards:/otel-lgtm/apoco-dashboards:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -sf http://localhost:3000/api/health >/dev/null']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+volumes:
+  otel-lgtm-data:

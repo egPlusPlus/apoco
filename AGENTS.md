@@ -1,0 +1,15 @@
+# Apoco
+
+A Mac app (Electron + Next.js static export) that tutors you Socratically on your own notes, using Claude; local-first, for one learner.
+
+## Commands
+
+- Start: `scripts/start` Restart: `scripts/restart [--all]`
+- All checks: `scripts/check` Trace check: `scripts/check-trace` E2E: `npx playwright test` (after `npm run build`)
+
+## Rules code can't enforce
+
+- `architecture/` is the design to build; `prototype/` is reference only. Port its behavior with this project's types and tests; never copy its shortcuts (hard-coded data, regex-only key checks, missing errors).
+- Risky (PRs wait for the owner's approval): the Claude API key path (storage, IPC, logs), notes and learning data (evidence, migrations), anything that spends API tokens, Electron security settings (sandbox, CSP, IPC surface).
+- Tests never call the real Claude API or use a real key: inject a fake client. A real key costs the owner money and must never reach a test, log or fixture.
+- Spans and logs hold sizes, durations and ids, never prompts, replies, transcripts or note text (privacy; the exporter truncates as a backstop, not a license).

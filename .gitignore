@@ -1,0 +1,14 @@
+node_modules/
+dist/
+renderer/.next/
+renderer/out/
+renderer/next-env.d.ts
+test-results/
+playwright-report/
+.env
+.env.*
+!.env.example
+.impeccable/
+*.log
+.DS_Store
+.run/

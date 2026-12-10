@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Restarts the app. The observability container keeps running unless you pass --all.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ -f .run/app.pid ]; then
+  PID="$(cat .run/app.pid)"
+  # npx -> electron: stop the whole process group started by scripts/start.
+  pkill -P "$PID" 2>/dev/null || true
+  kill "$PID" 2>/dev/null || true
+  rm -f .run/app.pid
+fi
+if [ "${1:-}" = "--all" ] && docker info >/dev/null 2>&1; then
+  docker compose -f compose.observability.yaml restart
+fi
+exec scripts/start

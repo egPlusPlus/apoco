@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Runs the smoke action with a unique smoke.run_id, then checks the local span store for its trace.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -d node_modules ] || npm ci
+npm run -s build:main
+DATA_DIR="${APOCO_DATA_DIR:-$(mktemp -d)}"
+RUN_ID="smoke-$(date +%s)-$RANDOM"
+APOCO_DATA_DIR="$DATA_DIR" APOCO_ENV="${APOCO_ENV:-ci}" node dist/main/cli/smoke.js "$RUN_ID" >/dev/null
+
+for _ in $(seq 1 15); do
+  SPANS="$(APOCO_DATA_DIR="$DATA_DIR" node dist/main/cli/trace-query.js "$RUN_ID")"
+  if SPANS="$SPANS" node -e '
+    const spans = JSON.parse(process.env.SPANS);
+    const root = spans.find((s) => s.name === "app.health" && s.parent_span_id === null);
+    const child = spans.find((s) => s.name === "db.query" && s.parent_span_id === root?.span_id);
+    const ok = root && child && spans.every((s) => s.service_name === "apoco-main");
+    process.exit(ok ? 0 : 1);
+  '; then
+    echo "check-trace: ok ($RUN_ID: $(SPANS="$SPANS" node -e 'console.log(JSON.parse(process.env.SPANS).map((s) => s.name).join(" > "))'))"
+    exit 0
+  fi
+  sleep 1
+done
+echo "check-trace: no complete trace for $RUN_ID in $DATA_DIR" >&2
+exit 1

@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Apoco
+    type: file
+    folder: Apoco
+    options:
+      path: /otel-lgtm/apoco-dashboards
