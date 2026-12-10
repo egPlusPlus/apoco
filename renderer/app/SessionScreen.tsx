@@ -20,6 +20,7 @@ import {
   type ThreadAction,
 } from '../../src/shared/thread';
 import { MicButton } from './MicButton';
+import { TutorMarkdown } from './tutorMarkdown';
 
 /** How long typing must pause before the draft is written to sessions.draft. */
 const DRAFT_SAVE_MS = 300;
@@ -294,7 +295,13 @@ export function SessionScreen({
       <ol className="thread" aria-label="Conversation">
         {messages.map((m) => (
           <li key={m.id} className={`message ${m.role}`} data-testid={`message-${m.role}`}>
-            <p className="message-text">{m.text}</p>
+            {m.role === 'tutor' ? (
+              <div className="message-text markdown">
+                <TutorMarkdown text={m.text} />
+              </div>
+            ) : (
+              <p className="message-text">{m.text}</p>
+            )}
             {m.interrupted && (
               <p className="muted small" data-testid="interrupted">
                 Stopped before the tutor finished.
@@ -304,7 +311,9 @@ export function SessionScreen({
         ))}
         {state.streaming !== null && (
           <li className="message tutor" data-testid="streaming" aria-live="polite">
-            <p className="message-text">{state.streaming.text}</p>
+            <div className="message-text markdown">
+              <TutorMarkdown text={state.streaming.text} />
+            </div>
           </li>
         )}
       </ol>

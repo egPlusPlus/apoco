@@ -15,6 +15,7 @@ import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { ClientHolder } from './claude/clientHolder.js';
 import { selectClaudeTransport } from './claude/selectTransport.js';
 import { checkHealth } from './health.js';
+import { openWindowRequest } from './externalLinks.js';
 import { appWindowsSink } from './ipcEvents.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
@@ -90,10 +91,14 @@ function lockDown(): void {
     contents.on('will-navigate', (event, url) => {
       if (!isAppSender(url)) event.preventDefault();
     });
-    contents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('https://')) void shell.openExternal(url);
-      return { action: 'deny' };
-    });
+    // No new windows: a web link opens in the default browser instead (chat-06).
+    contents.setWindowOpenHandler(
+      ({ url }) =>
+        openWindowRequest(url, {
+          open: (href) => shell.openExternal(href),
+          tracer: () => core?.telemetry.tracer,
+        }).decision,
+    );
   });
 }
 

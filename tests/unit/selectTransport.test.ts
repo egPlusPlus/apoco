@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
 import {
+  SCRIPTED_MARKDOWN_REPLY,
   offlineFetch,
   scriptedTutorFetch,
   selectClaudeTransport,
@@ -42,6 +43,19 @@ describe('selectClaudeTransport', () => {
     expect(fake.fetch).toBeDefined();
     expect(fake.fetch).not.toBe(offlineFetch);
     expect(fake.maxRetries).toBe(0);
+  });
+
+  // chat-06: an e2e run can ask for a reply written in Markdown, with HTML and links in it.
+  it('streams the Markdown reply for fake-markdown, under the same rules', async () => {
+    const env = { APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake-markdown' } as const;
+    expect(selectClaudeTransport({ ...env, APOCO_ENV: 'dev' }, unpackaged)).toEqual({});
+    expect(selectClaudeTransport(env, packaged)).toEqual({ fetch: offlineFetch, maxRetries: 0 });
+    const fake = selectClaudeTransport(env, unpackaged);
+    if (fake.fetch === undefined) throw new Error('expected the scripted transport');
+    const result = await client(fake.fetch).streamText(meta, input, () => undefined);
+    expect(result).toMatchObject({ ok: true, value: { text: SCRIPTED_MARKDOWN_REPLY } });
+    expect(SCRIPTED_MARKDOWN_REPLY).toContain('<script>');
+    expect(SCRIPTED_MARKDOWN_REPLY).toContain('](https://');
   });
 });
 

@@ -12,21 +12,41 @@ export const SCRIPTED_TUTOR_REPLY =
   'Before we go further, what do you think happens first when a reader asks for that data? ' +
   'Walk me through it one step at a time, in your own words, and tell me where you are unsure.';
 
+/**
+ * The reply APOCO_TEST_CLAUDE=fake-markdown streams: Markdown with raw HTML and links in it, so
+ * an e2e run can check what renders, what is dropped, and where links go (chat-06).
+ */
+export const SCRIPTED_MARKDOWN_REPLY = [
+  '## Cache-aside',
+  '',
+  'Reads go to the **cache** first, then the *database*. Read [the wiki](https://en.wikipedia.org/wiki/Cache) or [this](javascript:window.__apocoInjected=3).',
+  '',
+  '- a miss',
+  '- a fill',
+  '',
+  '`get(key)` <script>window.__apocoInjected=1</script><img src="x" onerror="window.__apocoInjected=2"> <iframe src="https://example.com/"></iframe>',
+  '',
+  'What happens on a write?',
+].join('\n');
+
 /** Time between the scripted reply's chunks: slow enough for an e2e test to press Stop. */
 export const SCRIPTED_CHUNK_MS = 120;
 
 /**
  * Real Anthropic, except with APOCO_ENV=ci, where nothing is ever sent: a scripted reply when
- * APOCO_TEST_CLAUDE=fake and the app is unpackaged, otherwise a transport that is always
- * offline. So CI and e2e runs can't spend tokens or send a test key anywhere.
+ * APOCO_TEST_CLAUDE=fake (or fake-markdown) and the app is unpackaged, otherwise a transport
+ * that is always offline. So CI and e2e runs can't spend tokens or send a test key anywhere.
  */
 export function selectClaudeTransport(
   env: AppEnv,
   app: { readonly isPackaged: boolean },
 ): ClaudeTransport {
   if (env.APOCO_ENV !== 'ci') return {};
-  if (env.APOCO_TEST_CLAUDE === 'fake' && !app.isPackaged)
-    return { fetch: scriptedTutorFetch(), maxRetries: 0 };
+  if (env.APOCO_TEST_CLAUDE !== undefined && !app.isPackaged) {
+    const reply =
+      env.APOCO_TEST_CLAUDE === 'fake-markdown' ? SCRIPTED_MARKDOWN_REPLY : SCRIPTED_TUTOR_REPLY;
+    return { fetch: scriptedTutorFetch(reply), maxRetries: 0 };
+  }
   return { fetch: offlineFetch, maxRetries: 0 };
 }
 
