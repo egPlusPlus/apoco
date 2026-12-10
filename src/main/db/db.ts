@@ -30,6 +30,7 @@ export function migrate(db: Db, migrations: readonly Migration[] = allMigrations
   const apply = db.transaction(() => {
     for (const m of pending) {
       db.exec(m.sql);
+      m.after?.(db);
       db.pragma(`user_version = ${String(m.id)}`);
     }
     const dangling = db.pragma('foreign_key_check');
