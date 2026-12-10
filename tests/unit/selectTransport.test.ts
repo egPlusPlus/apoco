@@ -95,7 +95,7 @@ describe('the scripted transport', () => {
     const c = new ClaudeClient(revoked, {
       db,
       tracer: telemetry.tracer,
-      fetch: scriptedTutorFetch('one two', 1),
+      fetch: scriptedTutorFetch('one two', 1, 5),
       maxRetries: 0,
       onKeyRejected: () => {
         rejected += 1;

@@ -664,6 +664,14 @@ describe('returnToDraft', () => {
     expect(r.draft()).toBe('');
   });
 
+  it('leaves it when another message of yours came after it', () => {
+    const r = stored();
+    addUserMessage(r.db, r.session.id, 'NEXT', 'typed', Date.now() + 1);
+    expect(returnToDraft(r.db, r.session.id, r.sent.id)).toBeNull();
+    expect(r.texts()).toEqual([QUESTION, SENT, 'NEXT']);
+    expect(r.draft()).toBe('');
+  });
+
   it('leaves it when the session is no longer open', () => {
     const r = stored();
     r.db.prepare(`UPDATE sessions SET status = 'done' WHERE id = ?`).run(r.session.id);

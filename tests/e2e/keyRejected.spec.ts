@@ -9,14 +9,17 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { APP_ARGS_WITH_KEYRING, FAKE_KEY } from './fakeKey';
 
-// Written from the key-04 entry. APOCO_TEST_CLAUDE=fake streams a scripted reply, and answers
-// 401 to a key holding "-revoked-" (a key Anthropic accepted when it was saved, then stopped
-// accepting). The verifier is scripted to accept. All keys are fake; nothing reaches the network.
+// Written from the key-04 entry and the review of PR #16. APOCO_TEST_CLAUDE=fake streams a
+// scripted reply, and answers 401 (after 1.5 s) to a key holding "-revoked-": a key Anthropic
+// accepted when it was saved, then stopped accepting. The verifier is scripted to accept. All
+// keys are fake; nothing reaches the network.
 const REVOKED = { text: 'sk-ant-fake-e2e-revoked-0123456789-abcdefghij-RVKD', last4: 'RVKD' };
 const QUESTION = 'Why does cache-aside go stale?';
 const ANSWER = 'The cache keeps the old row after the write';
+const TYPED = 'and-the-reader-sees-the-stale-row-until-it-expires';
 const GATE_HEADING = 'Add your Claude API key to start';
 
 interface Bridge {
@@ -41,7 +44,7 @@ async function setKey(win: Page, key: string) {
   expect(saved.ok).toBe(true);
 }
 
-test('a 401 on a reply shows the gate at once, keeps the reply as a draft, and a new key sends it', async () => {
+async function launch() {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   const app = await electron.launch({
     args: APP_ARGS_WITH_KEYRING,
@@ -56,6 +59,11 @@ test('a 401 on a reply shows the gate at once, keeps the reply as a draft, and a
   opened.push(app);
   const win = await app.firstWindow();
   await expect(win.getByRole('heading', { level: 1 })).toBeVisible();
+  return { app, win, dataDir };
+}
+
+test('a 401 on a reply shows the gate at once, keeps the reply and what was typed as a draft, and a new key sends it', async () => {
+  const { win, dataDir } = await launch();
   await setKey(win, FAKE_KEY.text);
   await win.reload();
 
@@ -71,6 +79,11 @@ test('a 401 on a reply shows the gate at once, keeps the reply as a draft, and a
   const reply = win.getByLabel('Reply in your own words');
   await reply.fill(ANSWER);
   await reply.press('Enter');
+  await expect(reply).toHaveValue('');
+
+  // The 401 takes 1.5 s. Keep typing through it, faster than the draft save's pause, so what
+  // was typed is still unsaved when the message comes back; keys after the gate go nowhere.
+  await win.keyboard.type(TYPED, { delay: 80 });
 
   // The gate replaces the session at once: no reload, no relaunch.
   const gate = win.getByTestId('key-gate');
@@ -82,11 +95,15 @@ test('a 401 on a reply shows the gate at once, keeps the reply as a draft, and a
     `The saved key isn’t working · ending in ${REVOKED.last4}`,
   );
 
-  // The database agrees: the reply is the session's draft, not a message, and the failed
-  // call has its one agent_runs row.
+  // The database agrees: the reply and what was typed after it are the session's draft, not a
+  // message, and the failed call has its one agent_runs row.
+  let draft: string;
   const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
   try {
-    expect(db.prepare(`SELECT draft FROM sessions`).all()).toEqual([{ draft: ANSWER }]);
+    const [row] = z
+      .array(z.object({ draft: z.string() }))
+      .parse(db.prepare(`SELECT draft FROM sessions`).all());
+    draft = row?.draft ?? '';
     expect(db.prepare(`SELECT role FROM messages ORDER BY created_at, rowid`).all()).toEqual([
       { role: 'user' },
       { role: 'tutor' },
@@ -98,8 +115,13 @@ test('a 401 on a reply shows the gate at once, keeps the reply as a draft, and a
   } finally {
     db.close();
   }
+  // The message first, then what was typed before the gate: some of it, in order.
+  expect(draft.startsWith(`${ANSWER}\n\n`)).toBe(true);
+  const typed = draft.slice(ANSWER.length + 2);
+  expect(typed.length).toBeGreaterThan(3);
+  expect(TYPED.startsWith(typed)).toBe(true);
 
-  // A working key lifts the gate; the reply is waiting in the composer, and it sends.
+  // A working key lifts the gate; the draft is waiting in the composer, and it sends.
   await win.getByLabel('API key', { exact: true }).fill(FAKE_KEY.text);
   await win.getByRole('button', { name: 'Save key' }).click();
   await expect(win.getByTestId('key-status')).toHaveText(`Key saved · ending in ${FAKE_KEY.last4}`);
@@ -107,11 +129,43 @@ test('a 401 on a reply shows the gate at once, keeps the reply as a draft, and a
   await expect(gate).toHaveCount(0);
   await win.getByRole('button', { name: QUESTION }).click();
   await expect(win.getByTestId('pinned-question')).toHaveText(QUESTION);
-  await expect(reply).toHaveValue(ANSWER);
+  await expect(reply).toHaveValue(draft);
   await expect(win.getByTestId('message-user')).toHaveCount(0);
 
   await reply.press('Enter');
   await expect(reply).toHaveValue('');
-  await expect(win.getByTestId('message-user')).toHaveText(ANSWER);
+  await expect(win.getByTestId('message-user')).toHaveText(draft);
   await expect(win.getByTestId('message-tutor')).toHaveCount(2, { timeout: 15_000 });
+});
+
+test('every key change reaches every window: a save in one lifts the gate in another', async () => {
+  const { app, win } = await launch();
+  await expect(win.getByTestId('key-gate')).toBeVisible();
+  // A second app window, made as the app makes them.
+  const opening = app.waitForEvent('window');
+  await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    // main.ts's own preload: dist/main/preload.js under the app folder.
+    const preload = `${electronApp.getAppPath()}/dist/main/preload.js`;
+    const next = new BrowserWindow({
+      webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false },
+    });
+    void next.loadURL('app://apoco/');
+  });
+  const other = await opening;
+  await expect(other.getByTestId('key-gate')).toBeVisible();
+
+  await go(win, 'Settings');
+  await win.getByLabel('API key', { exact: true }).fill(FAKE_KEY.text);
+  await win.getByRole('button', { name: 'Save key' }).click();
+  await expect(win.getByTestId('key-status')).toHaveText(`Key saved · ending in ${FAKE_KEY.last4}`);
+  // No reload in the other window.
+  await expect(other.getByTestId('key-gate')).toHaveCount(0);
+  await expect(other.getByRole('heading', { name: 'Apoco', level: 1 })).toBeVisible();
+
+  await win.getByRole('button', { name: 'Remove', exact: true }).click();
+  await win
+    .getByRole('alertdialog', { name: 'Remove API key' })
+    .getByRole('button', { name: 'Remove key' })
+    .click();
+  await expect(other.getByTestId('key-gate')).toBeVisible();
 });

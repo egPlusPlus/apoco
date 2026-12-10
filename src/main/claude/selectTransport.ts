@@ -99,23 +99,42 @@ const REVOKED_BODY = JSON.stringify({
   error: { type: 'authentication_error', message: 'invalid x-api-key' },
 });
 
-/**
- * A fetch that answers every request with SCRIPTED_TUTOR_REPLY as a stream, one word each
- * SCRIPTED_CHUNK_MS, and stops when the request is aborted; or with a 401 when the key holds
- * SCRIPTED_REVOKED_MARKER. It never touches the network.
- */
-export function scriptedTutorFetch(
-  reply = SCRIPTED_TUTOR_REPLY,
-  chunkMs = SCRIPTED_CHUNK_MS,
-): Fetch {
-  return (input, init) => {
-    if (revoked(input, init))
-      return Promise.resolve(
+/** How long the scripted 401 takes: long enough for an e2e test to type while it is pending. */
+export const SCRIPTED_REVOKED_MS = 1_500;
+
+/** A 401 after `ms`, or an AbortError if the request is aborted first. */
+function revokedAfter(ms: number, signal: AbortSignal | undefined): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve(
         new Response(REVOKED_BODY, {
           status: 401,
           headers: { 'content-type': 'application/json' },
         }),
       );
+    }, ms);
+    if (signal?.aborted === true) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+/**
+ * A fetch that answers every request with SCRIPTED_TUTOR_REPLY as a stream, one word each
+ * SCRIPTED_CHUNK_MS, and stops when the request is aborted; or, when the key holds
+ * SCRIPTED_REVOKED_MARKER, with a 401 after revokedMs. It never touches the network.
+ */
+export function scriptedTutorFetch(
+  reply = SCRIPTED_TUTOR_REPLY,
+  chunkMs = SCRIPTED_CHUNK_MS,
+  revokedMs = SCRIPTED_REVOKED_MS,
+): Fetch {
+  return (input, init) => {
+    if (revoked(input, init)) return revokedAfter(revokedMs, init?.signal ?? undefined);
     const words = reply.split(/(?<= )/);
     const events = replyEvents(words);
     const encoder = new TextEncoder();

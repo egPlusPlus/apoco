@@ -324,7 +324,9 @@ describe('keyService', () => {
     await k.settle();
     const generation = await generationOf(k.store);
     const before = k.pushes().length;
-    await Promise.all([k.service.rejected(generation), k.service.remove()]);
+    // The 401 is handled, then the key is removed before the deferred push goes out.
+    expect(await k.service.rejected(generation)).toBe(true);
+    await k.service.remove();
     await k.settle();
     const after = k.pushes().slice(before);
     expect(after).not.toContainEqual({ state: 'invalid', last4: 'AAAA' });
