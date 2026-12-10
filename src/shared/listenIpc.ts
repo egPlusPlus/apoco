@@ -51,15 +51,15 @@ export type Transcript = z.infer<typeof TranscriptSchema>;
 
 /**
  * A chunk's or a stop's answer. transcript is set when an utterance ended with it: after a
- * pause (a chunk) or on release (a stop). not-listening: the listen ended, was replaced by a
- * newer one, or went idle; too-long: this listen reached its length cap and has ended;
+ * pause (a chunk) or on release (a stop). not-listening: no such listen for this window (it
+ * ended, went idle, or another window started it); replaced: a newer start took the mic; too-long: this listen reached its length cap and has ended;
  * malformed: the request itself was not valid (main's guard refused it).
  */
 export const ListenResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), transcript: TranscriptSchema.nullable() }),
   z.strictObject({
     ok: z.literal(false),
-    error: z.enum(['not-listening', 'too-long', 'malformed']),
+    error: z.enum(['not-listening', 'replaced', 'too-long', 'malformed']),
   }),
 ]);
 export type ListenResult = z.infer<typeof ListenResultSchema>;

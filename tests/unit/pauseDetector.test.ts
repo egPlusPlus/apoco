@@ -32,6 +32,37 @@ describe('PauseDetector', () => {
     expect(d.paused).toBe(false);
   });
 
+  it('counts a frame as speech from an RMS of 1% of full scale (-40 dBFS)', () => {
+    // A square wave of ±level has an RMS of exactly level; 1% of full scale is 327.68.
+    const square = (level: number) =>
+      Int16Array.from({ length: 1_600 }, (_, i) => (i % 2 === 0 ? level : -level));
+    const above = new PauseDetector();
+    above.push(square(328));
+    expect(above.heardSpeech).toBe(true);
+    expect(above.voicedMs).toBe(100);
+    const below = new PauseDetector();
+    below.push(square(327));
+    expect(below.heardSpeech).toBe(false);
+    expect(below.voicedMs).toBe(0);
+  });
+
+  it('ignores a DC offset: a constant level is not speech', () => {
+    const d = new PauseDetector();
+    d.push(new Int16Array(16_000 * 31).fill(400));
+    expect(d.heardSpeech).toBe(false);
+    // Speech riding on the offset still counts.
+    d.push(tone(100).map((s) => s + 400));
+    expect(d.heardSpeech).toBe(true);
+  });
+
+  it('counts voiced time, not the silence around it', () => {
+    const d = new PauseDetector();
+    d.push(concat(silence(1_000), tone(20), silence(500), tone(200), silence(900)));
+    expect(d.voicedMs).toBe(220);
+    d.reset();
+    expect(d.voicedMs).toBe(0);
+  });
+
   it('treats quiet room noise as silence', () => {
     const d = new PauseDetector();
     d.push(tone(1_000, 0.005));

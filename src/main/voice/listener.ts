@@ -22,7 +22,7 @@ export interface TranscriberSource {
 
 /** Whisper's window: a longer utterance is cut here and transcribed. */
 export const MAX_UTTERANCE_MS = 30_000;
-/** Shorter speech is a click or a cough, not something to send (Talk-To-Me's guard). */
+/** Less speech than this is a click or a cough, not something to send (Talk-To-Me's guard). */
 export const MIN_UTTERANCE_MS = 500;
 /** No audio for this long: the window that held the mic is gone, so the listen is dropped. */
 export const IDLE_MS = 2_000;
@@ -32,14 +32,25 @@ export const MAX_LISTEN_MS = 10 * 60_000;
 const PREROLL_MS = 300;
 /** Utterances running or waiting for whisper; more than this and the next is refused. */
 const MAX_IN_FLIGHT = 3;
+/** Replaced listen ids remembered, so a replaced window is told so rather than "not listening". */
+const REMEMBER_REPLACED = 16;
 
 const samplesOf = (ms: number) => (ms * LISTEN_SAMPLE_RATE) / 1000;
 const msOf = (samples: number) => Math.round((samples * 1000) / LISTEN_SAMPLE_RATE);
 
+interface Utterance {
+  readonly samples: Int16Array;
+  readonly voicedMs: number;
+}
+
 type End = 'stopped' | 'idle' | 'replaced' | 'too-long' | 'closed';
+
+/** The window that holds the mic: its webContents id. */
+export type Owner = number;
 
 interface Listen {
   readonly id: string;
+  readonly owner: Owner;
   readonly transcriber: Transcriber;
   readonly span: Span;
   readonly detector: PauseDetector;
@@ -67,10 +78,19 @@ export interface ListenerDeps {
 export class Listener {
   private current: Listen | undefined;
   private closed = false;
+  private readonly replaced = new Set<string>();
+  /** Starts run one after another, so the last one called is the one that holds the mic. */
+  private starting: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: ListenerDeps) {}
 
-  async start(): Promise<ListenStartResult> {
+  start(owner: Owner): Promise<ListenStartResult> {
+    const next = this.starting.then(() => this.open(owner));
+    this.starting = next.catch(() => undefined);
+    return next;
+  }
+
+  private async open(owner: Owner): Promise<ListenStartResult> {
     const span = this.deps.tracer.startSpan('voice.listen');
     const transcriber = this.closed ? undefined : await this.deps.source.open();
     if (transcriber === undefined || this.closed) {
@@ -81,6 +101,7 @@ export class Listener {
     if (this.current !== undefined) this.end(this.current, 'replaced');
     const listen: Listen = {
       id: ulid(),
+      owner,
       transcriber,
       span,
       detector: new PauseDetector(),
@@ -98,9 +119,16 @@ export class Listener {
     return { ok: true, listenId: listen.id };
   }
 
-  async push(id: string, pcm: Uint8Array): Promise<ListenResult> {
+  /** The caller's listen, or why it has none. Another window's listen is never its to use. */
+  private find(owner: Owner, id: string): Listen | ListenResult {
     const listen = this.current;
-    if (listen?.id !== id) return { ok: false, error: 'not-listening' };
+    if (listen?.id === id && listen.owner === owner) return listen;
+    return { ok: false, error: this.replaced.has(id) ? 'replaced' : 'not-listening' };
+  }
+
+  async push(owner: Owner, id: string, pcm: Uint8Array): Promise<ListenResult> {
+    const listen = this.find(owner, id);
+    if (!('transcriber' in listen)) return listen;
     // A copy, so the samples are aligned; IPC bytes are little-endian, as is every Mac.
     const samples = new Int16Array(pcm.slice().buffer);
     if (listen.total + samples.length > samplesOf(MAX_LISTEN_MS)) {
@@ -119,15 +147,12 @@ export class Listener {
     return { ok: true, transcript: await this.transcribe(listen, this.take(listen)) };
   }
 
-  async stop(id: string): Promise<ListenResult> {
-    const listen = this.current;
-    if (listen?.id !== id) return { ok: false, error: 'not-listening' };
-    const speech = listen.detector.heardSpeech ? this.take(listen) : undefined;
+  async stop(owner: Owner, id: string): Promise<ListenResult> {
+    const listen = this.find(owner, id);
+    if (!('transcriber' in listen)) return listen;
+    const speech = this.take(listen);
     this.end(listen, 'stopped');
-    return {
-      ok: true,
-      transcript: speech === undefined ? null : await this.transcribe(listen, speech),
-    };
+    return { ok: true, transcript: await this.transcribe(listen, speech) };
   }
 
   /** Ends any listen, stops every whisper run and refuses new listens. */
@@ -146,6 +171,12 @@ export class Listener {
 
   private end(listen: Listen, why: End): void {
     clearTimeout(listen.idle);
+    if (why === 'replaced') {
+      this.replaced.add(listen.id);
+      const oldest = this.replaced.values().next().value;
+      if (this.replaced.size > REMEMBER_REPLACED && oldest !== undefined)
+        this.replaced.delete(oldest);
+    }
     if (this.current === listen) this.current = undefined;
     listen.parts = [];
     listen.buffered = 0;
@@ -165,22 +196,25 @@ export class Listener {
     }
   }
 
-  /** The utterance so far, as one array; the buffer and the detector start over. */
-  private take(listen: Listen): Int16Array {
+  /** The utterance so far and how much of it was speech; the buffer and detector start over. */
+  private take(listen: Listen): Utterance {
     const out = new Int16Array(listen.buffered);
     let at = 0;
     for (const part of listen.parts) {
       out.set(part, at);
       at += part.length;
     }
+    const voicedMs = listen.detector.voicedMs;
     listen.parts = [];
     listen.buffered = 0;
     listen.detector.reset();
-    return out;
+    return { samples: out, voicedMs };
   }
 
-  private async transcribe(listen: Listen, samples: Int16Array): Promise<Transcript | null> {
-    if (samples.length < samplesOf(MIN_UTTERANCE_MS)) return null;
+  private async transcribe(listen: Listen, utterance: Utterance): Promise<Transcript | null> {
+    // Measured on the speech itself, not the pre-roll and pause around it.
+    if (utterance.voicedMs < MIN_UTTERANCE_MS) return null;
+    const { samples } = utterance;
     if (listen.inFlight >= MAX_IN_FLIGHT) return { ok: false, error: 'busy' };
     listen.inFlight += 1;
     listen.utterances += 1;

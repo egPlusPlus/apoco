@@ -154,6 +154,33 @@ describe('WhisperCli', () => {
     await expect(c.transcribe('m.bin', tone(50))).rejects.toThrow('closed');
   });
 
+  it('refuses output past 256 KB instead of buffering it', async () => {
+    const { binary } = stub(`cat > /dev/null\nhead -c 300000 /dev/zero | tr '\\0' 'a'`);
+    await expect(cli(binary).transcribe('m.bin', tone(50))).rejects.toThrow('whisper-cli failed');
+  });
+
+  it('times out with SIGKILL, so a run that ignores SIGTERM still dies', async () => {
+    const { binary, dir } = stub(
+      `trap '' TERM\necho $$ > "${HERE}/pid"\nwhile :; do sleep 0.05; done`,
+    );
+    const run = cli(binary, 300).transcribe('m.bin', tone(50));
+    await expect(run).rejects.toThrow('whisper-cli failed');
+    const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+    await until(() => !alive(pid));
+  });
+
+  it('survives a whisper-cli that exits without reading its input', async () => {
+    const { binary } = stub(`printf ' Early.\\n'\nexit 0`);
+    // 30 s of audio: far more than a pipe holds, so writing it fails once the process is gone.
+    const settled = await cli(binary)
+      .transcribe('m.bin', tone(30_000))
+      .then(
+        (text) => text,
+        (error: unknown) => (error instanceof Error ? error.message : 'rejected'),
+      );
+    expect(['Early.', 'whisper-cli failed']).toContain(settled);
+  });
+
   it('cuts a transcript past the IPC limit', async () => {
     const { binary } = stub(`cat > /dev/null\nhead -c 9000 /dev/zero | tr '\\0' 'a'`);
     const text = await cli(binary).transcribe('m.bin', tone(50));

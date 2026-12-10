@@ -15,10 +15,16 @@ export class PauseDetector {
   private filled = 0;
   private speech = false;
   private quietFrames = 0;
+  private voicedFrames = 0;
 
   /** Some speech was heard since the last reset. */
   get heardSpeech(): boolean {
     return this.speech;
+  }
+
+  /** How much of what was heard since the last reset was speech, in ms. */
+  get voicedMs(): number {
+    return this.voicedFrames * 20;
   }
 
   /** Speech was heard, then PAUSE_MS of silence. */
@@ -44,14 +50,22 @@ export class PauseDetector {
     this.filled = 0;
     this.speech = false;
     this.quietFrames = 0;
+    this.voicedFrames = 0;
   }
 
   private decide(): void {
+    // The RMS around the frame's mean, so a DC offset from the mic doesn't count as sound.
     let sum = 0;
-    for (const s of this.frame) sum += s * s;
-    if (Math.sqrt(sum / FRAME_SAMPLES) >= SPEECH_RMS) {
+    let squares = 0;
+    for (const s of this.frame) {
+      sum += s;
+      squares += s * s;
+    }
+    const mean = sum / FRAME_SAMPLES;
+    if (Math.sqrt(Math.max(0, squares / FRAME_SAMPLES - mean * mean)) >= SPEECH_RMS) {
       this.speech = true;
       this.quietFrames = 0;
+      this.voicedFrames += 1;
     } else if (this.speech) this.quietFrames += 1;
   }
 }

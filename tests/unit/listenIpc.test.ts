@@ -12,21 +12,22 @@ type Listener = (event: IpcSenderEvent, ...args: unknown[]) => Promise<unknown>;
 
 const ID = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
 const APP = 'app://apoco/';
+const WIN = 7;
 
 function setup(answer: ListenResult = { ok: true, transcript: null }) {
   const handlers = new Map<string, Listener>();
   const calls: unknown[][] = [];
   const listener: ListenIpcDeps['listener'] = {
-    start: () => {
-      calls.push(['start']);
+    start: (window) => {
+      calls.push(['start', window]);
       return Promise.resolve({ ok: true, listenId: ID });
     },
-    push: (id, pcm) => {
-      calls.push(['push', id, pcm.byteLength]);
+    push: (window, id, pcm) => {
+      calls.push(['push', window, id, pcm.byteLength]);
       return Promise.resolve(answer);
     },
-    stop: (id) => {
-      calls.push(['stop', id]);
+    stop: (window, id) => {
+      calls.push(['stop', window, id]);
       return Promise.resolve(answer);
     },
   };
@@ -41,14 +42,24 @@ function setup(answer: ListenResult = { ok: true, transcript: null }) {
     },
     { listener },
   );
-  const call = (channel: string, url: string | undefined, ...args: unknown[]) => {
+  /** A call from window WIN unless another (or no) webContents id is given. */
+  const from = (
+    window: number | undefined,
+    channel: string,
+    url: string | undefined,
+    ...args: unknown[]
+  ) => {
     const l = handlers.get(channel);
     if (l === undefined) throw new Error(`no handler for ${channel}`);
-    return Promise.resolve().then(() =>
-      l({ senderFrame: url === undefined ? null : { url } }, ...args),
-    );
+    const event: IpcSenderEvent = {
+      senderFrame: url === undefined ? null : { url },
+      ...(window === undefined ? {} : { sender: { id: window } }),
+    };
+    return Promise.resolve().then(() => l(event, ...args));
   };
-  return { handlers, calls, call };
+  const call = (channel: string, url: string | undefined, ...args: unknown[]) =>
+    from(WIN, channel, url, ...args);
+  return { handlers, calls, call, from };
 }
 
 describe('listen IPC', () => {
@@ -73,7 +84,26 @@ describe('listen IPC', () => {
       ok: true,
       transcript: { ok: true, text: 'Hi.' },
     });
-    expect(calls).toEqual([['start'], ['push', ID, 3_200], ['stop', ID]]);
+    expect(calls).toEqual([
+      ['start', WIN],
+      ['push', WIN, ID, 3_200],
+      ['stop', WIN, ID],
+    ]);
+  });
+
+  it('tells the listener which window asked, and refuses a call with no window', async () => {
+    const { from, calls } = setup();
+    await from(9, listenChannels.pcm, APP, { listenId: ID, pcm: new Uint8Array(2) });
+    await from(9, listenChannels.stop, APP, { listenId: ID });
+    expect(calls).toEqual([
+      ['push', 9, ID, 2],
+      ['stop', 9, ID],
+    ]);
+    await expect(from(undefined, listenChannels.start, APP)).rejects.toThrow('unknown sender');
+    await expect(
+      from(undefined, listenChannels.pcm, APP, { listenId: ID, pcm: new Uint8Array(2) }),
+    ).rejects.toThrow('unknown sender');
+    expect(calls).toHaveLength(2);
   });
 
   it.each([
@@ -117,7 +147,7 @@ describe('listen IPC', () => {
       ok: true,
       transcript: null,
     });
-    expect(calls).toEqual([['push', ID, MAX_PCM_CHUNK_BYTES]]);
+    expect(calls).toEqual([['push', WIN, ID, MAX_PCM_CHUNK_BYTES]]);
   });
 
   it('refuses a stop with a bad id or a second argument, and a start with any', async () => {
