@@ -4,10 +4,13 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
     "types": ["node"]
   },
   "include": [
     "tests/**/*.ts",
+    "tests/e2e/*.cjs",
     "src/main/**/*.ts",
     "src/shared/**/*.ts",
     "vitest.config.mts",
