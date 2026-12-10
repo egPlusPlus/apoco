@@ -1,0 +1,360 @@
+[
+  {
+    "id": "db-01",
+    "behavior": "On launch, tutor.db has all 23 tables from architecture/ with foreign keys on, and UPDATE or DELETE on evidence is rejected",
+    "depends_on": [],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "ui-01",
+    "behavior": "The window shows a sidebar (Home, Courses, Notes, Review, Settings) and clicking each item switches to that screen",
+    "depends_on": [],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (home, course, notes, review, settings screens)"
+  },
+  {
+    "id": "key-01",
+    "behavior": "Saving an API key in Settings checks it with models.list() through an injectable client, stores it encrypted with safeStorage in secrets/anthropic.key (mode 0600), refuses to save when encryption is unavailable, and the window only ever receives {state, last4}",
+    "depends_on": ["db-01", "ui-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (settings: key section)"
+  },
+  {
+    "id": "key-02",
+    "behavior": "With no valid key every screen except Settings shows the key gate; removing the key (after confirming) deletes secrets/anthropic.key and brings the gate back",
+    "depends_on": ["key-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (keyGate)"
+  },
+  {
+    "id": "key-03",
+    "behavior": "Anything matching sk-ant-[\\w-]+ is replaced with [redacted] in logs/main.log, which rotates",
+    "depends_on": ["key-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "claude-01",
+    "behavior": "Every Claude call goes through main's client (fixed baseURL, explicit apiKey, per-agent effort, adaptive thinking) and writes one agent_runs row with tokens, cache reads/writes, stop_reason and latency but no prompt text; tested against a fake transport",
+    "depends_on": ["db-01", "key-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "chat-01",
+    "behavior": "Typing a question on Home and pressing Enter opens an ask session with the question pinned; Shift+Enter adds a line; unsent text survives quitting via sessions.draft",
+    "depends_on": ["ui-01", "db-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (new, session screens)"
+  },
+  {
+    "id": "chat-02",
+    "behavior": "Sending a message streams the tutor's reply into the thread; messages are saved with content_json; Stop aborts and keeps the partial reply marked interrupted",
+    "depends_on": ["chat-01", "claude-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (session screen)"
+  },
+  {
+    "id": "key-04",
+    "behavior": "A 401 during a turn flips the key state to invalid, keeps the unsent turn as a draft, and shows the gate",
+    "depends_on": ["key-02", "chat-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "voice-01",
+    "behavior": "Settings accepts a Whisper ggml-*.bin (GGML magic bytes check) and a Piper .onnx with its .onnx.json beside it, stored by path and hash; the mic turns on only when both pass, otherwise tapping it says voice isn't set up and links to Settings",
+    "depends_on": ["ui-01", "db-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (voiceRows, tapMic)"
+  },
+  {
+    "id": "notes-01",
+    "behavior": "Choosing a notes folder records each file as a source with its SHA-256 and watches the folder read-only; a file is re-queued for extraction only when its hash changes",
+    "depends_on": ["db-01", "ui-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (notes screen)"
+  },
+  {
+    "id": "db-02",
+    "behavior": "The claim_state, concept_ringed, problem_done and problem_state views return the documented states (done, ready, locked, current) for fixture data",
+    "depends_on": ["db-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "chat-03",
+    "behavior": "The router classifies each message as answer, probe or continue-case with a structured output, and the session follows that route",
+    "depends_on": ["chat-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "chat-04",
+    "behavior": "After each completed tutor turn the grader appends evidence rows (solid, partial or miss, hinted) for the claims it touched, in the background; interrupted turns are skipped",
+    "depends_on": ["chat-02", "db-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "chat-05",
+    "behavior": "Pasting or dropping a PNG, JPEG, WebP or GIF stores it by hash, resized to at most 1568 px on the long edge, and sends it with the message as an image block",
+    "depends_on": ["chat-02"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (composer)"
+  },
+  {
+    "id": "chat-06",
+    "behavior": "Tutor replies render as Markdown with raw HTML stripped, and links open in the default browser, never in the app",
+    "depends_on": ["chat-02"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "chat-07",
+    "behavior": "API failures show the documented message: 429 shows 'Busy, trying again in N s' from retry-after, offline shows a banner while courses stay browsable, max_tokens continues the reply",
+    "depends_on": ["chat-02"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "chat-08",
+    "behavior": "A session past about 60K tokens is compacted into sessions.summary, and later requests replay the summary plus recent turns with assistant content_json unchanged",
+    "depends_on": ["chat-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "notes-02",
+    "behavior": "Extracting a note produces passages (searchable through FTS5), concepts and claims with rubrics that cite their passages",
+    "depends_on": ["notes-01", "claude-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "notes-03",
+    "behavior": "The verifier's findings (dispute, orphan, gap, conflict) appear on the Notes screen and can be accepted or dismissed; dismissed ones stay visible",
+    "depends_on": ["notes-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (notes screen findings)"
+  },
+  {
+    "id": "notes-04",
+    "behavior": "Opening a dispute starts a chat with the verifier about that finding, saved as finding_messages",
+    "depends_on": ["notes-03", "chat-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "course-01",
+    "behavior": "Creating a course from notes runs the planner and shows the course page with Ready and Locked problems computed from problem_state",
+    "depends_on": ["notes-02", "db-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (newCourse, course screens: readyCards, lockedRows)"
+  },
+  {
+    "id": "course-02",
+    "behavior": "The course graph shows problems colored by state with the legend above it; clicking a node opens a popover with Start or Continue",
+    "depends_on": ["course-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (course graph, cgPop)"
+  },
+  {
+    "id": "course-03",
+    "behavior": "Opening a problem for the first time writes its cases; starting a case opens a case session whose tutor knows the hidden root cause while the window never receives it",
+    "depends_on": ["course-01", "chat-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (startProblem, CASE1)"
+  },
+  {
+    "id": "course-04",
+    "behavior": "Course settings (behind the cog) switch between sharp and exploring; an explore course needs its outline locked before switching to sharp",
+    "depends_on": ["course-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (courseSettingsOpen)"
+  },
+  {
+    "id": "course-05",
+    "behavior": "An explore-first course shows Scout's suggested references as pending until you approve or reject each one",
+    "depends_on": ["course-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "review-01",
+    "behavior": "review_queue is rebuilt from evidence after each grading, and the Review screen lists the claims that are due",
+    "depends_on": ["chat-04"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (review screen)"
+  },
+  {
+    "id": "review-02",
+    "behavior": "Starting a quiz generates fresh free-text questions for due claims (never multiple choice), and graded answers are appended as quiz evidence",
+    "depends_on": ["review-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (review screen)"
+  },
+  {
+    "id": "voice-02",
+    "behavior": "Holding the mic streams 16 kHz audio to whisper.cpp, the transcript appears in the composer, and it sends after the pause unless review-first is on",
+    "depends_on": ["voice-01", "chat-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "voice-03",
+    "behavior": "While voice is on, Piper speaks each reply sentence by sentence as it streams, skipping Markdown, code and diagrams",
+    "depends_on": ["voice-02", "chat-02"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "agents-01",
+    "behavior": "Builder mode lists each agent's prompt, saves edits as new prompt_versions, and each agent_run records which version ran",
+    "depends_on": ["claude-01"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "reference": "prototype/Main.dc.html (agents screen, 00-engine.md)"
+  },
+  {
+    "id": "settings-01",
+    "behavior": "Settings shows this month's input and output tokens from agent_runs",
+    "depends_on": ["claude-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "ship-01",
+    "behavior": "npm run dist produces a signed, notarized Apoco.app with the hardened runtime and a microphone entitlement, with whisper.cpp and piper binaries inside",
+    "depends_on": ["voice-03"],
+    "risky": true,
+    "status": "blocked",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "blocked_reason": "Needs an Apple Developer ID certificate and notarization credentials, which only the owner can provide."
+  },
+  {
+    "id": "ship-02",
+    "behavior": "The app updates itself from signed releases without touching secrets/ or the database except through migrations",
+    "depends_on": ["ship-01"],
+    "risky": true,
+    "status": "blocked",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "blocked_reason": "Depends on ship-01 signing and on choosing where releases are hosted."
+  }
+]
