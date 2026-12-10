@@ -105,6 +105,25 @@ describe('VoiceModels', () => {
     expect(rows().find((r) => r.kind === 'piper')?.sample_rate).toBe(22050);
   });
 
+  it('hands main the Whisper model’s path only while it is there and passed its check', async () => {
+    const { db, dir, put, models } = setup();
+    expect(models.whisperPath()).toBeUndefined();
+    const bin = put('ggml-tiny.en.bin', fakeWhisper());
+    await models.add('whisper', bin);
+    expect(models.whisperPath()).toBe(bin);
+
+    // A new run that hasn't finished its check yet, then one that found the file changed.
+    const tracer = telemetry?.tracer;
+    if (tracer === undefined) throw new Error('no telemetry');
+    const fresh = new VoiceModels({ db, tracer });
+    expect(fresh.whisperPath()).toBeUndefined();
+    writeFileSync(bin, 'junk');
+    await fresh.verify();
+    expect(fresh.whisperPath()).toBeUndefined();
+    rmSync(join(dir, 'ggml-tiny.en.bin'));
+    expect(models.whisperPath()).toBeUndefined();
+  });
+
   it('keeps the earlier model when a new one fails, and replaces it when one passes', async () => {
     const { models, rows, put } = setup();
     const first = put('ggml-a.bin', fakeWhisper());

@@ -11,6 +11,7 @@ import { channels, contract, keyEvents, type KeyStatus } from '../../src/shared/
 import { notesChannels } from '../../src/shared/notesIpc.js';
 import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
 import { usageChannels } from '../../src/shared/usageIpc.js';
+import { listenChannels } from '../../src/shared/listenIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
 // payload the channel expects. Nothing behind the guard runs when it refuses.
@@ -41,6 +42,14 @@ function voice(): IpcDeps['voice'] {
     },
     pickFile: () => Promise.resolve(undefined),
   };
+}
+
+/** Listen deps that never hear anything; the listen channels' behavior is listenIpc.test.ts's. */
+function listen(): IpcDeps['listen'] {
+  const never = () => {
+    throw new Error('no listen should start here');
+  };
+  return { listener: { start: never, push: never, stop: never } };
 }
 
 /** Notes deps that never open a dialog; the notes channels' behavior is notesIpc.test.ts's. */
@@ -103,6 +112,7 @@ function setup() {
     // query:usage reads the same scratch database; its behavior is usageIpc.test.ts's.
     sessions: scratch,
     voice: voice(),
+    listen: listen(),
     notes: notes(),
     turns: turns(),
     usage: scratch,
@@ -135,7 +145,7 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session, turn, notes and usage channel', () => {
+  it('the contract is every key, session, turn, notes, usage and listen channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
       [
         ...ALL,
@@ -143,6 +153,7 @@ describe('registerIpc', () => {
         ...Object.values(turnChannels),
         ...Object.values(notesChannels),
         ...Object.values(usageChannels),
+        ...Object.values(listenChannels),
       ].sort(),
     );
     expect(contract.events).toEqual([...Object.values(keyEvents), ...Object.values(turnEvents)]);
@@ -212,6 +223,7 @@ describe('registerIpc', () => {
         },
         sessions: scratch,
         voice: voice(),
+        listen: listen(),
         notes: notes(),
         turns: turns(),
         usage: scratch,
