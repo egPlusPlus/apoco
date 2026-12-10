@@ -163,8 +163,9 @@ function ReplyComposer({
     // main clears the stored draft with the send; a pending save must not write it back.
     take();
     dispatch({ type: 'sending', value });
-    // An image pasted just before Enter is still being added: it goes with this message.
-    const attachmentId = await image.settled();
+    // Spoken replies are text-only (bug-018): a pending image waits for the next typed send.
+    // A typed one takes an image pasted just before Enter, even one still being added.
+    const attachmentId = via === 'voice' ? null : await image.settled();
     const sent = await onSend(value, attachmentId, via);
     if (sent) image.clearIf(attachmentId);
     const next = dispatch({ type: 'sendDone', sent });
