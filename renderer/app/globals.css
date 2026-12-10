@@ -1,8 +1,12 @@
 :root {
   --teal: #0f766e;
+  --orange: #c2410c;
+  --grey: #8a8892;
   --ink: #1d1d1f;
   --muted: #6e6e73;
-  --surface: #f5f5f7;
+  --surface: #f6f5f1;
+  --sidebar: #eeece6;
+  --selected: #ffffff;
   color-scheme: light dark;
   font:
     100%/1.5 system-ui,
@@ -19,12 +23,82 @@ body {
     --ink: #f5f5f7;
     --muted: #a1a1a6;
     --surface: #1c1c1e;
+    --sidebar: #2a2a2c;
+    --selected: #3a3a3c;
   }
+}
+button {
+  font: inherit;
+  color: inherit;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 13.75rem minmax(0, 1fr);
+  min-height: 100vh;
+}
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 1.25rem 0.75rem;
+  background: var(--sidebar);
+}
+.brand {
+  margin: 0;
+  padding: 0.25rem 0.75rem 1rem;
+  font-weight: 600;
+}
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nav-foot {
+  margin-top: auto;
+  padding-top: 1.25rem;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0 0.75rem;
+  border: none;
+  border-radius: 0.625rem;
+  background: transparent;
+  text-align: left;
+  font-size: 0.875rem;
+  cursor: default;
+}
+.nav-item svg {
+  color: var(--grey);
+  flex: none;
+}
+.nav-item:hover {
+  background: color-mix(in srgb, var(--selected) 50%, transparent);
+}
+.nav-item[aria-current='page'] {
+  background: var(--selected);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(28 28 31 / 8%);
+}
+.nav-item[aria-current='page'] svg {
+  color: var(--teal);
+}
+.nav-item:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }
 main {
   max-width: 40rem;
-  margin: 0 auto;
   padding: 4rem 1.5rem;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
 }
 h1 {
   font-size: 2.5rem;
@@ -44,4 +118,13 @@ h1 {
 }
 .muted {
   color: var(--muted);
+}
+/* No transitions exist today; this keeps any later one from ignoring the setting. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }
