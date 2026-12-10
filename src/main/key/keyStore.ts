@@ -184,13 +184,18 @@ export class KeyStore {
   }
 }
 
-type Scratch = 'tmp' | 'bak';
+export type Scratch = 'tmp' | 'bak';
 
 /** Temp and backup files are named .anthropic.key.<12 hex>.<tmp|bak> beside the key. */
 const SCRATCH_NAME = /^\.anthropic\.key\.[0-9a-f]{12}\.(?:tmp|bak)$/;
 
+/** The file name of a temp or backup file; id is 12 hex digits. Exported for tests. */
+export function scratchFileName(id: string, ext: Scratch): string {
+  return `.anthropic.key.${id}.${ext}`;
+}
+
 function tempName(dir: string, ext: Scratch): string {
-  return join(dir, `.anthropic.key.${randomBytes(6).toString('hex')}.${ext}`);
+  return join(dir, scratchFileName(randomBytes(6).toString('hex'), ext));
 }
 
 /** Deletes temp and backup files a crashed save left behind. Saves are serialized, so none is live. */

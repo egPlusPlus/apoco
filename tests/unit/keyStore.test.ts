@@ -18,6 +18,7 @@ import type { ApiKey } from '../../src/main/key/apiKey.js';
 import {
   KeyStore,
   keyFile,
+  scratchFileName,
   type Encryptor,
   type KeyVerifier,
   type VerifyOutcome,
@@ -347,7 +348,7 @@ describe('KeyStore.save cleans up after a crashed save', () => {
     const { dir, store } = setup();
     const secrets = join(dir, 'secrets');
     mkdirSync(secrets, { recursive: true });
-    const stale = ['.anthropic.key.0123456789ab.tmp', '.anthropic.key.ba9876543210.bak'];
+    const stale = [scratchFileName('0'.repeat(12), 'tmp'), scratchFileName('f'.repeat(12), 'bak')];
     for (const name of stale) writeFileSync(join(secrets, name), 'leftover');
     writeFileSync(join(secrets, 'other.txt'), 'not ours');
 
