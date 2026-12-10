@@ -82,7 +82,7 @@ describe('registerAgentsIpc', () => {
 
   it('agent:prompt:save saves a new version, and refuses bad payloads as malformed', async () => {
     const { invoke, versions, spans } = setup();
-    await invoke(agentsChannels.list, APP);
+    await invoke(agentsChannels.setBuilderMode, APP, { on: true });
     for (const bad of [
       undefined,
       'text',
@@ -129,5 +129,37 @@ describe('registerAgentsIpc', () => {
     await expect(invoke(agentsChannels.setBuilderMode, APP, { on: 'yes' })).rejects.toThrow(
       'malformed payload',
     );
+  });
+
+  it('agent:prompt:save is refused while Builder mode is off; reading still works', async () => {
+    const { invoke, versions, spans } = setup();
+    const request = { agent: 'tutor', text: EDIT, baseVersion: 1 };
+    await expect(invoke(agentsChannels.save, APP, request)).resolves.toEqual({
+      ok: false,
+      error: 'builder-mode-off',
+    });
+    await invoke(agentsChannels.setBuilderMode, APP, { on: true });
+    await invoke(agentsChannels.setBuilderMode, APP, { on: false });
+    await expect(invoke(agentsChannels.save, APP, request)).resolves.toEqual({
+      ok: false,
+      error: 'builder-mode-off',
+    });
+    expect(versions()).toEqual([1]);
+    const agents = z
+      .array(z.object({ agent: z.string(), prompt: z.unknown() }))
+      .parse(await invoke(agentsChannels.list, APP));
+    expect(agents.find((a) => a.agent === 'tutor')?.prompt).toMatchObject({ version: 1 });
+    expect(
+      spans()
+        .map((s) => s.attributes)
+        .join('\n'),
+    ).toContain('"prompt.error":"builder-mode-off"');
+
+    await invoke(agentsChannels.setBuilderMode, APP, { on: true });
+    await expect(invoke(agentsChannels.save, APP, request)).resolves.toEqual({
+      ok: true,
+      version: 2,
+    });
+    expect(versions()).toEqual([1, 2]);
   });
 });

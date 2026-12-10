@@ -93,10 +93,14 @@ export type PromptSaveRequest = z.infer<typeof PromptSaveRequestSchema>;
  * - malformed: not a valid request (blank or too long a prompt, unknown agent); nothing saved
  * - no-prompt: the agent has no prompt to edit yet
  * - conflict: another save landed since baseVersion; nothing saved, reload and edit again
+ * - builder-mode-off: settings.builder_mode is off, so main refuses to edit prompts
  */
 export const PromptSaveResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), version: VersionSchema }),
-  z.strictObject({ ok: z.literal(false), error: z.enum(['malformed', 'no-prompt', 'conflict']) }),
+  z.strictObject({
+    ok: z.literal(false),
+    error: z.enum(['malformed', 'no-prompt', 'conflict', 'builder-mode-off']),
+  }),
 ]);
 export type PromptSaveResult = z.infer<typeof PromptSaveResultSchema>;
 

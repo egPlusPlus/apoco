@@ -13,6 +13,7 @@ const NO_BRIDGE = 'Open Apoco from the Mac app, not a browser.';
 const SAVE_ERRORS = {
   malformed: `A prompt can’t be blank or longer than ${MAX_PROMPT_UTF16.toLocaleString('en-US')} characters.`,
   'no-prompt': 'This agent has no prompt to edit yet.',
+  'builder-mode-off': 'Builder mode is off. Turn it on in Settings to edit prompts.',
 } as const;
 
 /** "case_writer" → "Case writer". */

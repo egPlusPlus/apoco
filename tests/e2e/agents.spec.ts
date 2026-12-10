@@ -141,3 +141,75 @@ test('a save that conflicts with another window keeps your text and saves on top
     db.close();
   }
 });
+
+test('main refuses prompt saves while Builder mode is off, and takes them once it is on', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-agents-e2e-'));
+  const app = await electron.launch({
+    args: APP_ARGS_WITH_KEYRING,
+    env: {
+      ...process.env,
+      APOCO_DATA_DIR: dataDir,
+      APOCO_ENV: 'ci',
+      APOCO_TEST_KEY_VERIFIER: 'accept',
+    },
+  });
+  opened.push(app);
+  const win = await app.firstWindow();
+  await startWithFakeKey(win);
+  const save = (text: string, baseVersion: number) =>
+    win.evaluate(
+      ([t, v]) =>
+        (
+          globalThis as unknown as {
+            apoco: { savePrompt(r: unknown): Promise<unknown> };
+          }
+        ).apoco.savePrompt({ agent: 'tutor', text: t, baseVersion: v }),
+      [text, baseVersion] as const,
+    );
+
+  // Off (the default): the window can still read prompts, but main refuses the save.
+  await expect(save('OFF-E2E prompt', 1)).resolves.toEqual({
+    ok: false,
+    error: 'builder-mode-off',
+  });
+  const agents = await win.evaluate(() =>
+    (globalThis as unknown as { apoco: { agents(): Promise<unknown> } }).apoco.agents(),
+  );
+  expect(agents).toContainEqual(
+    expect.objectContaining({ agent: 'tutor', prompt: expect.objectContaining({ version: 1 }) }),
+  );
+
+  const sidebar = win.getByRole('navigation', { name: 'Sidebar' });
+  await sidebar.getByRole('button', { name: 'Settings' }).click();
+  const toggle = win.getByRole('switch', { name: 'Builder mode' });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await sidebar.getByRole('button', { name: 'Agents' }).click();
+  await win.getByLabel('Tutor prompt').fill('ON-E2E prompt');
+  await win.getByRole('button', { name: 'Save' }).click();
+  await expect(win.getByTestId('prompt-message')).toHaveText(
+    'Saved as version 2. New calls use it.',
+  );
+
+  // Off again: refused again, and nothing more is stored.
+  await sidebar.getByRole('button', { name: 'Settings' }).click();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(sidebar.getByRole('button', { name: 'Agents' })).toHaveCount(0);
+  await expect(save('OFF-AGAIN prompt', 2)).resolves.toEqual({
+    ok: false,
+    error: 'builder-mode-off',
+  });
+
+  const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
+  try {
+    expect(
+      db
+        .prepare("SELECT version, system_text FROM prompt_versions WHERE agent = 'tutor'")
+        .all()
+        .map((r) => r['system_text']),
+    ).toEqual([expect.any(String) as unknown, 'ON-E2E prompt']);
+  } finally {
+    db.close();
+  }
+});

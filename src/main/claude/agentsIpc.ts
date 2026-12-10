@@ -7,6 +7,7 @@ import {
   promptLength,
   PromptSaveRequestSchema,
   PromptSaveResultSchema,
+  type PromptSaveResult,
 } from '../../shared/agentsIpc.js';
 import type { Db } from '../db/db.js';
 import { guarded, type IpcLike } from '../ipcGuard.js';
@@ -37,7 +38,10 @@ export function registerAgentsIpc(ipc: IpcLike, deps: AgentsIpcDeps): void {
     refused: { ok: false, error: 'malformed' },
     trace: { tracer, span: 'agent.prompt.save' },
     run: (span, { agent, text, baseVersion }) => {
-      const result = savePrompt(db, agent, text, baseVersion);
+      // Main reads the switch itself at save time: a window can't edit prompts with it off.
+      const result: PromptSaveResult = builderMode(db).on
+        ? savePrompt(db, agent, text, baseVersion)
+        : { ok: false, error: 'builder-mode-off' };
       span?.setAttributes({
         'agent.name': agent,
         'prompt.length_utf16': promptLength(text),

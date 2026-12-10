@@ -161,7 +161,7 @@ FROM problems p JOIN problem_done d ON d.problem_id = p.id;</pre>
 <li>JSON agents use structured outputs (<code>output_config.format</code> with a JSON schema). Forced <code>tool_choice</code> is rejected by this model, so nothing relies on it.</li>
 <li>Requests send <code>fallbacks: "default"</code> with the <code>server-side-fallback-2026-07-01</code> beta, so a safety refusal reroutes instead of failing your turn.</li>
 <li>Long outputs (extraction, planning) stream and use <code>finalMessage()</code>, so they don’t hit HTTP timeouts.</li>
-<li>Prompts live in <code>prompt_versions</code>. Builder mode edits them, and each <code>agent_run</code> records which version ran.</li>
+<li>Prompts live in <code>prompt_versions</code>. Builder mode edits them, and each <code>agent_run</code> records which version ran. Shipped prompts become version 1; a newer shipped prompt becomes the next version only if you haven’t edited it. Saving needs Builder mode on.</li>
 </ul>
 </div></section>
 
