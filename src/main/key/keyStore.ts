@@ -86,8 +86,13 @@ export interface LoadedKey {
   readonly generation: KeyGeneration;
 }
 
-/** What markRejected did, for its span. */
-type RejectedOutcome = 'invalidated' | 'already-invalid' | 'stale' | 'missing';
+/** What markRejected found. The first two mean the 401 was for the key saved now. */
+export type RejectedOutcome = 'invalidated' | 'already-invalid' | 'stale' | 'missing';
+
+/** Whether a 401 was for the key saved now (so its turn's message goes back to the draft). */
+export function rejectedCurrentKey(outcome: RejectedOutcome): boolean {
+  return outcome === 'invalidated' || outcome === 'already-invalid';
+}
 
 /** What reading the saved key found. */
 type Read =
@@ -174,11 +179,11 @@ export class KeyStore {
 
   /**
    * Anthropic answered 401 to a call made with this generation's key: it becomes invalid and
-   * the gate shows. Returns the new status, or undefined when nothing changed: the key has
-   * been replaced or removed since (a stale 401 must not invalidate a newer key), or it was
-   * already invalid (a second 401 from calls that were in flight together).
+   * the gate shows ('invalidated'). Nothing changes when the key has been replaced ('stale': a
+   * stale 401 must not invalidate a newer key) or removed ('missing') since, or when it was
+   * already invalid ('already-invalid': calls that were in flight together).
    */
-  markRejected(generation: KeyGeneration): Promise<KeyStatus | undefined> {
+  markRejected(generation: KeyGeneration): Promise<RejectedOutcome> {
     return this.enqueue(() =>
       inSpan(this.deps.tracer, 'key.rejected', (span) => {
         let outcome: RejectedOutcome;
@@ -190,7 +195,7 @@ export class KeyStore {
           outcome = 'invalidated';
         }
         span.setAttribute('key.rejected.outcome', outcome);
-        return Promise.resolve(outcome === 'invalidated' ? this.fileStatus() : undefined);
+        return Promise.resolve(outcome);
       }),
     );
   }
@@ -309,9 +314,8 @@ export class KeyStore {
 
   private tryRemove(): KeyRemoveResult {
     this.deps.forgetKey();
-    // Whatever the outcome, a 401 for the key being removed no longer says anything about
-    // whichever key is saved next.
-    this.generation += 1;
+    // No generation bump: once the file is gone markRejected says 'missing', and the next save
+    // bumps it. If the removal fails the key is still the saved one, and a 401 for it counts.
     const secrets = join(this.deps.dir, 'secrets');
     const target = keyFile(this.deps.dir);
     /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */

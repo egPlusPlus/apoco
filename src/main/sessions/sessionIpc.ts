@@ -14,6 +14,7 @@ import {
 } from '../../shared/sessionIpc.js';
 import type { Db } from '../db/db.js';
 import { guarded, guardedSync, type IpcLike } from '../ipcGuard.js';
+import { DraftRevisions } from './draftRevisions.js';
 import { createAskSession, getSession, listOpenQuestions, saveDraft } from './sessionStore.js';
 
 export type {
@@ -26,6 +27,8 @@ export type {
 export interface SessionIpcDeps {
   readonly db: Db;
   readonly tracer: Tracer;
+  /** Shared with TurnRunner, which bumps a session's revision when a 401 restores its draft. */
+  readonly drafts?: DraftRevisions;
 }
 
 /**
@@ -34,6 +37,7 @@ export interface SessionIpcDeps {
  */
 export function registerSessionIpc(ipc: IpcLike, deps: SessionIpcDeps): void {
   const { db, tracer } = deps;
+  const drafts = deps.drafts ?? new DraftRevisions();
   const trace = (span: string) => ({ tracer, span });
 
   guarded(ipc, sessionChannels.create, {
@@ -52,6 +56,15 @@ export function registerSessionIpc(ipc: IpcLike, deps: SessionIpcDeps): void {
   });
 
   const draft = (span: Span | undefined, request: SessionDraftRequest): SessionDraftResult => {
+    if (drafts.superseded(request.sessionId, request.rev)) {
+      span?.setAttributes({
+        'session.id': request.sessionId,
+        'session.draft_chars': request.draft.length,
+        'session.draft_saved': false,
+        'session.draft_superseded': true,
+      });
+      return { saved: false, superseded: true };
+    }
     const saved = saveDraft(db, request.sessionId, request.draft);
     span?.setAttributes({
       'session.id': request.sessionId,
@@ -82,7 +95,8 @@ export function registerSessionIpc(ipc: IpcLike, deps: SessionIpcDeps): void {
     run: (span, sessionId) => {
       const view = getSession(db, sessionId);
       span?.setAttributes({ 'session.id': sessionId, 'session.found': view !== null });
-      return view;
+      const rev = drafts.current(sessionId);
+      return view === null || rev === 0 ? view : { ...view, draftRev: rev };
     },
   });
 

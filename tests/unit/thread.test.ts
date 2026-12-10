@@ -132,7 +132,7 @@ describe('threadReducer', () => {
           sessionId: S,
           turnId: T,
           kind: 'auth',
-          unsent: { messageId: mine.id, draft: 'mine' },
+          unsent: { messageId: mine.id, text: 'mine', draft: 'mine', rev: 1 },
         },
       },
     );
@@ -155,7 +155,7 @@ describe('threadReducer', () => {
           sessionId: S,
           turnId: T,
           kind: 'auth',
-          unsent: { messageId: mine.id, draft: 'mine' },
+          unsent: { messageId: mine.id, text: 'mine', draft: 'mine', rev: 1 },
         },
       },
       { type: 'sent', message: mine, turnId: T },

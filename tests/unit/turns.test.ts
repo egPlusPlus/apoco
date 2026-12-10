@@ -12,9 +12,15 @@ import type { EventSink } from '../../src/main/ipcEvents.js';
 import { ApiKey } from '../../src/main/key/apiKey.js';
 import type { KeyGeneration } from '../../src/main/key/keyStore.js';
 import { createAskSession } from '../../src/main/sessions/sessionStore.js';
+import { DraftRevisions } from '../../src/main/sessions/draftRevisions.js';
+import {
+  addTutorMessage,
+  addUserMessage,
+  returnToDraft,
+} from '../../src/main/sessions/messageStore.js';
 import { TurnRunner, type TutorClient } from '../../src/main/sessions/turns.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
-import { QuestionTextSchema } from '../../src/shared/sessionIpc.js';
+import { MAX_TURN_TEXT, QuestionTextSchema } from '../../src/shared/sessionIpc.js';
 import {
   apiError,
   erroring,
@@ -76,6 +82,8 @@ function setup(
     fetch?: ClaudeClientDeps['fetch'];
     /** Holds each key load until the test lets it finish. */
     gate?: Promise<void>;
+    /** A 401 is for a key that has since been replaced. */
+    staleKey?: boolean;
   } = {},
 ) {
   const db: Db = openDb(':memory:');
@@ -104,13 +112,22 @@ function setup(
       events.push({ channel, payload: z.record(z.string(), z.unknown()).parse(payload) });
     },
   };
-  const holder: ClientHolder = new ClientHolder(keys, deps, () => {
-    turns.abortAll();
-  });
+  const holder: ClientHolder = new ClientHolder(
+    keys,
+    deps,
+    () => {
+      turns.abortAll();
+    },
+    // As KeyStore answers: the 401 was for the saved key, unless the test says it is stale.
+    () => Promise.resolve(options.staleKey !== true),
+  );
+  const drafts = new DraftRevisions();
   const turns: TurnRunner = new TurnRunner({
     db,
     tracer: telemetry.tracer,
     client: () => holder.get(),
+    rejectedCurrentKey: (client) => holder.rejection(client),
+    drafts,
     events: sink,
     log: {
       error: (msg, fields) => {
@@ -133,6 +150,7 @@ function setup(
     db,
     turns,
     holder,
+    drafts,
     sink,
     events,
     of,
@@ -464,7 +482,7 @@ describe('a 401 on a message you sent', () => {
         sessionId: s.session.id,
         turnId: started.turnId,
         kind: 'auth',
-        unsent: { messageId: started.message.id, draft: SENT },
+        unsent: { messageId: started.message.id, text: SENT, draft: SENT, rev: 1 },
       },
     ]);
     expect(s.of('turn:done')).toEqual([]);
@@ -535,6 +553,123 @@ describe('a 401 on a message you sent', () => {
     await s.turns.settled();
     expect(s.messages().map((m) => m.text)).toEqual([QUESTION, SENT]);
     expect(draftOf(s)).toBe('');
+  });
+
+  it('bumps the draft revision, so a save typed before the restore is superseded', async () => {
+    const s = setup([apiError(401, 'authentication_error')]);
+    expect(s.drafts.current(s.session.id)).toBe(0);
+    await send(s);
+    await s.turns.settled();
+    expect(s.drafts.current(s.session.id)).toBe(1);
+    expect(s.drafts.superseded(s.session.id, 0)).toBe(true);
+    expect(s.drafts.superseded(s.session.id, undefined)).toBe(true);
+    expect(s.drafts.superseded(s.session.id, 1)).toBe(false);
+  });
+
+  it('a 401 for a key since replaced keeps the message, like any other failure', async () => {
+    const s = setup([apiError(401, 'authentication_error')], { staleKey: true });
+    const started = await send(s);
+    await s.turns.settled();
+    expect(s.messages().map((m) => m.text)).toEqual([QUESTION, SENT]);
+    expect(draftOf(s)).toBe('');
+    expect(s.drafts.current(s.session.id)).toBe(0);
+    expect(s.of('turn:error').map((e) => e.payload)).toEqual([
+      { sessionId: s.session.id, turnId: started.ok ? started.turnId : '', kind: 'auth' },
+    ]);
+  });
+
+  it('if returning the message fails, it stays in the thread and the turn still says auth', async () => {
+    const s = setup([apiError(401, 'authentication_error')]);
+    s.db.exec(`CREATE TRIGGER no_delete BEFORE DELETE ON messages BEGIN
+                 SELECT RAISE(ABORT, 'forced'); END`);
+    await send(s);
+    await s.turns.settled();
+    expect(s.messages().map((m) => m.text)).toEqual([QUESTION, SENT]);
+    expect(draftOf(s)).toBe('');
+    expect(s.of('turn:error').map((e) => [e.payload['kind'], e.payload['unsent']])).toEqual([
+      ['auth', undefined],
+    ]);
+    expect(s.logs).toEqual([
+      expect.objectContaining({
+        msg: 'turn.unsend_failed',
+        fields: expect.objectContaining({ error: 'SqliteError' }) as unknown,
+      }),
+    ]);
+    expect(JSON.stringify(s.logs)).not.toContain(SENT);
+  });
+
+  it('a full-length message with text typed after it is cut to the limit, still as auth', async () => {
+    const long = 'L'.repeat(MAX_TURN_TEXT);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const s = setup([
+      async (init) => {
+        await held;
+        return apiError(401, 'authentication_error')(init);
+      },
+    ]);
+    await send(s, long);
+    s.db.prepare('UPDATE sessions SET draft = ? WHERE id = ?').run('TYPED', s.session.id);
+    release();
+    await s.turns.settled();
+    expect(draftOf(s)).toBe(long);
+    const [error] = s.of('turn:error').map((e) => e.payload);
+    expect(error?.['kind']).toBe('auth');
+    expect(z.object({ draft: z.string() }).parse(error?.['unsent']).draft).toHaveLength(
+      MAX_TURN_TEXT,
+    );
+  });
+});
+
+// The guards inside returnToDraft, each of which keeps the message where it is.
+describe('returnToDraft', () => {
+  function stored() {
+    const db: Db = openDb(':memory:');
+    migrate(db);
+    const session = createAskSession(db, QuestionTextSchema.parse(QUESTION));
+    const sent = addUserMessage(db, session.id, SENT, 'typed');
+    if (sent === null) throw new Error('expected the message to store');
+    const texts = () =>
+      z
+        .array(z.object({ text: z.string() }))
+        .parse(db.prepare('SELECT text FROM messages ORDER BY created_at, rowid').all())
+        .map((r) => r.text);
+    const draft = () =>
+      z
+        .object({ draft: z.string() })
+        .parse(db.prepare('SELECT draft FROM sessions WHERE id = ?').get(session.id)).draft;
+    return { db, session, sent, texts, draft };
+  }
+
+  it('returns the message when it is still the last one in an open session', () => {
+    const r = stored();
+    expect(returnToDraft(r.db, r.session.id, r.sent.id)).toBe(SENT);
+    expect(r.texts()).toEqual([QUESTION]);
+    expect(r.draft()).toBe(SENT);
+  });
+
+  it('leaves it when something came after it', () => {
+    const r = stored();
+    addTutorMessage(r.db, {
+      sessionId: r.session.id,
+      text: 'later',
+      content: null,
+      interrupted: false,
+      agentRunId: null,
+    });
+    expect(returnToDraft(r.db, r.session.id, r.sent.id)).toBeNull();
+    expect(r.texts()).toEqual([QUESTION, SENT, 'later']);
+    expect(r.draft()).toBe('');
+  });
+
+  it('leaves it when the session is no longer open', () => {
+    const r = stored();
+    r.db.prepare(`UPDATE sessions SET status = 'done' WHERE id = ?`).run(r.session.id);
+    expect(returnToDraft(r.db, r.session.id, r.sent.id)).toBeNull();
+    expect(r.texts()).toEqual([QUESTION, SENT]);
+    expect(r.draft()).toBe('');
   });
 });
 
@@ -648,6 +783,8 @@ describe('Stop racing the end of the reply', () => {
       db,
       tracer: telemetry.tracer,
       client: () => Promise.resolve(client),
+      rejectedCurrentKey: () => Promise.resolve(true),
+      drafts: new DraftRevisions(),
       events: {
         send: (channel, payload) => {
           events.push({ channel, payload: z.record(z.string(), z.unknown()).parse(payload) });

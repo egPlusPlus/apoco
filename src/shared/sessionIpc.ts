@@ -47,6 +47,73 @@ export function fitDraft(text: string): { draft: string; truncated: boolean } {
 export const TOO_LONG_TO_ASK = `That’s over ${fmt(MAX_TURN_TEXT)} characters. Shorten it to ask.`;
 export const DRAFT_TRUNCATED = `Only the first ${fmt(MAX_TURN_TEXT)} characters are kept.`;
 
+/**
+ * The reply composer's text. rev is the draft revision its saves are typed against (main bumps
+ * it when a 401 restores the draft: key-04). sending holds the text being sent and how many
+ * restores had happened when it went, so a send that answers after a restore keeps it.
+ */
+export interface ComposerState {
+  readonly text: string;
+  readonly truncated: boolean;
+  readonly rev: number;
+  readonly restores: number;
+  readonly sending: { readonly value: string; readonly restores: number } | null;
+}
+
+export type ComposerAction =
+  | { readonly type: 'typed'; readonly text: string }
+  | { readonly type: 'sending'; readonly value: string }
+  /** sent: main stored the message. */
+  | { readonly type: 'sendDone'; readonly sent: boolean }
+  /** A 401 took the message back out of the thread (TurnError.unsent). */
+  | {
+      readonly type: 'restored';
+      readonly unsent: { readonly text: string; readonly draft: string; readonly rev: number };
+    };
+
+export function composerStart(draft: string, rev = 0): ComposerState {
+  return { text: draft, truncated: false, rev, restores: 0, sending: null };
+}
+
+/** What was typed after the text being sent (all of it when nothing is being sent). */
+function typedBeyond(state: ComposerState): string {
+  const value = state.sending?.value;
+  if (value === undefined) return state.text;
+  return state.text.startsWith(value) ? state.text.slice(value.length) : state.text;
+}
+
+export function composerReducer(state: ComposerState, action: ComposerAction): ComposerState {
+  switch (action.type) {
+    case 'typed': {
+      const fit = fitDraft(action.text);
+      return { ...state, text: fit.draft, truncated: fit.truncated };
+    }
+    case 'sending':
+      return { ...state, sending: { value: action.value, restores: state.restores } };
+    case 'sendDone': {
+      const restoredSince = state.sending !== null && state.sending.restores !== state.restores;
+      // A 401 put the message back before the send answered: the box holds it, keep it.
+      if (!action.sent || restoredSince) return { ...state, sending: null };
+      return { ...state, sending: null, text: '', truncated: false };
+    }
+    case 'restored': {
+      // The message first, then whatever this box holds that main may not have saved yet.
+      // When the box holds nothing new, main's draft is the whole story.
+      const typed = typedBeyond(state).trim();
+      const fit = fitDraft(
+        typed === '' ? action.unsent.draft : `${action.unsent.text}\n\n${typed}`,
+      );
+      return {
+        ...state,
+        text: fit.draft,
+        truncated: fit.truncated,
+        rev: action.unsent.rev,
+        restores: state.restores + 1,
+      };
+    }
+  }
+}
+
 /** A question as stored in sessions.origin_text: trimmed, never blank. */
 export const QuestionTextSchema = z
   .string()
@@ -73,6 +140,8 @@ export const SessionViewSchema = z.strictObject({
   originText: z.string(),
   draft: z.string(),
   status: z.enum(SESSION_STATUSES),
+  /** The draft's revision when main has rewritten it since launch (key-04); absent means 0. */
+  draftRev: z.number().int().positive().optional(),
 });
 export type SessionView = z.infer<typeof SessionViewSchema>;
 
@@ -80,11 +149,19 @@ export type SessionView = z.infer<typeof SessionViewSchema>;
 export const SessionDraftRequestSchema = z.strictObject({
   sessionId: UlidSchema,
   draft: z.string().max(MAX_TURN_TEXT),
+  /** The draft revision this text was typed against (SessionView.draftRev); absent means 0. */
+  rev: z.number().int().nonnegative().optional(),
 });
 export type SessionDraftRequest = z.infer<typeof SessionDraftRequestSchema>;
 
-/** saved is false when the session is unknown or no longer open. */
-export const SessionDraftResultSchema = z.strictObject({ saved: z.boolean() });
+/**
+ * saved is false when the session is unknown or no longer open, or when superseded: the text
+ * was typed against an older revision (main has rewritten the draft since), so it was dropped.
+ */
+export const SessionDraftResultSchema = z.strictObject({
+  saved: z.boolean(),
+  superseded: z.literal(true).optional(),
+});
 export type SessionDraftResult = z.infer<typeof SessionDraftResultSchema>;
 
 export const SessionGetResultSchema = SessionViewSchema.nullable();
@@ -245,7 +322,12 @@ export const TurnDoneSchema = z.strictObject({
  */
 export const UnsentSchema = z.strictObject({
   messageId: UlidSchema,
+  /** The message as it was sent. */
+  text: z.string(),
+  /** The session's draft now: text, then anything main had saved as typed since. */
   draft: z.string().max(MAX_TURN_TEXT),
+  /** The draft's new revision: later saves name it (SessionDraftRequest.rev). */
+  rev: z.number().int().positive(),
 });
 export type Unsent = z.infer<typeof UnsentSchema>;
 

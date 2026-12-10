@@ -19,11 +19,12 @@ import { appWindowsSink } from './ipcEvents.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
-import { keyRejectedHandler } from './key/keyRejected.js';
+import { keyService } from './key/keyService.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
 import { dataDir } from './paths.js';
+import { DraftRevisions } from './sessions/draftRevisions.js';
 import { TurnRunner } from './sessions/turns.js';
 import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
 import { inSpan } from './telemetry/tracing.js';
@@ -132,19 +133,30 @@ function wireIpc(c: Core): void {
   const transport = selectClaudeTransport(c.env, app);
   // Turn and key events outlive the window that caused them: they go to every app window.
   const events = appWindowsSink(() => webContents.getAllWebContents());
+  // Every key status change reaches every window; a 401 makes that key invalid (key-04).
+  const keyIpc = keyService({
+    keys,
+    resetClient: () => {
+      claude.reset();
+    },
+    events,
+    log,
+  });
   const claude: ClientHolder = new ClientHolder(
     keys,
     { db: c.db, tracer: c.telemetry.tracer, ...transport },
     () => {
       turns?.abortAll();
     },
-    // A 401 makes that key invalid, and every window shows the gate at once (key-04).
-    keyRejectedHandler({ keys, events, log }),
+    (generation) => keyIpc.rejected(generation),
   );
+  const drafts = new DraftRevisions();
   turns = new TurnRunner({
     db: c.db,
     tracer: c.telemetry.tracer,
     client: () => claude.get(),
+    rejectedCurrentKey: (client) => claude.rejection(client),
+    drafts,
     events,
     log,
   });
@@ -152,23 +164,8 @@ function wireIpc(c: Core): void {
   registered = wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
-    keys: {
-      status: () => keys.status(),
-      // A new key: the next Claude call makes a client with it.
-      save: async (text) => {
-        const result = await keys.save(text);
-        if (result.ok) claude.reset();
-        return result;
-      },
-      // A key the test found invalid isn't used again: the next call reloads, and finds none.
-      test: async () => {
-        const result = await keys.test();
-        if (result.status.state === 'invalid') claude.reset();
-        return result;
-      },
-      remove: () => keys.remove(),
-    },
-    sessions: { db: c.db, tracer: c.telemetry.tracer },
+    keys: keyIpc,
+    sessions: { db: c.db, tracer: c.telemetry.tracer, drafts },
     turns,
     voice: { models: voiceModels, pickFile: pickModelFile },
     usage: { db: c.db, tracer: c.telemetry.tracer },
