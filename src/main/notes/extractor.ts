@@ -133,6 +133,10 @@ export function normaliseConceptName(name: string): string {
     .trim();
 }
 
+/** Empty once invisible (default-ignorable) code points and surrounding space are gone. */
+const blank = (text: string) =>
+  text.replace(/\p{Default_Ignorable_Code_Point}/gu, '').trim() === '';
+
 const claimKey = (text: string) =>
   text
     .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
@@ -301,7 +305,7 @@ class Merger {
       if (
         key === '' ||
         name.length > LIMITS.name ||
-        summary === '' ||
+        blank(summary) ||
         summary.length > LIMITS.summary
       ) {
         this.droppedConcepts++;
@@ -315,8 +319,8 @@ class Merger {
         const rubric = k.rubric.trim();
         if (
           passageIds.length === 0 ||
-          text === '' ||
-          rubric === '' ||
+          blank(text) ||
+          blank(rubric) ||
           text.length > LIMITS.claim ||
           rubric.length > LIMITS.rubric
         ) {

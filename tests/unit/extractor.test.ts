@@ -244,12 +244,15 @@ describe('extractConcepts', () => {
               claim('   ', ['p1']),
               claim('no rubric', ['p1'], ' \n '),
               claim('x'.repeat(1_001), ['p1']),
+              claim('\u200B\u200D \uFEFF', ['p1']),
+              claim('invisible rubric', ['p1'], '\u2060 \u200B'),
             ],
           },
           { name: '  ', summary: 's', claims: [claim('nameless', ['p1'])] },
           { name: 'Empty', summary: 's', claims: [] },
           { name: 'Wordy', summary: 's'.repeat(2_001), claims: [claim('wordy', ['p1'])] },
           { name: 'Unsummed', summary: ' \n ', claims: [claim('no summary', ['p1'])] },
+          { name: 'Invisible', summary: '\u200B\u2060', claims: [claim('unseen summary', ['p1'])] },
           { name: 'n'.repeat(201), summary: 's', claims: [claim('long name', ['p1'])] },
         ],
       }),
@@ -271,7 +274,7 @@ describe('extractConcepts', () => {
         ],
       },
     ]);
-    expect(result.counts).toMatchObject({ claims: 1, droppedClaims: 7, droppedConcepts: 5 });
+    expect(result.counts).toMatchObject({ claims: 1, droppedClaims: 10, droppedConcepts: 6 });
   });
 
   it.each([
@@ -420,6 +423,28 @@ describe('extractConcepts', () => {
     const over = setup([empty(), empty()]);
     await over.run(PASSAGES, { batchChars: arrayChars(PASSAGES) - 1 });
     expect(over.seen.map((x) => sentPassages(x.body).length)).toEqual([2, 1]);
+  });
+
+  it('treats claims that differ only by invisible characters as one claim', async () => {
+    const { run } = setup([
+      reply({
+        concepts: [
+          {
+            name: 'A',
+            summary: 's',
+            claims: [
+              claim('Misses fill the cache', ['p1']),
+              claim('Misses\u200B fill the\u00AD cache', ['p2']),
+            ],
+          },
+        ],
+      }),
+    ]);
+    const result = await run(PASSAGES);
+    if (!result.ok) throw new Error('expected ok');
+    expect(result.concepts[0]?.claims.map((k) => [k.text, k.passageIds])).toEqual([
+      ['Misses fill the cache', [P(1), P(2)]],
+    ]);
   });
 
   it('counts a concept as dropped only if no batch gave it a claim', async () => {
