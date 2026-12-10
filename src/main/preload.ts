@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type {
   ApocoBridge,
   HealthReport,
@@ -14,8 +14,16 @@ import type {
   OpenQuestion,
   SessionBridge,
   SessionDraftResult,
+  SessionRespondResult,
+  SessionSendResult,
+  SessionStopResult,
+  SessionThread,
   SessionView,
+  TurnBridge,
+  TurnEventType,
   sessionChannels,
+  turnChannels,
+  turnEvents,
 } from '../shared/sessionIpc.js';
 import type { NotesBridge, NotesPickResult, NotesView, notesChannels } from '../shared/notesIpc.js';
 
@@ -51,6 +59,37 @@ const sessions: SessionBridge = {
   openQuestions: () => ipcRenderer.invoke(QUERY_QUESTIONS) as Promise<OpenQuestion[]>,
 };
 
+const SESSION_SEND: (typeof turnChannels)['send'] = 'session:send';
+const SESSION_RESPOND: (typeof turnChannels)['respond'] = 'session:respond';
+const SESSION_STOP: (typeof turnChannels)['stop'] = 'session:stop';
+const QUERY_THREAD: (typeof turnChannels)['thread'] = 'query:thread';
+const TURN_EVENTS: readonly [TurnEventType, (typeof turnEvents)[TurnEventType]][] = [
+  ['delta', 'turn:delta'],
+  ['done', 'turn:done'],
+  ['error', 'turn:error'],
+];
+
+const turns: TurnBridge = {
+  sendMessage: (request) => ipcRenderer.invoke(SESSION_SEND, request) as Promise<SessionSendResult>,
+  respond: (request) =>
+    ipcRenderer.invoke(SESSION_RESPOND, request) as Promise<SessionRespondResult>,
+  stopTurn: (request) => ipcRenderer.invoke(SESSION_STOP, request) as Promise<SessionStopResult>,
+  getThread: (id) => ipcRenderer.invoke(QUERY_THREAD, id) as Promise<SessionThread | null>,
+  // Only the payload is handed over, never the IpcRendererEvent; the window parses it.
+  onTurnEvent: (listener) => {
+    const subscriptions = TURN_EVENTS.map(([type, channel]) => {
+      const handler = (_event: IpcRendererEvent, payload: unknown) => {
+        listener({ type, payload });
+      };
+      ipcRenderer.on(channel, handler);
+      return () => ipcRenderer.removeListener(channel, handler);
+    });
+    return () => {
+      for (const unsubscribe of subscriptions) unsubscribe();
+    };
+  },
+};
+
 const bridge: ApocoBridge = {
   health: () => ipcRenderer.invoke(HEALTH) as Promise<HealthReport>,
   keyStatus: () => ipcRenderer.invoke(KEY_STATUS) as Promise<KeyStatus>,
@@ -62,6 +101,7 @@ const bridge: ApocoBridge = {
   removeKey: () => ipcRenderer.invoke(KEY_REMOVE) as Promise<KeyRemoveResult>,
   ...sessions,
   ...notes,
+  ...turns,
 };
 
 contextBridge.exposeInMainWorld('apoco', bridge);

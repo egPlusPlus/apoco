@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import type { NotesBridge, notesChannels } from './notesIpc.js';
-import type { SessionBridge, sessionChannels } from './sessionIpc.js';
+import type {
+  SessionBridge,
+  TurnBridge,
+  sessionChannels,
+  turnChannels,
+  turnEvents,
+} from './sessionIpc.js';
 
 /** Every channel the window may use. main validates each payload with these schemas. */
 export const HealthReportSchema = z.object({
@@ -143,6 +149,8 @@ export const channels = {
 
 type Sessions = typeof sessionChannels;
 type Notes = typeof notesChannels;
+type Turns = typeof turnChannels;
+type TurnEvents = typeof turnEvents;
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
@@ -165,15 +173,29 @@ export const contract = {
     'query:questions' satisfies Sessions['questions'],
     'notes:folder:pick' satisfies Notes['pick'],
     'query:notes' satisfies Notes['get'],
+    'session:send' satisfies Turns['send'],
+    'session:respond' satisfies Turns['respond'],
+    'session:stop' satisfies Turns['stop'],
+    'query:thread' satisfies Turns['thread'],
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ['session:draft-now' satisfies Sessions['draftNow']],
+  /**
+   * main → window events (webContents.send to the asking window only). Nothing is registered
+   * for these in main; they are listed so every name crossing IPC is in one place.
+   */
+  events: [
+    'turn:delta' satisfies TurnEvents['delta'],
+    'turn:done' satisfies TurnEvents['done'],
+    'turn:error' satisfies TurnEvents['error'],
+  ],
 } as const;
 export type InvokeChannel = (typeof contract.invoke)[number];
 export type SyncChannel = (typeof contract.sync)[number];
+export type EventChannel = (typeof contract.events)[number];
 
 /** The API the preload script exposes as window.apoco. */
-export interface ApocoBridge extends SessionBridge, NotesBridge {
+export interface ApocoBridge extends SessionBridge, TurnBridge, NotesBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */

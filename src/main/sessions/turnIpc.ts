@@ -1,0 +1,85 @@
+import type { Tracer } from '@opentelemetry/api';
+import { z } from 'zod';
+import {
+  SessionRespondRequestSchema,
+  SessionRespondResultSchema,
+  SessionSendRequestSchema,
+  SessionSendResultSchema,
+  SessionStopRequestSchema,
+  SessionStopResultSchema,
+  SessionThreadResultSchema,
+  UlidSchema,
+  turnChannels,
+} from '../../shared/sessionIpc.js';
+import type { Db } from '../db/db.js';
+import { guarded, type IpcLike } from '../ipcGuard.js';
+import { listMessages, sessionExists } from './messageStore.js';
+import type { TurnRunner } from './turns.js';
+
+export interface TurnIpcDeps {
+  readonly db: Db;
+  readonly tracer: Tracer;
+  readonly turns: Pick<TurnRunner, 'send' | 'respond' | 'stop' | 'active'>;
+}
+
+/**
+ * The turn channels, each behind registerIpc's guard and in a span holding ids and sizes,
+ * never text. A turn's events go out through TurnRunner's sink (every app window).
+ */
+export function registerTurnIpc(ipc: IpcLike, deps: TurnIpcDeps): void {
+  const { db, tracer, turns } = deps;
+  const trace = (span: string) => ({ tracer, span });
+
+  guarded(ipc, turnChannels.send, {
+    args: z.tuple([SessionSendRequestSchema]),
+    result: SessionSendResultSchema,
+    trace: trace('session.send'),
+    run: async (span, request) => {
+      span?.setAttributes({
+        'session.id': request.sessionId,
+        'message.chars': request.text.length,
+        'message.via': request.via,
+      });
+      return turns.send(request, span);
+    },
+  });
+
+  guarded(ipc, turnChannels.respond, {
+    args: z.tuple([SessionRespondRequestSchema]),
+    result: SessionRespondResultSchema,
+    trace: trace('session.respond'),
+    run: async (span, request) => {
+      span?.setAttribute('session.id', request.sessionId);
+      return turns.respond(request.sessionId, span);
+    },
+  });
+
+  guarded(ipc, turnChannels.stop, {
+    args: z.tuple([SessionStopRequestSchema]),
+    result: SessionStopResultSchema,
+    trace: trace('session.stop'),
+    run: (span, request) => {
+      const stopped = turns.stop(request.sessionId, request.turnId);
+      span?.setAttributes({
+        'session.id': request.sessionId,
+        'turn.id': request.turnId,
+        'turn.stopped': stopped,
+      });
+      return { stopped };
+    },
+  });
+
+  guarded(ipc, turnChannels.thread, {
+    args: z.tuple([UlidSchema]),
+    result: SessionThreadResultSchema,
+    trace: trace('query.thread'),
+    run: (span, sessionId) => {
+      const exists = sessionExists(db, sessionId);
+      span?.setAttributes({ 'session.id': sessionId, 'session.found': exists });
+      if (!exists) return null;
+      const messages = listMessages(db, sessionId);
+      span?.setAttribute('session.messages', messages.length);
+      return { messages, turn: turns.active(sessionId) };
+    },
+  });
+}

@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import type {
+  BetaContentBlock,
   BetaMessage,
   BetaMessageParam,
   BetaTextBlockParam,
@@ -54,6 +55,11 @@ export interface ClaudeClientDeps {
   /** Tests inject a fake transport; the app uses the real one. */
   readonly fetch?: Fetch;
   readonly maxRetries?: number;
+}
+
+export interface StreamedText {
+  readonly text: string;
+  readonly content: readonly BetaContentBlock[];
 }
 
 /** Where the decrypted key comes from: KeyStore in the app. */
@@ -125,12 +131,15 @@ export class ClaudeClient {
     );
   }
 
-  /** A streamed text reply: onText gets each delta as it arrives. */
+  /**
+   * A streamed text reply: onText gets each delta as it arrives. content is the reply's raw
+   * blocks (thinking included), for messages.content_json to replay unchanged.
+   */
   streamText(
     meta: CallMeta,
     input: CallInput,
     onText: (delta: string) => void,
-  ): Promise<ClaudeResult<{ readonly text: string }>> {
+  ): Promise<ClaudeResult<StreamedText>> {
     const body = this.body(meta.agent, input, true, undefined);
     return this.run(
       meta,
@@ -141,7 +150,7 @@ export class ClaudeClient {
         });
         return { message: stream.finalMessage(), partial: () => stream.currentMessage };
       },
-      (message) => ({ ok: true, value: { text: textOf(message) } }),
+      (message) => ({ ok: true, value: { text: textOf(message), content: message.content } }),
     );
   }
 

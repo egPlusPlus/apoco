@@ -1,0 +1,604 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import type {
+  ClaudeClientDeps,
+  ClaudeResult,
+  StreamedText,
+} from '../../src/main/claude/claudeClient.js';
+import { ClientHolder } from '../../src/main/claude/clientHolder.js';
+import { offlineFetch } from '../../src/main/claude/selectTransport.js';
+import { migrate, openDb, type Db } from '../../src/main/db/db.js';
+import type { EventSink } from '../../src/main/ipcEvents.js';
+import { ApiKey } from '../../src/main/key/apiKey.js';
+import { createAskSession } from '../../src/main/sessions/sessionStore.js';
+import { TurnRunner, type TutorClient } from '../../src/main/sessions/turns.js';
+import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
+import { QuestionTextSchema } from '../../src/shared/sessionIpc.js';
+import {
+  apiError,
+  erroring,
+  fakeTransport,
+  hanging,
+  streamed,
+  type Respond,
+} from './helpers/fakeAnthropic.js';
+
+// Written from the chat-02 entry and architecture/index.html ("A text turn", "The composer",
+// messages and agent_runs tables, IPC turn events). A fake transport stands in for Anthropic
+// and the key is fake (AGENTS.md): nothing here reaches the network.
+
+const KEY = 'sk-ant-fake-0123456789-abcdefghij-WXYZ';
+const QUESTION = 'QUESTION-why-does-cache-aside-go-stale';
+const SENT = 'SENT-readers-see-old-values';
+const REPLY = ['REPLY-what ', 'do you ', 'think?'];
+
+let telemetry: Telemetry | undefined;
+afterEach(async () => {
+  await telemetry?.shutdown();
+  telemetry = undefined;
+});
+
+const MessageRow = z.object({
+  id: z.string(),
+  session_id: z.string(),
+  role: z.enum(['user', 'tutor']),
+  text: z.string(),
+  content_json: z.string().nullable(),
+  via: z.string(),
+  interrupted: z.number(),
+  agent_run_id: z.string().nullable(),
+});
+const RunRow = z.object({
+  id: z.string(),
+  agent: z.string(),
+  session_id: z.string().nullable(),
+  prompt_version: z.number(),
+  stop_reason: z.string().nullable(),
+  error: z.string().nullable(),
+});
+
+interface Event {
+  readonly channel: string;
+  readonly payload: Record<string, unknown>;
+}
+
+function fakeKey(): ApiKey {
+  const key = ApiKey.parse(KEY);
+  if (key === undefined) throw new Error('fixture key should parse');
+  return key;
+}
+
+function setup(
+  responses: Respond[],
+  options: {
+    key?: boolean;
+    fetch?: ClaudeClientDeps['fetch'];
+    /** Holds each key load until the test lets it finish. */
+    gate?: Promise<void>;
+  } = {},
+) {
+  const db: Db = openDb(':memory:');
+  migrate(db);
+  telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
+  const transport = fakeTransport(responses);
+  const deps: ClaudeClientDeps = {
+    db,
+    tracer: telemetry.tracer,
+    fetch: options.fetch ?? transport.fetch,
+    maxRetries: 0,
+  };
+  const logs: { msg: string; fields: unknown }[] = [];
+  let loads = 0;
+  const keys = {
+    load: async () => {
+      loads += 1;
+      await options.gate;
+      return options.key === false ? undefined : fakeKey();
+    },
+  };
+
+  const events: Event[] = [];
+  const sink: EventSink = {
+    send(channel, payload) {
+      events.push({ channel, payload: z.record(z.string(), z.unknown()).parse(payload) });
+    },
+  };
+  const holder: ClientHolder = new ClientHolder(keys, deps, () => {
+    turns.abortAll();
+  });
+  const turns: TurnRunner = new TurnRunner({
+    db,
+    tracer: telemetry.tracer,
+    client: () => holder.get(),
+    events: sink,
+    log: {
+      error: (msg, fields) => {
+        logs.push({ msg: String(msg), fields });
+      },
+    },
+  });
+  const session = createAskSession(db, QuestionTextSchema.parse(QUESTION));
+  const messages = () =>
+    z
+      .array(MessageRow)
+      .parse(db.prepare('SELECT * FROM messages ORDER BY created_at, rowid').all());
+  const runs = () => z.array(RunRow).parse(db.prepare('SELECT * FROM agent_runs').all());
+  const spans = () =>
+    z
+      .array(z.object({ name: z.string(), attributes: z.string(), status: z.string() }))
+      .parse(db.prepare('SELECT name, attributes, status FROM spans').all());
+  const of = (channel: string) => events.filter((e) => e.channel === channel);
+  return {
+    db,
+    turns,
+    holder,
+    sink,
+    events,
+    of,
+    session,
+    seen: transport.seen,
+    messages,
+    runs,
+    spans,
+    logs,
+    loads: () => loads,
+  };
+}
+
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200; i += 1) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('timed out waiting');
+}
+
+const send = (s: ReturnType<typeof setup>, text = SENT) =>
+  s.turns.send({ sessionId: s.session.id, text, via: 'typed' });
+
+describe('a turn that completes', () => {
+  it('stores your message, streams the reply in order, stores it with content_json and one agent_runs row', async () => {
+    const s = setup([streamed(['first'], { thinking: 'THINK-1' }), streamed(REPLY)]);
+    // The first turn answers the question (chat-01 stored it; it is not stored again).
+    expect(await s.turns.respond(s.session.id)).toMatchObject({ ok: true });
+    await s.turns.settled();
+    s.db.prepare('UPDATE sessions SET draft = ? WHERE id = ?').run('unsent', s.session.id);
+
+    const started = await send(s);
+    expect(started).toMatchObject({
+      ok: true,
+      message: { role: 'user', text: SENT, interrupted: false },
+    });
+    await s.turns.settled();
+
+    const turnId = started.ok ? started.turnId : '';
+    expect(s.of('turn:delta').filter((e) => e.payload['turnId'] === turnId)).toEqual(
+      REPLY.map((text, seq) => ({
+        channel: 'turn:delta',
+        payload: { sessionId: s.session.id, turnId, seq, text },
+      })),
+    );
+    const rows = s.messages();
+    expect(rows.map((m) => [m.role, m.text, m.interrupted])).toEqual([
+      ['user', QUESTION, 0],
+      ['tutor', 'first', 0],
+      ['user', SENT, 0],
+      ['tutor', REPLY.join(''), 0],
+    ]);
+    const [, first, mine, reply] = rows;
+    expect(JSON.parse(mine?.content_json ?? 'null')).toEqual([{ type: 'text', text: SENT }]);
+    expect(mine?.via).toBe('typed');
+    expect(JSON.parse(first?.content_json ?? 'null')).toEqual([
+      { type: 'thinking', thinking: 'THINK-1', signature: 'SIG-fake' },
+      { type: 'text', text: 'first', citations: null },
+    ]);
+    expect(JSON.parse(reply?.content_json ?? 'null')).toEqual([
+      { type: 'text', text: REPLY.join(''), citations: null },
+    ]);
+
+    // Exactly one agent_runs row per turn, and each reply points at its own.
+    const runs = s.runs();
+    expect(runs).toHaveLength(2);
+    expect(runs.every((r) => r.agent === 'tutor' && r.session_id === s.session.id)).toBe(true);
+    expect([first?.agent_run_id, reply?.agent_run_id].sort()).toEqual(runs.map((r) => r.id).sort());
+
+    expect(s.of('turn:done').at(-1)?.payload).toEqual({
+      sessionId: s.session.id,
+      turnId,
+      message: { id: reply?.id, role: 'tutor', text: REPLY.join(''), interrupted: false },
+    });
+    expect(s.of('turn:error')).toEqual([]);
+    expect(s.db.prepare('SELECT draft FROM sessions WHERE id = ?').get(s.session.id)).toEqual({
+      draft: '',
+    });
+  });
+
+  it('sends the tutor rules and the whole thread, earlier replies replayed unchanged', async () => {
+    const s = setup([streamed(['first'], { thinking: 'THINK-1' }), streamed(REPLY)]);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    await send(s);
+    await s.turns.settled();
+
+    const [firstReq, secondReq] = s.seen;
+    expect(firstReq?.body['messages']).toEqual([
+      { role: 'user', content: [{ type: 'text', text: QUESTION }] },
+    ]);
+    expect(secondReq?.body).toMatchObject({
+      stream: true,
+      output_config: { effort: 'medium' },
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: QUESTION }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'THINK-1', signature: 'SIG-fake' },
+            { type: 'text', text: 'first', citations: null },
+          ],
+        },
+        { role: 'user', content: [{ type: 'text', text: SENT }] },
+      ],
+    });
+    const system = String(secondReq?.body['system']);
+    expect(system).toContain('one question at a time');
+    expect(system.toLowerCase()).toContain('never give the answer');
+    expect(system.toLowerCase()).toContain('multiple-choice');
+
+    // agent_runs.prompt_version names the prompt_versions row holding exactly what was sent.
+    const versions = z
+      .array(z.object({ agent: z.string(), version: z.number(), system_text: z.string() }))
+      .parse(s.db.prepare('SELECT agent, version, system_text FROM prompt_versions').all());
+    expect(versions).toEqual([{ agent: 'tutor', version: 1, system_text: system }]);
+    expect(s.runs().map((r) => r.prompt_version)).toEqual([1, 1]);
+  });
+});
+
+describe('Stop', () => {
+  it('aborts mid-stream and keeps the partial reply marked interrupted', async () => {
+    const s = setup([hanging(['Half ', 'a thought'])]);
+    const started = await s.turns.respond(s.session.id);
+    const turnId = started.ok ? started.turnId : '';
+    await until(() => s.of('turn:delta').length === 2);
+    expect(s.turns.active(s.session.id)).toEqual({ turnId, text: 'Half a thought', deltas: 2 });
+
+    expect(s.turns.stop(s.session.id, turnId)).toBe(true);
+    await s.turns.settled();
+
+    const tutor = s.messages().filter((m) => m.role === 'tutor');
+    expect(tutor).toHaveLength(1);
+    expect(tutor[0]).toMatchObject({ text: 'Half a thought', interrupted: 1 });
+    expect(JSON.parse(tutor[0]?.content_json ?? 'null')).toEqual([
+      { type: 'text', text: 'Half a thought' },
+    ]);
+    const runs = s.runs();
+    expect(runs).toEqual([
+      expect.objectContaining({ error: 'APIUserAbortError', session_id: s.session.id }),
+    ]);
+    expect(tutor[0]?.agent_run_id).toBe(runs[0]?.id);
+    expect(s.of('turn:done').map((e) => e.payload['message'])).toEqual([
+      { id: tutor[0]?.id, role: 'tutor', text: 'Half a thought', interrupted: true },
+    ]);
+    expect(s.of('turn:error')).toEqual([]);
+    expect(s.turns.active(s.session.id)).toBeNull();
+    expect(s.turns.stop(s.session.id, turnId)).toBe(false);
+  });
+
+  it('before any text, stores an empty interrupted reply that the next request leaves out', async () => {
+    let opened = false;
+    const s = setup([
+      hanging([], () => {
+        opened = true;
+      }),
+      streamed(REPLY),
+    ]);
+    const started = await s.turns.respond(s.session.id);
+    await until(() => opened);
+    s.turns.stop(s.session.id, started.ok ? started.turnId : '');
+    await s.turns.settled();
+    expect(s.messages().at(-1)).toMatchObject({
+      role: 'tutor',
+      text: '',
+      content_json: null,
+      interrupted: 1,
+    });
+
+    await send(s);
+    await s.turns.settled();
+    expect(s.seen[1]?.body['messages']).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: QUESTION },
+          { type: 'text', text: SENT },
+        ],
+      },
+    ]);
+  });
+
+  it('removing the key aborts the streaming turn, keeps its partial, and the next call reloads the key', async () => {
+    const s = setup([hanging(['partial ']), streamed(REPLY)]);
+    await s.turns.respond(s.session.id);
+    await until(() => s.of('turn:delta').length === 1);
+    expect(s.loads()).toBe(1);
+
+    s.holder.forget();
+    await s.turns.settled();
+    expect(s.messages().at(-1)).toMatchObject({ text: 'partial ', interrupted: 1 });
+
+    await send(s);
+    await s.turns.settled();
+    expect(s.loads()).toBe(2);
+  });
+});
+
+describe('one turn at a time', () => {
+  it('refuses a second message while a reply streams, and stores nothing for it', async () => {
+    const s = setup([hanging(['…'])]);
+    const first = await s.turns.respond(s.session.id);
+    expect(await send(s)).toEqual({ ok: false, error: 'busy' });
+    expect(await s.turns.respond(s.session.id)).toEqual({ ok: false, error: 'busy' });
+    expect(s.messages().filter((m) => m.text === SENT)).toEqual([]);
+    await until(() => s.of('turn:delta').length === 1);
+    s.turns.stop(s.session.id, first.ok ? first.turnId : '');
+    await s.turns.settled();
+    expect(s.seen).toHaveLength(1);
+  });
+
+  it('refuses respond when the thread already ends with the tutor', async () => {
+    const s = setup([streamed(REPLY)]);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    expect(await s.turns.respond(s.session.id)).toEqual({ ok: false, error: 'answered' });
+    expect(s.seen).toHaveLength(1);
+  });
+
+  it('refuses an unknown or closed session, and without a key, storing nothing', async () => {
+    const s = setup([]);
+    expect(
+      await s.turns.send({ sessionId: '01J00000000000000000000000', text: 'x', via: 'typed' }),
+    ).toEqual({ ok: false, error: 'closed' });
+    s.db.prepare(`UPDATE sessions SET status = 'done'`).run();
+    expect(await send(s)).toEqual({ ok: false, error: 'closed' });
+    expect(s.messages()).toHaveLength(1);
+
+    const n = setup([], { key: false });
+    expect(await send(n)).toEqual({ ok: false, error: 'no-key' });
+    expect(await n.turns.respond(n.session.id)).toEqual({ ok: false, error: 'no-key' });
+    expect(n.messages()).toHaveLength(1);
+    expect(n.runs()).toEqual([]);
+  });
+});
+
+describe('a turn that fails', () => {
+  it.each([
+    ['401', apiError(401, 'authentication_error'), { kind: 'auth' }],
+    ['403', apiError(403, 'permission_error'), { kind: 'permission' }],
+    ['529', apiError(529, 'overloaded_error'), { kind: 'overloaded' }],
+    [
+      '429',
+      apiError(429, 'rate_limit_error', { 'retry-after': '7' }),
+      { kind: 'rate_limit', retryAfter: 7 },
+    ],
+    ['mid-stream overload', erroring('overloaded_error'), { kind: 'overloaded' }],
+  ])(
+    '%s: keeps your message, stores no reply, one agent_runs row, says why',
+    async (_name, respond, error) => {
+      const s = setup([respond]);
+      const started = await send(s);
+      await s.turns.settled();
+      expect(s.messages().map((m) => [m.role, m.text])).toEqual([
+        ['user', QUESTION],
+        ['user', SENT],
+      ]);
+      expect(s.runs()).toHaveLength(1);
+      expect(s.of('turn:error').map((e) => e.payload)).toEqual([
+        { sessionId: s.session.id, turnId: started.ok ? started.turnId : '', ...error },
+      ]);
+      expect(s.of('turn:done')).toEqual([]);
+    },
+  );
+
+  it('offline is a connection error; a retry answers the same thread without a new message', async () => {
+    const replies = [streamed(REPLY)];
+    const transport = fakeTransport(replies);
+    let offline = true;
+    const s = setup([], {
+      fetch: (input, init) => (offline ? offlineFetch(input, init) : transport.fetch(input, init)),
+    });
+    await send(s);
+    await s.turns.settled();
+    expect(s.of('turn:error').map((e) => e.payload['kind'])).toEqual(['connection']);
+
+    offline = false;
+    expect(await s.turns.respond(s.session.id)).toMatchObject({ ok: true });
+    await s.turns.settled();
+    expect(s.messages().map((m) => m.role)).toEqual(['user', 'user', 'tutor']);
+    expect(transport.seen[0]?.body['messages']).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: QUESTION },
+          { type: 'text', text: SENT },
+        ],
+      },
+    ]);
+  });
+
+  it('a reply that cannot be stored is reported as failed and logged by name only', async () => {
+    const s = setup([streamed(REPLY)]);
+    s.db.exec(`CREATE TRIGGER no_tutor BEFORE INSERT ON messages WHEN NEW.role = 'tutor'
+               BEGIN SELECT RAISE(ABORT, 'boom'); END;`);
+    await send(s);
+    await s.turns.settled();
+    expect(s.of('turn:error').map((e) => e.payload['kind'])).toEqual(['failed']);
+    expect(s.logs.map((l) => l.msg)).toEqual(['turn.failed']);
+    expect(s.turns.active(s.session.id)).toBeNull();
+  });
+});
+
+describe('privacy', () => {
+  it('spans and logs hold ids and sizes, never the question, your message or the reply', async () => {
+    const s = setup([streamed(REPLY), hanging(['REPLY-partial']), streamed(REPLY)]);
+    await send(s);
+    await s.turns.settled();
+    const second = await send(s, `${SENT}-2`);
+    await until(() => s.of('turn:delta').length === REPLY.length + 1);
+    s.turns.stop(s.session.id, second.ok ? second.turnId : '');
+    await s.turns.settled();
+    s.db.exec(`CREATE TRIGGER no_tutor BEFORE INSERT ON messages WHEN NEW.role = 'tutor'
+               BEGIN SELECT RAISE(ABORT, 'REPLY-in-error'); END;`);
+    await send(s, `${SENT}-3`);
+    await s.turns.settled();
+
+    const turnSpans = s.spans().filter((x) => x.name === 'tutor.turn');
+    expect(turnSpans).toHaveLength(3);
+    expect(turnSpans.map((x) => JSON.parse(x.attributes) as Record<string, unknown>)).toEqual([
+      expect.objectContaining({
+        'turn.outcome': 'done',
+        'turn.reply_chars': REPLY.join('').length,
+      }),
+      expect.objectContaining({ 'turn.outcome': 'interrupted' }),
+      expect.anything(),
+    ]);
+    const stored = JSON.stringify({ spans: s.spans(), logs: s.logs, runs: s.runs() });
+    for (const secret of ['QUESTION-', 'SENT-', 'REPLY-', 'THINK-', KEY]) {
+      expect(stored).not.toContain(secret);
+    }
+  });
+});
+
+describe('review findings', () => {
+  it('a whitespace-only partial is kept interrupted but never sent back as a text block', async () => {
+    const s = setup([hanging([' ', '\n']), streamed(REPLY)]);
+    const started = await s.turns.respond(s.session.id);
+    await until(() => s.of('turn:delta').length === 2);
+    s.turns.stop(s.session.id, started.ok ? started.turnId : '');
+    await s.turns.settled();
+    expect(s.messages().at(-1)).toMatchObject({
+      role: 'tutor',
+      text: ' \n',
+      content_json: null,
+      interrupted: 1,
+    });
+
+    // The fake transport refuses whitespace-only text blocks as the API does.
+    await send(s);
+    await s.turns.settled();
+    expect(s.of('turn:error')).toEqual([]);
+    expect(s.messages().at(-1)).toMatchObject({ role: 'tutor', text: REPLY.join('') });
+  });
+
+  it('a stop for another session, or an unknown turn, is refused and the reply goes on', async () => {
+    const s = setup([hanging(['…'])]);
+    const other = createAskSession(s.db, QuestionTextSchema.parse('other'));
+    const started = await s.turns.respond(s.session.id);
+    const turnId = started.ok ? started.turnId : '';
+    await until(() => s.of('turn:delta').length === 1);
+    expect(s.turns.stop(other.id, turnId)).toBe(false);
+    expect(s.turns.stop(s.session.id, '01J00000000000000000000000')).toBe(false);
+    expect(s.turns.active(s.session.id)?.turnId).toBe(turnId);
+    expect(s.turns.stop(s.session.id, turnId)).toBe(true);
+    await s.turns.settled();
+  });
+
+  it('removing the key while it loads: the send gets no-key and nothing is stored or sent', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const s = setup([streamed(REPLY)], { gate });
+    const pending = send(s);
+    s.holder.forget();
+    open();
+    expect(await pending).toEqual({ ok: false, error: 'no-key' });
+    expect(s.messages()).toHaveLength(1);
+    expect(s.seen).toEqual([]);
+  });
+});
+
+describe('Stop racing the end of the reply', () => {
+  function deferredClient() {
+    let finish: (result: ClaudeResult<StreamedText>) => void = () => undefined;
+    let deltas: ((text: string) => void) | undefined;
+    const client: TutorClient = {
+      streamText: (_meta, _input, onText) => {
+        deltas = onText;
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    };
+    return {
+      client,
+      delta: (text: string) => deltas?.(text),
+      finish: (result: ClaudeResult<StreamedText>) => {
+        finish(result);
+      },
+    };
+  }
+
+  function runner(client: TutorClient) {
+    const db: Db = openDb(':memory:');
+    migrate(db);
+    telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
+    const events: Event[] = [];
+    const turns = new TurnRunner({
+      db,
+      tracer: telemetry.tracer,
+      client: () => Promise.resolve(client),
+      events: {
+        send: (channel, payload) => {
+          events.push({ channel, payload: z.record(z.string(), z.unknown()).parse(payload) });
+        },
+      },
+      log: { error: () => undefined },
+    });
+    const session = createAskSession(db, QuestionTextSchema.parse(QUESTION));
+    const runId = (): string => {
+      db.prepare(
+        `INSERT INTO agent_runs (id, agent, model, effort, session_id, prompt_version,
+           input_tokens, output_tokens, cache_read, cache_write, stop_reason, error, latency_ms,
+           created_at)
+         VALUES ('01J000000000000000000000RN', 'tutor', 'claude-opus-5-5', 'medium', NULL, 1,
+           0, 0, 0, 0, 'end_turn', NULL, 0, 0)`,
+      ).run();
+      return '01J000000000000000000000RN';
+    };
+    const last = () =>
+      MessageRow.pick({ text: true, interrupted: true }).parse(
+        db.prepare(`SELECT text, interrupted FROM messages ORDER BY rowid DESC LIMIT 1`).get(),
+      );
+    return { turns, session, events, runId, last };
+  }
+
+  const complete = (runId: string): ClaudeResult<StreamedText> => ({
+    ok: true,
+    runId,
+    value: { text: 'all of it', content: [{ type: 'text', text: 'all of it', citations: null }] },
+  });
+
+  it('a stop accepted after the last delta marks the full reply interrupted', async () => {
+    const fake = deferredClient();
+    const r = runner(fake.client);
+    const started = await r.turns.respond(r.session.id);
+    const turnId = started.ok ? started.turnId : '';
+    fake.delta('all of it');
+    fake.finish(complete(r.runId()));
+    // The call has returned but its continuation hasn't run: the stop is still accepted.
+    expect(r.turns.stop(r.session.id, turnId)).toBe(true);
+    await r.turns.settled();
+    expect(r.last()).toEqual({ text: 'all of it', interrupted: 1 });
+    expect(r.events.at(-1)?.payload['message']).toMatchObject({ interrupted: true });
+  });
+
+  it('once the reply is stored, stop answers false and the reply is complete', async () => {
+    const fake = deferredClient();
+    const r = runner(fake.client);
+    const started = await r.turns.respond(r.session.id);
+    const turnId = started.ok ? started.turnId : '';
+    fake.finish(complete(r.runId()));
+    await r.turns.settled();
+    expect(r.turns.stop(r.session.id, turnId)).toBe(false);
+    expect(r.last()).toEqual({ text: 'all of it', interrupted: 0 });
+  });
+});

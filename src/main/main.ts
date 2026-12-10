@@ -1,9 +1,21 @@
-import { app, BrowserWindow, net, protocol, safeStorage, session, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  net,
+  protocol,
+  safeStorage,
+  session,
+  shell,
+  webContents,
+} from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
 import { boot, earlyDataDir, openLog, type Core } from './boot.js';
+import { ClientHolder } from './claude/clientHolder.js';
+import { selectClaudeTransport } from './claude/selectTransport.js';
 import { checkHealth } from './health.js';
+import { appWindowsSink } from './ipcEvents.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
@@ -13,6 +25,7 @@ import { selectVerifier } from './key/selectVerifier.js';
 import { pickNotesFolder } from './notes/folderDialog.js';
 import { NotesLibrary } from './notes/notesLibrary.js';
 import { dataDir } from './paths.js';
+import { TurnRunner } from './sessions/turns.js';
 import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
 import { inSpan } from './telemetry/tracing.js';
 import { pickModelFile } from './voice/modelDialog.js';
@@ -46,6 +59,7 @@ let core: Core | undefined;
 let registered: Registered | undefined;
 /** The notes folder's watcher; stopped on quit. */
 let notes: NotesLibrary | undefined;
+let turns: TurnRunner | undefined;
 const log = openLog();
 
 function rendererRoot(): string {
@@ -113,9 +127,26 @@ function wireIpc(c: Core): void {
     encryptor: safeStorageEncryptor(safeStorage, process.platform),
     verifier: selectVerifier(c.env, app),
     tracer: c.telemetry.tracer,
-    // main doesn't create a ClaudeClient (src/main/claude) yet. When it holds one, abort its
-    // in-flight requests and drop it here, so the removed key leaves memory too.
-    forgetKey: () => undefined,
+    // Removing the key aborts in-flight Claude requests and drops the client holding it.
+    forgetKey: () => {
+      claude.forget();
+    },
+  });
+  const transport = selectClaudeTransport(c.env, app);
+  const claude: ClientHolder = new ClientHolder(
+    keys,
+    { db: c.db, tracer: c.telemetry.tracer, ...transport },
+    () => {
+      turns?.abortAll();
+    },
+  );
+  turns = new TurnRunner({
+    db: c.db,
+    tracer: c.telemetry.tracer,
+    client: () => claude.get(),
+    // A turn outlives the window that started it: its events go to every app window open now.
+    events: appWindowsSink(() => webContents.getAllWebContents()),
+    log,
   });
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
   notes = new NotesLibrary({
@@ -127,8 +158,19 @@ function wireIpc(c: Core): void {
   registered = wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
-    keys,
+    keys: {
+      status: () => keys.status(),
+      // A new key: the next Claude call makes a client with it.
+      save: async (text) => {
+        const result = await keys.save(text);
+        if (result.ok) claude.reset();
+        return result;
+      },
+      test: () => keys.test(),
+      remove: () => keys.remove(),
+    },
     sessions: { db: c.db, tracer: c.telemetry.tracer },
+    turns,
     voice: { models: voiceModels, pickFile: pickModelFile },
     notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
   });
@@ -210,7 +252,41 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('will-quit', () => {
+/** How long quitting waits for streaming turns to store their partial replies. */
+const QUIT_SETTLE_MS = 2_000;
+let closing: Promise<void> | undefined;
+
+/**
+ * Stops streaming turns, waits (briefly) for each to store its partial reply, agent_runs row
+ * and span, then flushes telemetry and closes the database. Never rejects.
+ */
+async function closeDown(): Promise<void> {
+  // Stop watching first: a pass that is still hashing then drops its result instead of
+  // writing to a database that is about to close.
   notes?.close();
-  void core?.close();
+  const running = turns;
+  if (running !== undefined) {
+    running.abortAll();
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, QUIT_SETTLE_MS);
+    });
+    await Promise.race([running.settled(), timeout]).catch(() => undefined);
+    clearTimeout(timer);
+  }
+  await core?.close().catch((error: unknown) => {
+    log.error('app.close_failed', { error });
+  });
+}
+
+// will-quit comes after every window has closed, so the windows' last draft saves (sendSync on
+// pagehide) are in. The quit is held until closeDown() is done, then the app exits: app.quit()
+// again from here doesn't reliably finish. A launch that never booted (a second instance on
+// this data folder, a failed start) has nothing to close and quits at once.
+app.on('will-quit', (event) => {
+  if (closing !== undefined || core === undefined) return;
+  event.preventDefault();
+  closing = closeDown().finally(() => {
+    app.exit(0);
+  });
 });

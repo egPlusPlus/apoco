@@ -78,10 +78,10 @@
     "behavior": "Sending a message streams the tutor's reply into the thread; messages are saved with content_json; Stop aborts and keeps the partial reply marked interrupted",
     "depends_on": ["chat-01", "claude-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null,
+    "status": "merged",
+    "branch": "feat/chat-02",
+    "verify": "npm run build && APOCO_ENV=ci npx playwright test tests/e2e/chat.spec.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/12",
     "reference": "prototype/Main.dc.html (session screen)"
   },
   {
@@ -110,10 +110,10 @@
     "behavior": "Choosing a notes folder records each file as a source with its SHA-256 and watches the folder read-only; a file is re-queued for extraction only when its hash changes",
     "depends_on": ["db-01", "ui-01"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/notes-01",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/13",
     "reference": "prototype/Main.dc.html (notes screen)"
   },
   {

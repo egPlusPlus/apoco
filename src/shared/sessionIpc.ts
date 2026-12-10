@@ -109,3 +109,160 @@ export interface SessionBridge {
   getSession(sessionId: string): Promise<SessionView | null>;
   openQuestions(): Promise<OpenQuestion[]>;
 }
+
+// ---- Turns (chat-02): sending a message and streaming the tutor's reply ----
+
+/**
+ * Turn channels (architecture "IPC"). The window asks with these; main answers each turn with
+ * turnEvents sent to the asking window only. Apart from sessionChannels so chat-01's stay as
+ * they are.
+ */
+export const turnChannels = {
+  send: 'session:send',
+  /** The tutor answers the thread as it stands: a session's first turn, or a retry. */
+  respond: 'session:respond',
+  stop: 'session:stop',
+  thread: 'query:thread',
+} as const;
+
+/** main → window events for a turn. Payloads are parsed before sending and on arrival. */
+export const turnEvents = {
+  delta: 'turn:delta',
+  done: 'turn:done',
+  error: 'turn:error',
+} as const;
+
+export const MESSAGE_ROLES = ['user', 'tutor'] as const;
+export const VIA = ['typed', 'voice'] as const;
+
+/** A message you send: trimmed, never blank, at most MAX_TURN_TEXT characters. */
+export const TurnTextSchema = z.string().trim().min(1).max(MAX_TURN_TEXT);
+
+export const SessionSendRequestSchema = z.strictObject({
+  sessionId: UlidSchema,
+  text: TurnTextSchema,
+  via: z.enum(VIA),
+});
+export type SessionSendRequest = z.input<typeof SessionSendRequestSchema>;
+
+export const SessionRespondRequestSchema = z.strictObject({ sessionId: UlidSchema });
+export type SessionRespondRequest = z.infer<typeof SessionRespondRequestSchema>;
+
+/** Both ids: a stop for a turn that isn't this session's is refused. */
+export const SessionStopRequestSchema = z.strictObject({
+  sessionId: UlidSchema,
+  turnId: UlidSchema,
+});
+export type SessionStopRequest = z.infer<typeof SessionStopRequestSchema>;
+
+/**
+ * stopped is false when the turn had already finished (its reply is being stored), never
+ * existed, or isn't this session's. When true, the stored reply is marked interrupted.
+ */
+export const SessionStopResultSchema = z.strictObject({ stopped: z.boolean() });
+export type SessionStopResult = z.infer<typeof SessionStopResultSchema>;
+
+/** One message as the thread shows it. interrupted: Stop was pressed while it streamed. */
+export const MessageViewSchema = z.strictObject({
+  id: UlidSchema,
+  role: z.enum(MESSAGE_ROLES),
+  text: z.string(),
+  interrupted: z.boolean(),
+});
+export type MessageView = z.infer<typeof MessageViewSchema>;
+
+/**
+ * Why a turn did not start. In every case nothing was stored and no request was made.
+ * - no-key: there is no usable API key.
+ * - busy: a turn is already streaming in this session; one at a time.
+ * - closed: the session is unknown or no longer open.
+ * - answered: (respond only) the thread already ends with the tutor's reply.
+ */
+export const TurnStartErrorSchema = z.enum(['no-key', 'busy', 'closed', 'answered']);
+export type TurnStartError = z.infer<typeof TurnStartErrorSchema>;
+
+export const SessionSendResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), turnId: UlidSchema, message: MessageViewSchema }),
+  z.strictObject({ ok: z.literal(false), error: TurnStartErrorSchema }),
+]);
+export type SessionSendResult = z.infer<typeof SessionSendResultSchema>;
+
+export const SessionRespondResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), turnId: UlidSchema }),
+  z.strictObject({ ok: z.literal(false), error: TurnStartErrorSchema }),
+]);
+export type SessionRespondResult = z.infer<typeof SessionRespondResultSchema>;
+
+/** The turn streaming in a session now, with its text so far, so a reopened screen catches up. */
+export const ActiveTurnSchema = z.strictObject({
+  turnId: UlidSchema,
+  text: z.string(),
+  /** How many deltas text holds: the next delta to apply has seq = deltas. */
+  deltas: z.number().int().nonnegative(),
+});
+export type ActiveTurn = z.infer<typeof ActiveTurnSchema>;
+
+/** query:thread's answer: the session's messages, oldest first, and its streaming turn. */
+export const SessionThreadSchema = z.strictObject({
+  messages: z.array(MessageViewSchema),
+  turn: ActiveTurnSchema.nullable(),
+});
+export type SessionThread = z.infer<typeof SessionThreadSchema>;
+export const SessionThreadResultSchema = SessionThreadSchema.nullable();
+
+/**
+ * Why a turn ended without a reply (architecture "When a call fails"). The message you sent
+ * stays in the thread. retryAfter (seconds) comes with rate_limit when Anthropic gave one.
+ */
+export const TURN_ERROR_KINDS = [
+  'auth',
+  'permission',
+  'rate_limit',
+  'overloaded',
+  'connection',
+  'refusal',
+  'too_long',
+  'failed',
+] as const;
+export type TurnErrorKind = (typeof TURN_ERROR_KINDS)[number];
+
+export const TurnDeltaSchema = z.strictObject({
+  sessionId: UlidSchema,
+  turnId: UlidSchema,
+  /** 0 for the turn's first delta, then 1, 2, …: a window that caught up skips what it has. */
+  seq: z.number().int().nonnegative(),
+  text: z.string(),
+});
+export const TurnDoneSchema = z.strictObject({
+  sessionId: UlidSchema,
+  turnId: UlidSchema,
+  message: MessageViewSchema,
+});
+export const TurnErrorSchema = z.strictObject({
+  sessionId: UlidSchema,
+  turnId: UlidSchema,
+  kind: z.enum(TURN_ERROR_KINDS),
+  retryAfter: z.number().int().nonnegative().optional(),
+});
+export type TurnDelta = z.infer<typeof TurnDeltaSchema>;
+export type TurnDone = z.infer<typeof TurnDoneSchema>;
+export type TurnError = z.infer<typeof TurnErrorSchema>;
+
+/** A turn event as the preload hands it over; the window parses it with this. */
+export const TurnEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('delta'), payload: TurnDeltaSchema }),
+  z.strictObject({ type: z.literal('done'), payload: TurnDoneSchema }),
+  z.strictObject({ type: z.literal('error'), payload: TurnErrorSchema }),
+]);
+export type TurnEvent = z.infer<typeof TurnEventSchema>;
+export type TurnEventType = TurnEvent['type'];
+
+/** The turn half of window.apoco. */
+export interface TurnBridge {
+  sendMessage(request: SessionSendRequest): Promise<SessionSendResult>;
+  respond(request: SessionRespondRequest): Promise<SessionRespondResult>;
+  stopTurn(request: SessionStopRequest): Promise<SessionStopResult>;
+  getThread(sessionId: string): Promise<SessionThread | null>;
+  /** Calls listener with each turn event main sends this window, unparsed; returns unsubscribe. */
+  onTurnEvent(listener: (event: { type: TurnEventType; payload: unknown }) => void): () => void;
+}

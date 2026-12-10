@@ -36,6 +36,8 @@ async function launch(dataDir: string): Promise<{ app: ElectronApplication; win:
       APOCO_DATA_DIR: dataDir,
       APOCO_ENV: 'ci',
       APOCO_TEST_KEY_VERIFIER: 'accept',
+      // Asking starts the tutor's first reply (chat-02): a scripted one, never Anthropic.
+      APOCO_TEST_CLAUDE: 'fake',
     },
   });
   opened.push(app);

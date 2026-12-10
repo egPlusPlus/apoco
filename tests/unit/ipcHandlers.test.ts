@@ -8,7 +8,7 @@ import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { channels, contract, type KeyStatus } from '../../src/shared/ipc.js';
 import { notesChannels } from '../../src/shared/notesIpc.js';
-import { sessionChannels } from '../../src/shared/sessionIpc.js';
+import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
 // payload the channel expects. Nothing behind the guard runs when it refuses.
@@ -52,6 +52,14 @@ function notes(): IpcDeps['notes'] {
   };
 }
 
+/** Turn deps that start nothing; the turn channels' behavior is turnIpc.test.ts's. */
+function turns(): IpcDeps['turns'] {
+  const never = () => {
+    throw new Error('no turn should start here');
+  };
+  return { send: never, respond: never, stop: never, active: () => null };
+}
+
 const OK: KeyStatus = { state: 'ok', last4: 'WXYZ' };
 
 function setup() {
@@ -92,6 +100,7 @@ function setup() {
     sessions: sessions(),
     voice: voice(),
     notes: notes(),
+    turns: turns(),
   });
   const invoke = async (channel: string, url: string | undefined, ...args: unknown[]) => {
     await Promise.resolve();
@@ -121,10 +130,16 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key channel, every session channel and every notes channel', () => {
+  it('the contract is every key, session, turn and notes channel', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
-      [...ALL, ...Object.values(sessionChannels), ...Object.values(notesChannels)].sort(),
+      [
+        ...ALL,
+        ...Object.values(sessionChannels),
+        ...Object.values(turnChannels),
+        ...Object.values(notesChannels),
+      ].sort(),
     );
+    expect(contract.events).toEqual(Object.values(turnEvents));
     expect(SYNC).toEqual([sessionChannels.draftNow]);
   });
 
@@ -191,6 +206,7 @@ describe('registerIpc', () => {
         sessions: sessions(),
         voice: voice(),
         notes: notes(),
+        turns: turns(),
       },
     );
     const status = listeners.get(channels.keyStatus);

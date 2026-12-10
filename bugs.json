@@ -89,5 +89,31 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-008",
+    "title": "A turn abandoned at quit after the 2 s wait leaves no trace",
+    "expected": "A log line (turn id only) records that a turn was abandoned at quit",
+    "saw": "With a transport that ignores abort, quit waits 2 s and exits; no reply, agent_runs row, span or log line",
+    "repro": "Fake fetch that never resolves and ignores abort; app.close() mid-stream; check main.log",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-009",
+    "title": "A second quit during the 2 s quit wait may skip waiting for the turn to store",
+    "expected": "Repeated quit requests during the wait don't cut it short",
+    "saw": "Unproven: on a repeat will-quit the handler returns without preventDefault once closing is set",
+    "repro": "app.quit() twice 100 ms apart mid-stream; check the interrupted reply and agent_runs row",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
