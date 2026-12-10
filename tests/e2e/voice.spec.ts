@@ -91,6 +91,34 @@ test('Settings accepts a ggml model and a Piper voice with its json, and keeps t
   await expect(again.win.getByTestId('voice-status')).toHaveText('Voice mode is ready.');
 });
 
+test('a stored model overwritten between runs turns voice off with a note in Settings', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { put } = models();
+  const bin = put('ggml-tiny.en.bin', fakeWhisper());
+  const onnx = put('en_US-test-medium.onnx', fakeOnnx());
+  put('en_US-test-medium.onnx.json', fakePiperConfig(22050));
+
+  const { app, win } = await launch(dataDir);
+  await nextPick(app, bin);
+  await win.getByRole('button', { name: 'Choose Whisper model…' }).click();
+  await expect(win.getByTestId('voice-whisper-model')).toHaveText('ggml-tiny.en.bin');
+  await nextPick(app, onnx);
+  await win.getByRole('button', { name: 'Choose Piper voice…' }).click();
+  await expect(win.getByTestId('voice-status')).toHaveText('Voice mode is ready.');
+  await app.close();
+  opened.splice(0);
+
+  writeFileSync(bin, 'junk where the model was');
+  const again = await launch(dataDir);
+  await expect(again.win.getByTestId('voice-whisper-note')).toHaveText(
+    ' · this file changed since you added it, so voice is off. Choose it again.',
+  );
+  await expect(again.win.getByTestId('voice-piper-note')).toHaveCount(0);
+  await expect(again.win.getByTestId('voice-status')).toHaveText(
+    'Voice mode turns on once both models are added and pass their checks.',
+  );
+});
+
 test('Settings refuses a ggml-named file without the GGML bytes, and a voice without its json', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   const { put } = models();

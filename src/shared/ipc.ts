@@ -47,11 +47,15 @@ export type VoiceKind = z.infer<typeof VoiceKindSchema>;
 
 /**
  * A chosen model as the window sees it: the file's name, never its folder (paths hold the
- * user's name). 'missing' means the file, or a Piper voice's .onnx.json, is gone since it was added.
+ * user's name). Each run re-checks a stored model once, in the background:
+ * - checking: that check (header, then a full hash) hasn't finished yet
+ * - ok: it passed and the hash matches the one stored when it was added
+ * - missing: the file, or a Piper voice's .onnx.json, is gone
+ * - changed: it's there but no longer passes, or its bytes or sample rate differ
  */
 export const VoiceModelSchema = z.strictObject({
   name: z.string().min(1),
-  state: z.enum(['ok', 'missing']),
+  state: z.enum(['checking', 'ok', 'missing', 'changed']),
 });
 export type VoiceModel = z.infer<typeof VoiceModelSchema>;
 
@@ -79,7 +83,7 @@ export const VoiceModelErrorSchema = z.enum([
   'truncated', // shorter than the format's header
   'wrong-format', // the first bytes are not GGML (Whisper) or ONNX (Piper)
   'config-missing', // a Piper voice without its .onnx.json beside it
-  'config-invalid', // the .onnx.json does not parse, or lacks what Piper needs
+  'config-invalid', // the .onnx.json is not a regular file, does not parse, or lacks what Piper needs
   'read-failed', // the file could not be read (permissions, I/O)
   'storage-failed', // checks passed but saving the choice failed
 ]);

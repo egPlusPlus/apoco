@@ -162,11 +162,16 @@ describe('checkPiper', () => {
     expect(await checkPiper(voice(null))).toEqual({ ok: false, error: 'config-missing' });
   });
 
-  it('refuses a .onnx.json that is a folder', async () => {
+  it('refuses a .onnx.json that is a folder or a pipe as not a config file', async () => {
     const dir = tmp();
     const path = file(dir, 'v.onnx', fakeOnnx());
     mkdirSync(join(dir, 'v.onnx.json'));
-    expect(await checkPiper(path)).toEqual({ ok: false, error: 'config-missing' });
+    expect(await checkPiper(path)).toEqual({ ok: false, error: 'config-invalid' });
+
+    const piped = file(dir, 'p.onnx', fakeOnnx());
+    execFileSync('mkfifo', [join(dir, 'p.onnx.json')]);
+    // A pipe in the json's place must not hang the open, and is not a missing config.
+    expect(await checkPiper(piped)).toEqual({ ok: false, error: 'config-invalid' });
   });
 
   it.each([
@@ -183,6 +188,18 @@ describe('checkPiper', () => {
     ['an array', '[]'],
   ])('refuses a malformed .onnx.json: %s', async (_label, config) => {
     expect(await checkPiper(voice(config))).toEqual({ ok: false, error: 'config-invalid' });
+  });
+
+  it('refuses a valid config padded past 1 MiB', async () => {
+    const padded = fakePiperConfig() + ' '.repeat(1024 * 1024);
+    expect(JSON.parse(padded)).toBeTruthy();
+    expect(await checkPiper(voice(padded))).toEqual({ ok: false, error: 'config-invalid' });
+  });
+
+  it('accepts a valid config padded to just under 1 MiB', async () => {
+    const config = fakePiperConfig();
+    const padded = config + ' '.repeat(1024 * 1024 - config.length);
+    expect((await checkPiper(voice(padded))).ok).toBe(true);
   });
 
   it('refuses an oversized .onnx.json without parsing it', async () => {

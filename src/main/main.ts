@@ -118,10 +118,10 @@ function registerIpc(c: Core): void {
     return KeySetResultSchema.parse(result);
   });
 
-  registerVoiceIpc(ipcMain, {
-    models: new VoiceModels({ db: c.db, tracer: c.telemetry.tracer }),
-    pickFile: pickModelFile,
-  });
+  const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
+  registerVoiceIpc(ipcMain, { models: voiceModels, pickFile: pickModelFile });
+  // Re-check stored models in the background; status() says 'checking' until it's done.
+  void voiceModels.verify();
 }
 
 function createWindow(): void {

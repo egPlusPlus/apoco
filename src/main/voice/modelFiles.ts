@@ -163,8 +163,9 @@ async function readPiperSampleRate(configPath: string): Promise<number> {
   try {
     config = await openRegular(configPath);
   } catch (error: unknown) {
-    if (error instanceof Refused && error.reason !== 'read-failed')
-      throw new Refused('config-missing');
+    if (error instanceof Refused && error.reason === 'missing') throw new Refused('config-missing');
+    if (error instanceof Refused && error.reason === 'not-a-file')
+      throw new Refused('config-invalid');
     throw error;
   }
   try {

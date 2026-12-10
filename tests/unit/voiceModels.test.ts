@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
+import { sha256Of, type Hasher } from '../../src/main/voice/modelFiles.js';
 import { VoiceModels } from '../../src/main/voice/voiceModels.js';
 import { voiceReady } from '../../src/shared/ipc.js';
 import { fakeOnnx, fakePiperConfig, fakeWhisper } from '../support/voiceFakes.js';
@@ -27,11 +28,19 @@ afterEach(async () => {
   telemetry = undefined;
 });
 
-function setup(db: Db = openDb(':memory:')) {
+function setup(
+  db: Db = openDb(':memory:'),
+  dir = mkdtempSync(join(tmpdir(), 'apoco-voice-store-')),
+  hash?: Hasher,
+) {
   migrate(db);
   telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
-  const dir = mkdtempSync(join(tmpdir(), 'apoco-voice-store-'));
-  const models = new VoiceModels({ db, tracer: telemetry.tracer, now: () => 1_700_000_000_000 });
+  const models = new VoiceModels({
+    db,
+    tracer: telemetry.tracer,
+    now: () => 1_700_000_000_000,
+    ...(hash === undefined ? {} : { hash }),
+  });
   const rows = () =>
     z.array(Row).parse(db.prepare('SELECT * FROM voice_models ORDER BY kind').all());
   const spans = () =>
@@ -127,17 +136,152 @@ describe('VoiceModels', () => {
     expect(voiceReady(models.status())).toBe(false);
   });
 
-  it('survives a restart: the choice is in tutor.db', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'apoco-voice-db-'));
-    const file = join(dir, 'tutor.db');
+  /** A first run that stores a whisper model and a piper voice, then closes. */
+  async function firstRun() {
+    const dbDir = mkdtempSync(join(tmpdir(), 'apoco-voice-db-'));
+    const file = join(dbDir, 'tutor.db');
     const first = setup(openDb(file));
-    await first.models.add('whisper', first.put('ggml-a.bin', fakeWhisper()));
+    const bin = first.put('ggml-a.bin', fakeWhisper());
+    const onnx = first.put('v.onnx', fakeOnnx());
+    const json = first.put('v.onnx.json', fakePiperConfig(22050));
+    await first.models.add('whisper', bin);
+    await first.models.add('piper', onnx);
+    expect(voiceReady(first.models.status())).toBe(true);
     await telemetry?.shutdown();
     telemetry = undefined;
     first.db.close();
+    const next = (hash?: Hasher) => setup(openDb(file), first.dir, hash);
+    return { bin, onnx, json, next };
+  }
 
-    const again = setup(openDb(file));
-    expect(again.models.status().whisper).toEqual({ name: 'ggml-a.bin', state: 'ok' });
+  it('survives a restart: the choice is in tutor.db, and passes its checks again', async () => {
+    const { next } = await firstRun();
+    const again = next();
+    await again.models.verify();
+    expect(again.models.status()).toEqual({
+      whisper: { name: 'ggml-a.bin', state: 'ok' },
+      piper: { name: 'v.onnx', state: 'ok' },
+    });
+    expect(voiceReady(again.models.status())).toBe(true);
+  });
+
+  it('says checking, without waiting, until the launch check of a stored model finishes', async () => {
+    const { next } = await firstRun();
+    const opened: (() => void)[] = [];
+    const gate = new Promise<undefined>((resolve) => {
+      opened.push(() => {
+        resolve(undefined);
+      });
+    });
+    const again = next(async (h) => {
+      await gate;
+      return sha256Of(h);
+    });
+    const verified = again.models.verify();
+    // status() answers at once, while the hash is still running.
+    expect(again.models.status()).toEqual({
+      whisper: { name: 'ggml-a.bin', state: 'checking' },
+      piper: { name: 'v.onnx', state: 'checking' },
+    });
+    expect(voiceReady(again.models.status())).toBe(false);
+    for (const open of opened) open();
+    await verified;
+    expect(voiceReady(again.models.status())).toBe(true);
+  });
+
+  it('turns voice off when a stored model was overwritten with junk', async () => {
+    const { bin, next } = await firstRun();
+    writeFileSync(bin, 'junk, not a model');
+    const again = next();
+    await again.models.verify();
+    expect(again.models.status().whisper).toEqual({ name: 'ggml-a.bin', state: 'changed' });
+    expect(voiceReady(again.models.status())).toBe(false);
+  });
+
+  it('turns voice off when a stored model still looks valid but its hash changed', async () => {
+    const { bin, onnx, next } = await firstRun();
+    writeFileSync(bin, fakeWhisper(Buffer.from('other tensors')));
+    writeFileSync(onnx, Buffer.concat([fakeOnnx(), Buffer.from('more')]));
+    const again = next();
+    await again.models.verify();
+    expect(again.models.status()).toEqual({
+      whisper: { name: 'ggml-a.bin', state: 'changed' },
+      piper: { name: 'v.onnx', state: 'changed' },
+    });
+  });
+
+  it('turns voice off when a voice json changed its sample rate or broke', async () => {
+    const { json, next } = await firstRun();
+    writeFileSync(json, fakePiperConfig(16000));
+    const a = next();
+    await a.models.verify();
+    expect(a.models.status().piper).toEqual({ name: 'v.onnx', state: 'changed' });
+    await telemetry?.shutdown();
+    telemetry = undefined;
+
+    writeFileSync(json, '{ broken');
+    const b = next();
+    await b.models.verify();
+    expect(b.models.status().piper).toEqual({ name: 'v.onnx', state: 'changed' });
+  });
+
+  it('says missing at launch when a stored file is gone', async () => {
+    const { bin, json, next } = await firstRun();
+    rmSync(bin);
+    rmSync(json);
+    const again = next();
+    await again.models.verify();
+    expect(again.models.status()).toEqual({
+      whisper: { name: 'ggml-a.bin', state: 'missing' },
+      piper: { name: 'v.onnx', state: 'missing' },
+    });
+  });
+
+  it('hashes each stored model once per run, and not again after add()', async () => {
+    const { next } = await firstRun();
+    let hashes = 0;
+    const again = next((h) => {
+      hashes += 1;
+      return sha256Of(h);
+    });
+    await again.models.verify();
+    again.models.status();
+    await again.models.verify();
+    again.models.status();
+    expect(hashes).toBe(2);
+
+    await again.models.add('whisper', again.put('ggml-b.bin', fakeWhisper(Buffer.from('b'))));
+    expect(hashes).toBe(3);
+    await again.models.verify();
+    expect(again.models.status().whisper).toEqual({ name: 'ggml-b.bin', state: 'ok' });
+    expect(hashes).toBe(3);
+  });
+
+  it('starts the launch check from status() if nothing started it', async () => {
+    const { next } = await firstRun();
+    const again = next();
+    expect(again.models.status().whisper?.state).toBe('checking');
+    await again.models.verify();
+    expect(again.models.status().whisper?.state).toBe('ok');
+  });
+
+  it('records a voice.model.verify span per stored model, with kind and outcome only', async () => {
+    const { bin, next } = await firstRun();
+    writeFileSync(bin, 'junk');
+    const again = next();
+    await again.models.verify();
+    const verifies = again
+      .spans()
+      .filter((s) => s.name === 'voice.model.verify')
+      .map((s) => z.record(z.string(), z.unknown()).parse(JSON.parse(s.attributes)));
+    expect(verifies).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ 'voice.kind': 'whisper', 'voice.outcome': 'changed' }),
+        expect.objectContaining({ 'voice.kind': 'piper', 'voice.outcome': 'ok' }),
+      ]),
+    );
+    expect(verifies).toHaveLength(2);
+    for (const v of verifies) expect(JSON.stringify(v)).not.toContain(again.dir);
   });
 
   it('reports storage-failed and keeps the earlier row when the write fails', async () => {
