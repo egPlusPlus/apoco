@@ -5,6 +5,7 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -139,7 +140,7 @@ export class KeyStore {
    * 0600 temp file first; then, in one transaction, last4 is recorded and the temp file is
    * renamed over the key. If the row fails the rename never happens; if the rename fails the
    * row rolls back; if the commit itself fails after the rename, the earlier file is put back
-   * from a hard-link backup (a rename, so it needs no free space).
+   * from a backup taken just before.
    */
   private commit(cipher: Buffer, last4: string): void {
     const secrets = join(this.deps.dir, 'secrets');
@@ -147,14 +148,12 @@ export class KeyStore {
     /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */
     mkdirSync(secrets, { recursive: true, mode: 0o700 });
     chmodSync(secrets, 0o700);
-    const temp = writePrivate(secrets, cipher);
+    removeLeftovers(secrets);
+    const temp = writePrivate(secrets, cipher, 'tmp');
     let backup: string | undefined;
     const done = { rename: false };
     try {
-      if (existsSync(target)) {
-        backup = tempName(secrets, 'bak');
-        linkSync(target, backup);
-      }
+      if (existsSync(target)) backup = backUp(secrets, target);
       this.deps.db.transaction(() => {
         this.deps.db
           .prepare(
@@ -185,8 +184,39 @@ export class KeyStore {
   }
 }
 
-function tempName(dir: string, ext: 'tmp' | 'bak'): string {
+type Scratch = 'tmp' | 'bak';
+
+/** Temp and backup files are named .anthropic.key.<12 hex>.<tmp|bak> beside the key. */
+const SCRATCH_NAME = /^\.anthropic\.key\.[0-9a-f]{12}\.(?:tmp|bak)$/;
+
+function tempName(dir: string, ext: Scratch): string {
   return join(dir, `.anthropic.key.${randomBytes(6).toString('hex')}.${ext}`);
+}
+
+/** Deletes temp and backup files a crashed save left behind. Saves are serialized, so none is live. */
+function removeLeftovers(dir: string): void {
+  /* eslint-disable security/detect-non-literal-fs-filename -- names under the app's data folder, matched by SCRATCH_NAME */
+  for (const name of readdirSync(dir)) {
+    if (SCRATCH_NAME.test(name)) rmSync(join(dir, name), { force: true });
+  }
+  /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
+}
+
+/**
+ * A backup of the current key file. A hard link needs no space, and putting it back is a
+ * rename; where hard links aren't supported (exFAT, some network shares) it falls back to
+ * copying the bytes into a new 0600 file.
+ */
+function backUp(dir: string, target: string): string {
+  const link = tempName(dir, 'bak');
+  /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */
+  try {
+    linkSync(target, link);
+    return link;
+  } catch {
+    return writePrivate(dir, readFileSync(target), 'bak');
+  }
+  /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
 }
 
 /**
@@ -209,9 +239,9 @@ function restore(target: string, backup: string | undefined): void {
   /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
 }
 
-/** Writes bytes to a new 0600 temp file in dir and returns its path. */
-function writePrivate(dir: string, bytes: Buffer): string {
-  const temp = tempName(dir, 'tmp');
+/** Writes bytes to a new 0600 temp or backup file in dir and returns its path. */
+function writePrivate(dir: string, bytes: Buffer, ext: Scratch): string {
+  const temp = tempName(dir, ext);
   /* eslint-disable security/detect-non-literal-fs-filename -- a fresh name under the app's data folder */
   try {
     writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });

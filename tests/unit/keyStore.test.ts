@@ -1,5 +1,13 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are fresh mkdtemp folders made by this test */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -333,6 +341,20 @@ function failAtCommit(db: Db, on: 'INSERT' | 'UPDATE'): void {
     CREATE TRIGGER bad AFTER ${on} ON settings BEGIN INSERT INTO c VALUES (999); END;
   `);
 }
+
+describe('KeyStore.save cleans up after a crashed save', () => {
+  it('removes stale temp and backup files, and leaves other files alone', async () => {
+    const { dir, store } = setup();
+    const secrets = join(dir, 'secrets');
+    mkdirSync(secrets, { recursive: true });
+    const stale = ['.anthropic.key.0123456789ab.tmp', '.anthropic.key.ba9876543210.bak'];
+    for (const name of stale) writeFileSync(join(secrets, name), 'leftover');
+    writeFileSync(join(secrets, 'other.txt'), 'not ours');
+
+    expect((await store.save(KEY_A)).ok).toBe(true);
+    expect(readdirSync(secrets).sort()).toEqual(['anthropic.key', 'other.txt']);
+  });
+});
 
 describe('KeyStore.save when the commit fails after the rename', () => {
   it('puts the earlier key file back', async () => {
