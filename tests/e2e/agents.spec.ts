@@ -80,3 +80,64 @@ test('Builder mode edits the tutor prompt as a new version, and the next turn re
 
   await expect.poll(() => tutorRuns(dataDir)).toEqual([{ version: 2, text: EDITED }]);
 });
+
+test('a save that conflicts with another window keeps your text and saves on top', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-agents-e2e-'));
+  const app = await electron.launch({
+    args: APP_ARGS_WITH_KEYRING,
+    env: {
+      ...process.env,
+      APOCO_DATA_DIR: dataDir,
+      APOCO_ENV: 'ci',
+      APOCO_TEST_KEY_VERIFIER: 'accept',
+    },
+  });
+  opened.push(app);
+  const win = await app.firstWindow();
+  await startWithFakeKey(win);
+  const sidebar = win.getByRole('navigation', { name: 'Sidebar' });
+  await sidebar.getByRole('button', { name: 'Settings' }).click();
+  await win.getByRole('switch', { name: 'Builder mode' }).click();
+  await sidebar.getByRole('button', { name: 'Agents' }).click();
+  await expect(win.getByTestId('prompt-version')).toHaveText('Version 1 · default');
+
+  // Another window saves version 2 while this one is still on version 1.
+  const other = await win.evaluate(
+    (text) =>
+      (
+        globalThis as unknown as {
+          apoco: { savePrompt(r: unknown): Promise<unknown> };
+        }
+      ).apoco.savePrompt({ agent: 'tutor', text, baseVersion: 1 }),
+    'OTHER-WINDOW prompt',
+  );
+  expect(other).toEqual({ ok: true, version: 2 });
+
+  const MINE = 'MINE-E2E prompt typed in this window';
+  const prompt = win.getByLabel('Tutor prompt');
+  await prompt.fill(MINE);
+  await win.getByRole('button', { name: 'Save' }).click();
+  await expect(win.getByTestId('prompt-conflict')).toContainText('Version 2 was saved');
+  await expect(prompt).toHaveValue(MINE);
+  await expect(win.getByRole('button', { name: 'Load version 2' })).toBeVisible();
+
+  await win.getByRole('button', { name: 'Save' }).click();
+  await expect(win.getByTestId('prompt-message')).toHaveText(
+    'Saved as version 3. New calls use it.',
+  );
+  await expect(win.getByTestId('prompt-conflict')).toHaveCount(0);
+  await expect(prompt).toHaveValue(MINE);
+
+  const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
+  try {
+    expect(
+      db.prepare("SELECT version, system_text FROM prompt_versions WHERE agent = 'tutor'").all(),
+    ).toEqual([
+      { version: 1, system_text: expect.any(String) as unknown },
+      { version: 2, system_text: 'OTHER-WINDOW prompt' },
+      { version: 3, system_text: MINE },
+    ]);
+  } finally {
+    db.close();
+  }
+});

@@ -28,14 +28,37 @@ export const AGENT_IDS = [
 export const AgentIdSchema = z.enum(AGENT_IDS);
 export type AgentId = z.infer<typeof AgentIdSchema>;
 
-/** The longest prompt a save accepts: every call sends it, so a huge one costs every turn. */
-export const MAX_PROMPT_CHARS = 32_000;
+/**
+ * The longest prompt a save accepts, in UTF-16 code units (promptLength): every call sends it,
+ * so a huge one costs every turn. The limit and the agent.prompt.save span count the same unit.
+ */
+export const MAX_PROMPT_UTF16 = 32_000;
 
-/** A prompt as saved: not blank, at most MAX_PROMPT_CHARS. Kept exactly as typed otherwise. */
+/** A prompt's size in UTF-16 code units (JS string length), the unit MAX_PROMPT_UTF16 uses. */
+export function promptLength(text: string): number {
+  return text.length;
+}
+
+/**
+ * Lone surrogates become U+FFFD, as String.prototype.toWellFormed does (ES2024, not in this
+ * project's lib) and as SQLite's UTF-8 storage would. Same length, so the limit is unaffected.
+ */
+export function wellFormed(text: string): string {
+  return text.replace(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    '\uFFFD',
+  );
+}
+
+/**
+ * A prompt as saved: not blank, at most MAX_PROMPT_UTF16, made well-formed so what is stored is
+ * what was compared (saving identical text adds nothing). Kept exactly as typed otherwise.
+ */
 export const PromptTextSchema = z
   .string()
-  .max(MAX_PROMPT_CHARS)
-  .refine((text) => text.trim().length > 0, { error: 'a prompt cannot be blank' });
+  .refine((text) => promptLength(text) <= MAX_PROMPT_UTF16, { error: 'prompt too long' })
+  .refine((text) => text.trim().length > 0, { error: 'a prompt cannot be blank' })
+  .transform(wellFormed);
 
 const VersionSchema = z.number().int().positive();
 

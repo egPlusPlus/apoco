@@ -6,7 +6,7 @@ import { seedPrompts } from '../../src/main/claude/promptVersions.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import type { IpcLike, IpcListener, IpcSenderEvent } from '../../src/main/ipcGuard.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
-import { agentsChannels, MAX_PROMPT_CHARS } from '../../src/shared/agentsIpc.js';
+import { agentsChannels, MAX_PROMPT_UTF16 } from '../../src/shared/agentsIpc.js';
 
 // Written from the agents-01 entry: Builder mode's channels sit behind registerIpc's guard,
 // validate every payload, and their spans hold ids and sizes, never prompt text.
@@ -89,7 +89,7 @@ describe('registerAgentsIpc', () => {
       { agent: 'tutor', text: EDIT },
       { agent: 'nobody', text: EDIT, baseVersion: 1 },
       { agent: 'tutor', text: ' ', baseVersion: 1 },
-      { agent: 'tutor', text: 'x'.repeat(MAX_PROMPT_CHARS + 1), baseVersion: 1 },
+      { agent: 'tutor', text: 'x'.repeat(MAX_PROMPT_UTF16 + 1), baseVersion: 1 },
       { agent: 'tutor', text: EDIT, baseVersion: 0 },
       { agent: 'tutor', text: EDIT, baseVersion: 1, extra: true },
     ]) {
@@ -114,7 +114,7 @@ describe('registerAgentsIpc', () => {
     const saved = spans().filter((s) => s.name === 'agent.prompt.save');
     expect(saved.length).toBeGreaterThan(0);
     const attributes = saved.map((s) => s.attributes).join('\n');
-    expect(attributes).toContain('"prompt.chars":40');
+    expect(attributes).toContain('"prompt.length_utf16":40');
     expect(attributes).toContain('"prompt.version":2');
     expect(attributes).not.toContain('EDITED-PROMPT-TEXT');
   });

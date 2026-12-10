@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AgentsViewSchema,
   BuilderModeSchema,
-  MAX_PROMPT_CHARS,
+  MAX_PROMPT_UTF16,
   PromptSaveResultSchema,
   PromptTextSchema,
   type AgentId,
@@ -11,9 +11,8 @@ import {
 
 const NO_BRIDGE = 'Open Apoco from the Mac app, not a browser.';
 const SAVE_ERRORS = {
-  malformed: `A prompt can’t be blank or longer than ${MAX_PROMPT_CHARS.toLocaleString('en-US')} characters.`,
+  malformed: `A prompt can’t be blank or longer than ${MAX_PROMPT_UTF16.toLocaleString('en-US')} characters.`,
   'no-prompt': 'This agent has no prompt to edit yet.',
-  conflict: 'It was saved from another window since you opened it. Showing that version now.',
 } as const;
 
 /** "case_writer" → "Case writer". */
@@ -72,14 +71,19 @@ export function AgentsScreen() {
   const [picked, setPicked] = useState<AgentId>('tutor');
   const [draft, setDraft] = useState('');
   const [message, setMessage] = useState<{ text: string; error: boolean } | undefined>();
+  /** Another window saved this version while you were editing; your text is kept. */
+  const [newer, setNewer] = useState<number | undefined>();
 
-  const load = useCallback((agent: AgentId) => {
+  /** Fetches the agents; keepDraft leaves what you typed in the editor. */
+  const load = useCallback((agent: AgentId, keepDraft = false) => {
     const bridge = window.apoco;
     (bridge === undefined ? Promise.reject(new Error('no bridge')) : bridge.agents())
       .then((raw) => {
         const list = AgentsViewSchema.parse(raw);
         setAgents(list);
-        setDraft(list.find((a) => a.agent === agent)?.prompt?.text ?? '');
+        const prompt = list.find((a) => a.agent === agent)?.prompt ?? null;
+        if (keepDraft) setNewer(prompt?.version);
+        else setDraft(prompt?.text ?? '');
       })
       .catch(() => {
         const text = bridge === undefined ? NO_BRIDGE : 'Couldn’t load the agents.';
@@ -95,6 +99,7 @@ export function AgentsScreen() {
   const pick = (agent: AgentId) => {
     setPicked(agent);
     setMessage(undefined);
+    setNewer(undefined);
     setDraft(agents?.find((a) => a.agent === agent)?.prompt?.text ?? '');
   };
 
@@ -105,13 +110,18 @@ export function AgentsScreen() {
       const result = PromptSaveResultSchema.parse(
         await bridge.savePrompt({ agent: picked, text: draft, baseVersion: current.version }),
       );
-      if (result.ok)
+      setNewer(undefined);
+      if (result.ok) {
         setMessage({
           text: `Saved as version ${String(result.version)}. New calls use it.`,
           error: false,
         });
-      else setMessage({ text: SAVE_ERRORS[result.error], error: true });
-      if (result.ok || result.error === 'conflict') load(picked);
+        load(picked);
+      } else if (result.error === 'conflict') {
+        // Keep the learner's text; the refreshed version becomes the base, so Save goes on top.
+        setMessage(undefined);
+        load(picked, true);
+      } else setMessage({ text: SAVE_ERRORS[result.error], error: true });
     } catch {
       setMessage({ text: 'Couldn’t save the prompt.', error: true });
     }
@@ -182,6 +192,24 @@ export function AgentsScreen() {
                 </button>
               </div>
             </>
+          )}
+          {newer !== undefined && current !== null && (
+            <div className="key-msg error" role="alert" data-testid="prompt-conflict">
+              <p>
+                Version {newer} was saved in another window while you were editing. Your text is
+                still here: Save puts it on top of version {newer}.
+              </p>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setDraft(current.text);
+                  setNewer(undefined);
+                }}
+              >
+                Load version {newer}
+              </button>
+            </div>
           )}
           {message !== undefined && (
             <p

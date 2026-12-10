@@ -4,6 +4,7 @@ import {
   agentsChannels,
   AgentsViewSchema,
   BuilderModeSchema,
+  promptLength,
   PromptSaveRequestSchema,
   PromptSaveResultSchema,
 } from '../../shared/agentsIpc.js';
@@ -39,7 +40,7 @@ export function registerAgentsIpc(ipc: IpcLike, deps: AgentsIpcDeps): void {
       const result = savePrompt(db, agent, text, baseVersion);
       span?.setAttributes({
         'agent.name': agent,
-        'prompt.chars': text.length,
+        'prompt.length_utf16': promptLength(text),
         'prompt.base_version': baseVersion,
         ...(result.ok ? { 'prompt.version': result.version } : { 'prompt.error': result.error }),
       });

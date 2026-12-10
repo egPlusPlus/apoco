@@ -23,15 +23,30 @@ export interface Prompt {
 }
 
 /**
- * settings.prompt_defaults: per agent, the version that holds a shipped default. When the latest
- * version is a later one, the learner edited the prompt, and a newer shipped default must not
- * replace it. Missing (rows written before Builder mode): every row came from the code.
+ * settings.prompt_defaults: per agent, the versions that hold a shipped default, e.g.
+ * {"tutor":[1,3]}. A prompt is edited unless its latest version is listed there or is the
+ * shipped text itself. So a missing or damaged record fails toward "edited": a newer default
+ * never replaces text that might be the learner's.
  */
 const DEFAULTS_SETTING = 'prompt_defaults';
-const DefaultVersions = z.record(z.string(), z.number().int().positive());
+const Marks = z.record(z.string(), z.unknown());
+const VersionList = z.array(z.number().int().positive());
 const BUILDER_SETTING = 'builder_mode';
 
 const Row = z.object({ version: z.number().int().positive(), system_text: z.string() });
+
+function versions(db: Db, agent: AgentId): Prompt[] {
+  return z
+    .array(Row)
+    .parse(
+      db
+        .prepare(
+          'SELECT version, system_text FROM prompt_versions WHERE agent = ? ORDER BY version',
+        )
+        .all(agent),
+    )
+    .map((r) => ({ version: r.version, text: r.system_text }));
+}
 
 function latest(db: Db, agent: AgentId): Prompt | undefined {
   const row: unknown = db
@@ -59,14 +74,25 @@ function writeSetting(db: Db, key: string, value: unknown): void {
   ).run(key, JSON.stringify(value));
 }
 
-function defaultVersions(db: Db): Map<string, number> {
-  const parsed = DefaultVersions.safeParse(readSetting(db, DEFAULTS_SETTING));
-  return new Map(Object.entries(parsed.success ? parsed.data : {}));
+/** Each agent's well-formed list of default versions; damaged entries are left out. */
+function allMarks(db: Db): Map<string, Set<number>> {
+  const parsed = Marks.safeParse(readSetting(db, DEFAULTS_SETTING));
+  const marks = new Map<string, Set<number>>();
+  for (const [agent, value] of Object.entries(parsed.success ? parsed.data : {})) {
+    const list = VersionList.safeParse(value);
+    if (list.success) marks.set(agent, new Set(list.data));
+  }
+  return marks;
 }
 
 function markDefault(db: Db, agent: AgentId, version: number): void {
-  const marks = defaultVersions(db).set(agent, version);
-  writeSetting(db, DEFAULTS_SETTING, Object.fromEntries(marks));
+  const marks = allMarks(db);
+  marks.set(agent, new Set([...(marks.get(agent) ?? []), version]));
+  writeSetting(
+    db,
+    DEFAULTS_SETTING,
+    Object.fromEntries([...marks].map(([name, set]) => [name, [...set].sort((x, y) => x - y)])),
+  );
 }
 
 function append(db: Db, agent: AgentId, version: number, text: string, now: number): void {
@@ -75,26 +101,36 @@ function append(db: Db, agent: AgentId, version: number, text: string, now: numb
   ).run(agent, version, text, now);
 }
 
-function isEdited(db: Db, agent: AgentId, current: Prompt): boolean {
-  const marked = defaultVersions(db).get(agent);
-  return marked !== undefined && marked !== current.version;
+function isEdited(db: Db, agent: AgentId, current: Prompt, shipped: string): boolean {
+  if (current.text === shipped) return false;
+  return allMarks(db).get(agent)?.has(current.version) !== true;
 }
 
 /**
  * Makes the shipped default the current version unless the learner has edited the prompt:
- * version 1 on first run, the next version when a newer default ships. Idempotent.
+ * version 1 on first run, the next version when a newer default ships. Idempotent. A default
+ * that an earlier version already shipped (running an older build again) adds nothing: the
+ * current default keeps running, so alternating builds can't add a row every launch.
  */
 function seedOne(db: Db, agent: AgentId, text: string, now: number): Prompt {
   const current = latest(db, agent);
-  if (current !== undefined && isEdited(db, agent, current)) return current;
-  const next =
-    current === undefined
-      ? { version: 1, text }
-      : current.text === text
-        ? current
-        : { version: current.version + 1, text };
-  if (next !== current) append(db, agent, next.version, text, now);
-  if (defaultVersions(db).get(agent) !== next.version) markDefault(db, agent, next.version);
+  if (current === undefined) {
+    append(db, agent, 1, text, now);
+    markDefault(db, agent, 1);
+    return { version: 1, text };
+  }
+  if (isEdited(db, agent, current, text)) return current;
+  if (current.text === text) {
+    if (allMarks(db).get(agent)?.has(current.version) !== true)
+      markDefault(db, agent, current.version);
+    return current;
+  }
+  const marked = allMarks(db).get(agent) ?? new Set<number>();
+  const shippedBefore = versions(db, agent).some((v) => marked.has(v.version) && v.text === text);
+  if (shippedBefore) return current;
+  const next = { version: current.version + 1, text };
+  append(db, agent, next.version, text, now);
+  markDefault(db, agent, next.version);
   return next;
 }
 
@@ -140,12 +176,14 @@ function fail(agent: string): never {
 export function savePrompt(
   db: Db,
   agent: AgentId,
-  text: string,
+  raw: string,
   baseVersion: number,
   defaults: Defaults = DEFAULT_PROMPTS,
   now = Date.now(),
 ): PromptSaveResult {
-  if (!PromptTextSchema.safeParse(text).success) return { ok: false, error: 'malformed' };
+  const parsed = PromptTextSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: 'malformed' };
+  const text = parsed.data;
   // eslint-disable-next-line security/detect-object-injection -- agent is a closed union
   const defaultText = defaults[agent];
   if (defaultText === undefined) return { ok: false, error: 'no-prompt' };
@@ -177,7 +215,7 @@ export function listAgents(db: Db, defaults: Defaults = DEFAULT_PROMPTS): AgentV
       prompt:
         defaultText === undefined || current === undefined
           ? null
-          : { ...current, edited: isEdited(db, agent, current), defaultText },
+          : { ...current, edited: isEdited(db, agent, current, defaultText), defaultText },
     };
   });
 }

@@ -13,7 +13,7 @@ import {
   setBuilderMode,
 } from '../../src/main/claude/promptVersions.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
-import { AGENT_IDS, MAX_PROMPT_CHARS } from '../../src/shared/agentsIpc.js';
+import { AGENT_IDS, MAX_PROMPT_UTF16 } from '../../src/shared/agentsIpc.js';
 
 // Written from the agents-01 entry and architecture "Agents" / prompt_versions: shipped prompts
 // become version 1, every save is a new version, old ones never change, and a call uses the
@@ -79,11 +79,42 @@ describe('seedPrompts', () => {
     expect(currentPrompt(db, 'tutor', { tutor: V2 })).toEqual({ version: 4, text: V2 });
   });
 
-  it('treats rows from before Builder mode (no record of defaults) as shipped defaults', () => {
+  it('a row from before Builder mode that matches the shipped default counts as the default', () => {
     const db = fresh();
     db.prepare("INSERT INTO prompt_versions VALUES ('tutor', 1, ?, 1)").run(V1);
+    seedPrompts(db, { tutor: V1 });
     seedPrompts(db, { tutor: V2 });
     expect(currentPrompt(db, 'tutor', { tutor: V2 })).toEqual({ version: 2, text: V2 });
+  });
+
+  // Fail toward "edited": without a trustworthy record, a prompt that isn't the shipped text
+  // might be the learner's, so a newer default must not replace it.
+  it.each([
+    ['deleted', null],
+    ['the wrong shape', '[]'],
+    ['a wrong-shaped entry', '{"tutor":"x"}'],
+    ['not naming the latest version', '{"tutor":[1]}'],
+  ])('keeps the learner’s edit when settings.prompt_defaults is %s', (_what, value) => {
+    const db = fresh();
+    seedPrompts(db, { tutor: V1 });
+    expect(savePrompt(db, 'tutor', EDIT, 1, { tutor: V1 })).toEqual({ ok: true, version: 2 });
+    if (value === null) db.prepare("DELETE FROM settings WHERE key = 'prompt_defaults'").run();
+    else db.prepare("UPDATE settings SET value = ? WHERE key = 'prompt_defaults'").run(value);
+    seedPrompts(db, { tutor: V2 });
+    expect(currentPrompt(db, 'tutor', { tutor: V2 })).toEqual({ version: 2, text: EDIT });
+    expect(rows(db)).toHaveLength(2);
+    expect(listAgents(db, { tutor: V2 }).find((a) => a.agent === 'tutor')?.prompt?.edited).toBe(
+      true,
+    );
+  });
+
+  it('switching between two shipped versions (a downgrade and back) adds no rows', () => {
+    const db = fresh();
+    seedPrompts(db, { tutor: V1 });
+    seedPrompts(db, { tutor: V2 });
+    for (let launch = 0; launch < 4; launch += 1) seedPrompts(db, { tutor: launch % 2 ? V2 : V1 });
+    expect(rows(db).map((r) => r.system_text)).toEqual([V1, V2]);
+    expect(currentPrompt(db, 'tutor', { tutor: V1 })).toEqual({ version: 2, text: V2 });
   });
 });
 
@@ -126,16 +157,26 @@ describe('savePrompt', () => {
   it('refuses a blank or too-long prompt and saves nothing', () => {
     const db = fresh();
     seedPrompts(db, { tutor: V1 });
-    for (const bad of ['', '   \n\t', 'x'.repeat(MAX_PROMPT_CHARS + 1)]) {
+    for (const bad of ['', '   \n\t', 'x'.repeat(MAX_PROMPT_UTF16 + 1)]) {
       expect(savePrompt(db, 'tutor', bad, 1, { tutor: V1 })).toEqual({
         ok: false,
         error: 'malformed',
       });
     }
-    expect(savePrompt(db, 'tutor', 'x'.repeat(MAX_PROMPT_CHARS), 1, { tutor: V1 })).toEqual({
+    expect(savePrompt(db, 'tutor', 'x'.repeat(MAX_PROMPT_UTF16), 1, { tutor: V1 })).toEqual({
       ok: true,
       version: 2,
     });
+    expect(rows(db)).toHaveLength(2);
+  });
+
+  it('stores a lone surrogate as U+FFFD, so saving the same text again is a no-op', () => {
+    const db = fresh();
+    seedPrompts(db, { tutor: V1 });
+    const broken = 'ask \uD800 one question';
+    expect(savePrompt(db, 'tutor', broken, 1, { tutor: V1 })).toEqual({ ok: true, version: 2 });
+    expect(currentPrompt(db, 'tutor', { tutor: V1 }).text).toBe('ask \uFFFD one question');
+    expect(savePrompt(db, 'tutor', broken, 2, { tutor: V1 })).toEqual({ ok: true, version: 2 });
     expect(rows(db)).toHaveLength(2);
   });
 
