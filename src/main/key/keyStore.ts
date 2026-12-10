@@ -13,7 +13,14 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { KeySaveError, KeySetResult, KeyStatus } from '../../shared/ipc.js';
+import type {
+  KeyRemoveResult,
+  KeySaveError,
+  KeySetResult,
+  KeyStatus,
+  KeyTestError,
+  KeyTestResult,
+} from '../../shared/ipc.js';
 import type { Db } from '../db/db.js';
 import { inSpan } from '../telemetry/tracing.js';
 import { ApiKey } from './apiKey.js';
@@ -40,6 +47,12 @@ export interface KeyStoreDeps {
   readonly encryptor: Encryptor;
   readonly verifier: KeyVerifier;
   readonly tracer: Tracer;
+  /**
+   * Runs first when the key is removed: cancels in-flight Claude requests and drops main's
+   * in-memory copy of the key. No Claude client exists yet, so main passes a no-op; the
+   * client that comes with the tutor must hook in here.
+   */
+  readonly forgetKey: () => void;
 }
 
 export function keyFile(dir: string): string {
@@ -66,8 +79,13 @@ function saveError(outcome: Exclude<VerifyOutcome, 'ok'>): KeySaveError {
  * all the window may learn. Nothing here returns or logs the key.
  */
 export class KeyStore {
-  /** The tail of the save queue. Never rejects. */
+  /** The tail of the queue that saves, tests and removals run on. Never rejects. */
   private queue: Promise<unknown> = Promise.resolve();
+  /**
+   * Set when Anthropic rejected the saved key on a test; cleared by a good save, a good test or
+   * a removal. Kept in memory only: after a restart the next call to Anthropic finds out again.
+   */
+  private rejected = false;
 
   constructor(private readonly deps: KeyStoreDeps) {}
 
@@ -75,7 +93,14 @@ export class KeyStore {
     const last4 = this.readLast4();
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- fixed name under the app's data folder
     if (!existsSync(keyFile(this.deps.dir)) || last4 === undefined) return { state: 'missing' };
-    return { state: 'ok', last4 };
+    return { state: this.rejected ? 'invalid' : 'ok', last4 };
+  }
+
+  /** Runs work after everything asked for earlier, so saves, tests and removals never overlap. */
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work, work);
+    this.queue = result.catch(() => undefined);
+    return result;
   }
 
   /** The saved key, decrypted, for main's Claude client. Never for the window. */
@@ -93,15 +118,82 @@ export class KeyStore {
    * for, so a slow check of an older key can't land after a newer one.
    */
   save(raw: unknown): Promise<KeySetResult> {
-    const run = () =>
+    return this.enqueue(() =>
       inSpan(this.deps.tracer, 'key.set', async (span) => {
         const result = await this.trySave(raw);
         span.setAttribute('key.set.outcome', result.ok ? 'ok' : result.error);
         return result;
-      });
-    const result = this.queue.then(run, run);
-    this.queue = result.catch(() => undefined);
-    return result;
+      }),
+    );
+  }
+
+  /** Asks Anthropic whether the saved key still works. A 401 marks it invalid. */
+  test(): Promise<KeyTestResult> {
+    return this.enqueue(() =>
+      inSpan(this.deps.tracer, 'key.test', async (span) => {
+        const result = await this.tryTest();
+        span.setAttribute('key.test.outcome', result.ok ? 'ok' : result.error);
+        return result;
+      }),
+    );
+  }
+
+  private async tryTest(): Promise<KeyTestResult> {
+    const fail = (error: KeyTestError): KeyTestResult => ({
+      ok: false,
+      error,
+      status: this.status(),
+    });
+    if (this.status().state === 'missing') return fail('missing');
+    let key: ApiKey | undefined;
+    try {
+      key = await this.load();
+    } catch {
+      key = undefined;
+    }
+    if (key === undefined) return fail('unreadable');
+
+    const outcome = await this.verify(key);
+    if (outcome === 'ok') this.rejected = false;
+    if (outcome === 'rejected') this.rejected = true;
+    return outcome === 'ok' ? { ok: true, status: this.status() } : fail(outcome);
+  }
+
+  /**
+   * Deletes the saved key: forgetKey() first, then any temp and backup files, then last4 and
+   * the key file together. Removing when there is no key succeeds. On failure the result says
+   * so, with the status as it now stands; status() needs both the file and last4, so it can
+   * never say ok once the file is gone.
+   */
+  remove(): Promise<KeyRemoveResult> {
+    return this.enqueue(() =>
+      inSpan(this.deps.tracer, 'key.remove', (span) => {
+        const result = this.tryRemove();
+        span.setAttribute('key.remove.outcome', result.ok ? 'ok' : result.error);
+        return Promise.resolve(result);
+      }),
+    );
+  }
+
+  private tryRemove(): KeyRemoveResult {
+    this.deps.forgetKey();
+    const secrets = join(this.deps.dir, 'secrets');
+    const target = keyFile(this.deps.dir);
+    /* eslint-disable security/detect-non-literal-fs-filename -- fixed names under the app's data folder */
+    try {
+      if (existsSync(secrets)) removeLeftovers(secrets);
+      // The row goes first and the file inside the same transaction: if the delete fails the
+      // row comes back, so status() never says missing while the key is still on disk.
+      this.deps.db.transaction(() => {
+        this.deps.db.prepare('DELETE FROM settings WHERE key = ?').run(LAST4_SETTING);
+        rmSync(target, { force: true });
+      })();
+    } catch {
+      return { ok: false, error: 'storage-failed', status: this.status() };
+    }
+    /* eslint-enable security/detect-non-literal-fs-filename -- end of the block above */
+    this.rejected = false;
+    return { ok: true, status: { state: 'missing' } };
   }
 
   private async trySave(raw: unknown): Promise<KeySetResult> {
@@ -119,6 +211,7 @@ export class KeyStore {
     } catch {
       return { ok: false, error: 'storage-failed' };
     }
+    this.rejected = false;
     return { ok: true, status: this.status() };
   }
 
@@ -198,7 +291,7 @@ function tempName(dir: string, ext: Scratch): string {
   return join(dir, scratchFileName(randomBytes(6).toString('hex'), ext));
 }
 
-/** Deletes temp and backup files a crashed save left behind. Saves are serialized, so none is live. */
+/** Deletes temp and backup files a crashed save left behind. Saves are queued, so none is live. */
 function removeLeftovers(dir: string): void {
   /* eslint-disable security/detect-non-literal-fs-filename -- names under the app's data folder, matched by SCRATCH_NAME */
   for (const name of readdirSync(dir)) {

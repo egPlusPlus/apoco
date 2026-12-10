@@ -60,6 +60,7 @@ function setup(): { dir: string; db: Db; store: KeyStore } {
     encryptor,
     verifier: { verify: () => Promise.resolve('ok') },
     tracer: telemetry.tracer,
+    forgetKey: () => undefined,
   });
   return { dir, db, store };
 }

@@ -1,5 +1,6 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are fresh mkdtemp folders made by this test */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,7 +13,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { KeySetResultSchema, KeyStatusSchema } from '../../src/shared/ipc.js';
+import {
+  KeyRemoveResultSchema,
+  KeySetResultSchema,
+  KeyStatusSchema,
+  KeyTestResultSchema,
+} from '../../src/shared/ipc.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import type { ApiKey } from '../../src/main/key/apiKey.js';
 import {
@@ -47,7 +53,7 @@ class FakeEncryptor implements Encryptor {
 
 class FakeVerifier implements KeyVerifier {
   calls = 0;
-  constructor(private readonly outcome: VerifyOutcome | Error) {}
+  constructor(public outcome: VerifyOutcome | Error) {}
   verify(key: ApiKey): Promise<VerifyOutcome> {
     expect(key.last4).toHaveLength(4);
     this.calls += 1;
@@ -71,18 +77,23 @@ function setup(opts: { verifier?: FakeVerifier; encryptor?: Encryptor } = {}) {
   migrate(db);
   telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
   const verifier = opts.verifier ?? new FakeVerifier('ok');
+  /** Each call of the forgetKey hook, with whether the key file still existed at that moment. */
+  const forgotten: { fileExisted: boolean }[] = [];
   const store = new KeyStore({
     dir,
     db,
     encryptor: opts.encryptor ?? new FakeEncryptor(),
     verifier,
     tracer: telemetry.tracer,
+    forgetKey: () => {
+      forgotten.push({ fileExisted: existsSync(keyFile(dir)) });
+    },
   });
   const spans = () =>
     z
       .array(SpanRow)
       .parse(db.prepare('SELECT name, attributes, status FROM spans ORDER BY start_ms').all());
-  return { dir, db, store, verifier, spans, tracer: telemetry.tracer };
+  return { dir, db, store, verifier, spans, forgotten, tracer: telemetry.tracer };
 }
 
 function nothingWritten(dir: string): void {
@@ -168,6 +179,7 @@ describe('KeyStore.save', () => {
       encryptor: new FakeEncryptor(),
       verifier: new FakeVerifier('rejected'),
       tracer,
+      forgetKey: () => undefined,
     });
     expect(await rejecting.save('sk-ant-fake-other-key-BBBB')).toEqual({
       ok: false,
@@ -220,6 +232,7 @@ describe('KeyStore.status', () => {
       encryptor: new FakeEncryptor(),
       verifier: new FakeVerifier('ok'),
       tracer,
+      forgetKey: () => undefined,
     });
     expect(again.status()).toEqual({ state: 'ok', last4: 'WXYZ' });
   });
@@ -302,7 +315,14 @@ describe('KeyStore.save is all-or-nothing', () => {
   it('runs overlapping saves one at a time, so the last key typed wins', async () => {
     const { dir, db, tracer } = setup();
     const verifier = new GatedVerifier();
-    const store = new KeyStore({ dir, db, encryptor: new FakeEncryptor(), verifier, tracer });
+    const store = new KeyStore({
+      dir,
+      db,
+      encryptor: new FakeEncryptor(),
+      verifier,
+      tracer,
+      forgetKey: () => undefined,
+    });
 
     const first = store.save(KEY_A);
     const second = store.save(KEY_B);
@@ -335,7 +355,7 @@ describe('KeyStore.save is all-or-nothing', () => {
  * Makes the next write to settings fail at COMMIT, after KeyStore has already renamed the new
  * file into place: a deferred foreign key is only checked when the transaction commits.
  */
-function failAtCommit(db: Db, on: 'INSERT' | 'UPDATE'): void {
+function failAtCommit(db: Db, on: 'INSERT' | 'UPDATE' | 'DELETE'): void {
   db.exec(`
     CREATE TABLE p (id INTEGER PRIMARY KEY);
     CREATE TABLE c (pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED);
@@ -377,6 +397,226 @@ describe('KeyStore.save when the commit fails after the rename', () => {
     expect(await store.save(KEY_A)).toEqual({ ok: false, error: 'storage-failed' });
     expect(store.status()).toEqual({ state: 'missing' });
     nothingWritten(dir);
+  });
+});
+
+describe('KeyStore.remove', () => {
+  it('deletes the key file and last4, so status is missing, after cancelling in-flight work', async () => {
+    const { dir, db, store, forgotten } = setup();
+    expect((await store.save(KEY)).ok).toBe(true);
+
+    expect(await store.remove()).toEqual({ ok: true, status: { state: 'missing' } });
+    expect(existsSync(keyFile(dir))).toBe(false);
+    expect(readdirSync(join(dir, 'secrets'))).toEqual([]);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'key_last4'").get()).toBeUndefined();
+    expect(store.status()).toEqual({ state: 'missing' });
+    expect(await store.load()).toBeUndefined();
+    // The hook ran once, while the file was still there: requests stop before the key goes.
+    expect(forgotten).toEqual([{ fileExisted: true }]);
+  });
+
+  it('is idempotent: removing with no key, or twice, succeeds and stays missing', async () => {
+    const { store } = setup();
+    expect(await store.remove()).toEqual({ ok: true, status: { state: 'missing' } });
+    expect((await store.save(KEY)).ok).toBe(true);
+    expect(await store.remove()).toEqual({ ok: true, status: { state: 'missing' } });
+    expect(await store.remove()).toEqual({ ok: true, status: { state: 'missing' } });
+  });
+
+  it('also deletes temp and backup files, which hold ciphertext, and leaves other files', async () => {
+    const { dir, store } = setup();
+    expect((await store.save(KEY)).ok).toBe(true);
+    const secrets = join(dir, 'secrets');
+    writeFileSync(join(secrets, scratchFileName('a'.repeat(12), 'bak')), 'old ciphertext');
+    writeFileSync(join(secrets, 'other.txt'), 'not ours');
+
+    expect((await store.remove()).ok).toBe(true);
+    expect(readdirSync(secrets)).toEqual(['other.txt']);
+  });
+
+  it('keeps the key, and says so, when deleting last4 fails', async () => {
+    const { dir, store, db } = setup();
+    expect((await store.save(KEY)).ok).toBe(true);
+    db.exec(
+      "CREATE TRIGGER t BEFORE DELETE ON settings BEGIN SELECT RAISE(ABORT, 'disk I/O'); END;",
+    );
+
+    expect(await store.remove()).toEqual({
+      ok: false,
+      error: 'storage-failed',
+      status: { state: 'ok', last4: 'WXYZ' },
+    });
+    expect(decode(readFileSync(keyFile(dir)))).toBe(KEY);
+    expect(store.status()).toEqual({ state: 'ok', last4: 'WXYZ' });
+  });
+
+  it('keeps last4, and says so, when the key file cannot be deleted', async () => {
+    const { dir, store, db } = setup();
+    expect((await store.save(KEY)).ok).toBe(true);
+    const secrets = join(dir, 'secrets');
+    chmodSync(secrets, 0o500); // the file can't be unlinked from a read-only folder
+    try {
+      expect(await store.remove()).toEqual({
+        ok: false,
+        error: 'storage-failed',
+        status: { state: 'ok', last4: 'WXYZ' },
+      });
+    } finally {
+      chmodSync(secrets, 0o700);
+    }
+    expect(existsSync(keyFile(dir))).toBe(true);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'key_last4'").get()).toEqual({
+      value: JSON.stringify('WXYZ'),
+    });
+    expect(store.status()).toEqual({ state: 'ok', last4: 'WXYZ' });
+  });
+
+  it('reports missing, never ok, when the file was deleted but the database commit failed', async () => {
+    const { dir, store, db } = setup();
+    expect((await store.save(KEY)).ok).toBe(true);
+    failAtCommit(db, 'DELETE');
+
+    const result = await store.remove();
+    expect(result).toEqual({ ok: false, error: 'storage-failed', status: { state: 'missing' } });
+    expect(existsSync(keyFile(dir))).toBe(false);
+    expect(store.status()).toEqual({ state: 'missing' });
+  });
+
+  it('waits for a save in progress, so a slow save cannot bring the key back afterwards', async () => {
+    const { dir, db, tracer } = setup();
+    const verifier = new GatedVerifier();
+    const store = new KeyStore({
+      dir,
+      db,
+      encryptor: new FakeEncryptor(),
+      verifier,
+      tracer,
+      forgetKey: () => undefined,
+    });
+    const saving = store.save(KEY_A);
+    const removing = store.remove();
+    for (let i = 0; i < 50 && verifier.pending.length === 0; i += 1) await tick();
+    verifier.pending.splice(0).forEach((p) => {
+      p.release();
+    });
+    expect((await saving).ok).toBe(true);
+    expect(await removing).toEqual({ ok: true, status: { state: 'missing' } });
+    expect(existsSync(keyFile(dir))).toBe(false);
+    expect(store.status()).toEqual({ state: 'missing' });
+  });
+
+  it('results match the IPC schema and are traced with their outcome only', async () => {
+    const { store, spans } = setup();
+    expect((await store.save(KEY)).ok).toBe(true);
+    const result = await store.remove();
+    expect(KeyRemoveResultSchema.parse(result)).toEqual(result);
+    const span = spans().find((r) => r.name === 'key.remove');
+    expect(JSON.parse(span?.attributes ?? 'null')).toEqual({ 'key.remove.outcome': 'ok' });
+  });
+});
+
+describe('KeyStore.test', () => {
+  it('re-verifies the saved key and reports ok', async () => {
+    const { store, verifier, spans } = setup();
+    expect((await store.save(KEY)).ok).toBe(true);
+    expect(await store.test()).toEqual({ ok: true, status: { state: 'ok', last4: 'WXYZ' } });
+    expect(verifier.calls).toBe(2);
+    const span = spans().find((r) => r.name === 'key.test');
+    expect(JSON.parse(span?.attributes ?? 'null')).toEqual({ 'key.test.outcome': 'ok' });
+  });
+
+  it('reports missing, and asks no one, when there is no key', async () => {
+    const { store, verifier, spans } = setup();
+    expect(await store.test()).toEqual({
+      ok: false,
+      error: 'missing',
+      status: { state: 'missing' },
+    });
+    expect(verifier.calls).toBe(0);
+    const span = spans().find((r) => r.name === 'key.test');
+    expect(JSON.parse(span?.attributes ?? 'null')).toEqual({ 'key.test.outcome': 'missing' });
+  });
+
+  it('marks the key invalid when Anthropic now rejects it, until a good save or a remove', async () => {
+    const { store, verifier } = setup();
+    expect((await store.save(KEY)).ok).toBe(true);
+    verifier.outcome = 'rejected';
+    expect(await store.test()).toEqual({
+      ok: false,
+      error: 'rejected',
+      status: { state: 'invalid', last4: 'WXYZ' },
+    });
+    expect(store.status()).toEqual({ state: 'invalid', last4: 'WXYZ' });
+
+    verifier.outcome = 'ok';
+    expect(await store.save(KEY_B)).toEqual({ ok: true, status: { state: 'ok', last4: 'BBBB' } });
+
+    verifier.outcome = 'rejected';
+    await store.test();
+    expect(store.status().state).toBe('invalid');
+    expect((await store.remove()).ok).toBe(true);
+    expect(store.status()).toEqual({ state: 'missing' });
+  });
+
+  it('leaves the state alone when Anthropic cannot be reached or errors', async () => {
+    for (const outcome of ['unreachable', 'failed'] as const) {
+      const { store, verifier } = setup();
+      expect((await store.save(KEY)).ok).toBe(true);
+      verifier.outcome = outcome;
+      expect(await store.test()).toEqual({
+        ok: false,
+        error: outcome,
+        status: { state: 'ok', last4: 'WXYZ' },
+      });
+      await telemetry?.shutdown();
+      telemetry = undefined;
+    }
+  });
+
+  it('reports unreadable when the saved key cannot be decrypted', async () => {
+    const { dir, db, tracer } = setup();
+    const good = new KeyStore({
+      dir,
+      db,
+      encryptor: new FakeEncryptor(),
+      verifier: new FakeVerifier('ok'),
+      tracer,
+      forgetKey: () => undefined,
+    });
+    expect((await good.save(KEY)).ok).toBe(true);
+    const locked: Encryptor = {
+      isAvailable: () => Promise.resolve(true),
+      encrypt: () => Promise.reject(new Error('unused')),
+      decrypt: () => Promise.reject(new Error('keychain locked')),
+    };
+    const verifier = new FakeVerifier('ok');
+    const store = new KeyStore({
+      dir,
+      db,
+      encryptor: locked,
+      verifier,
+      tracer,
+      forgetKey: () => undefined,
+    });
+    expect(await store.test()).toEqual({
+      ok: false,
+      error: 'unreadable',
+      status: { state: 'ok', last4: 'WXYZ' },
+    });
+    expect(verifier.calls).toBe(0);
+  });
+
+  it('results match the IPC schema and never contain the key', async () => {
+    for (const outcome of ['ok', 'rejected', 'unreachable', 'failed'] as const) {
+      const { store, verifier } = setup();
+      await store.save(KEY);
+      verifier.outcome = outcome;
+      const result = await store.test();
+      expect(KeyTestResultSchema.parse(result)).toEqual(result);
+      expect(JSON.stringify(result)).not.toContain(KEY.slice(0, -4));
+      await telemetry?.shutdown();
+      telemetry = undefined;
+    }
   });
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

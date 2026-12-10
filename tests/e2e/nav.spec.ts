@@ -2,8 +2,10 @@ import { _electron as electron, expect, test, type ElectronApplication } from '@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { startWithFakeKey } from './fakeKey';
 
 // Written from the ui-01 entry, not from the implementation: sidebar item -> its screen's heading.
+// Each test starts with a fake key saved (scripted verifier), since key-02 gates the screens.
 const SCREENS = [
   { item: 'Courses', heading: 'Courses' },
   { item: 'Notes', heading: 'Notes' },
@@ -20,8 +22,14 @@ test.beforeEach(async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
   app = await electron.launch({
     args: ['.'],
-    env: { ...process.env, APOCO_DATA_DIR: dataDir, APOCO_ENV: 'ci' },
+    env: {
+      ...process.env,
+      APOCO_DATA_DIR: dataDir,
+      APOCO_ENV: 'ci',
+      APOCO_TEST_KEY_VERIFIER: 'accept',
+    },
   });
+  await startWithFakeKey(await app.firstWindow());
 });
 
 test.afterEach(async () => {

@@ -14,9 +14,12 @@ import { pathToFileURL } from 'node:url';
 import {
   channels,
   HealthReportSchema,
+  KeyRemoveResultSchema,
   KeySetRequestSchema,
   KeySetResultSchema,
   KeyStatusSchema,
+  KeyTestResultSchema,
+  NoPayloadSchema,
 } from '../shared/ipc.js';
 import { boot, type Core } from './boot.js';
 import { checkHealth } from './health.js';
@@ -100,6 +103,8 @@ function registerIpc(c: Core): void {
     encryptor: safeStorageEncryptor(safeStorage, process.platform),
     verifier: selectVerifier(c.env, app),
     tracer: c.telemetry.tracer,
+    // No Claude client yet. When one exists, cancel its in-flight requests and drop its key here.
+    forgetKey: () => undefined,
   });
   ipcMain.handle(channels.keyStatus, (event) => {
     assertFromApp(event);
@@ -112,6 +117,16 @@ function registerIpc(c: Core): void {
       ? await keys.save(text.data)
       : ({ ok: false, error: 'malformed' } as const);
     return KeySetResultSchema.parse(result);
+  });
+  ipcMain.handle(channels.keyTest, async (event, payload: unknown) => {
+    assertFromApp(event);
+    NoPayloadSchema.parse(payload);
+    return KeyTestResultSchema.parse(await keys.test());
+  });
+  ipcMain.handle(channels.keyRemove, async (event, payload: unknown) => {
+    assertFromApp(event);
+    NoPayloadSchema.parse(payload);
+    return KeyRemoveResultSchema.parse(await keys.remove());
   });
 }
 

@@ -7,6 +7,7 @@
   --surface: #f6f5f1;
   --sidebar: #eeece6;
   --selected: #ffffff;
+  --danger: #b42318;
   color-scheme: light dark;
   font:
     100%/1.5 system-ui,
@@ -25,6 +26,7 @@ body {
     --surface: #1c1c1e;
     --sidebar: #2a2a2c;
     --selected: #3a3a3c;
+    --danger: #f97066;
   }
 }
 button {
@@ -191,7 +193,7 @@ h1 {
   color: var(--teal);
 }
 .key-msg.error {
-  color: #b42318;
+  color: var(--danger);
 }
 .key-saved {
   display: flex;
@@ -215,10 +217,88 @@ h1 {
   font-size: 0.8125rem;
   line-height: 1.6;
 }
-@media (prefers-color-scheme: dark) {
-  .key-msg.error {
-    color: #f97066;
-  }
+.dot.bad {
+  background: var(--danger);
+}
+.key-held {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.key-actions,
+.key-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.secondary {
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border: 1px solid color-mix(in srgb, var(--grey) 45%, transparent);
+  border-radius: 999px;
+  background: var(--selected);
+}
+.quiet {
+  min-height: 2.75rem;
+  padding: 0 0.625rem;
+  border: none;
+  background: transparent;
+  font-weight: 500;
+}
+.danger-text {
+  color: var(--danger);
+}
+.primary.danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+.secondary:disabled,
+.quiet:disabled {
+  opacity: 0.6;
+}
+.secondary:focus-visible,
+.quiet:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+.key-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+.key-confirm p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+.key-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.875rem;
+  max-width: 32.5rem;
+  margin: 12vh auto 0;
+  text-align: center;
+}
+.key-gate h1 {
+  margin: 0;
+}
+.key-gate p {
+  margin: 0;
+}
+.key-gate-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--teal) 14%, transparent);
+  color: var(--teal);
 }
 /* No transitions exist today; this keeps any later one from ignoring the setting. */
 @media (prefers-reduced-motion: reduce) {
