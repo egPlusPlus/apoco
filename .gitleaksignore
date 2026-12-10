@@ -1,0 +1,4 @@
+# One exact false positive, by fingerprint (commit:file:rule:line). Not a pattern allowlist.
+# Commit 766ccdf named stale temp files ".anthropic.key.<12 hex>.bak" in a test; generic-api-key
+# read "key" + hex as a secret. The test now builds those names with scratchFileName().
+766ccdff640b7d5085a38db4c78da1bc45b8d229:tests/unit/keyStore.test.ts:generic-api-key:350

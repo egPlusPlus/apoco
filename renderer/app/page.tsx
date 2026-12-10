@@ -3,11 +3,23 @@
 import { useState } from 'react';
 import { HomeScreen } from './HomeScreen';
 import { HOME, screenLabel, type Screen } from './screens';
+import { SettingsScreen } from './SettingsScreen';
 import { Sidebar } from './Sidebar';
 
 /** A titled, empty screen; later features fill each one in. */
-function Placeholder({ screen }: { screen: Exclude<Screen, 'home'> }) {
+function Placeholder({ screen }: { screen: Exclude<Screen, 'home' | 'settings'> }) {
   return <h1>{screenLabel(screen)}</h1>;
+}
+
+function Current({ screen }: { screen: Screen }) {
+  switch (screen) {
+    case 'home':
+      return <HomeScreen />;
+    case 'settings':
+      return <SettingsScreen />;
+    default:
+      return <Placeholder screen={screen} />;
+  }
 }
 
 export default function App() {
@@ -16,7 +28,9 @@ export default function App() {
   return (
     <div className="shell">
       <Sidebar current={screen} onSelect={setScreen} />
-      <main>{screen === 'home' ? <HomeScreen /> : <Placeholder screen={screen} />}</main>
+      <main>
+        <Current screen={screen} />
+      </main>
     </div>
   );
 }
