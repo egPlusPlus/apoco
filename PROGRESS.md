@@ -2,7 +2,7 @@
 
 ## Now
 
-20 of 37 features merged: the db, app shell, key setup and checks, tutor chat with streaming, Markdown and image attachments, Settings, the notes folder and passage splitting, the extractor agent (not wired in yet), Builder mode with locked prompt versions, and voice (whisper transcription, hold to talk). No real Claude key has been used; everything runs against fakes.
+20 of 38 features merged: the db, app shell, key setup and checks, tutor chat with streaming, Markdown and image attachments, Settings, the notes folder and passage splitting, the extractor agent (not wired in yet), Builder mode with locked prompt versions, and voice (whisper transcription, hold to talk). No real Claude key has been used; everything runs against fakes.
 
 ## In flight
 
