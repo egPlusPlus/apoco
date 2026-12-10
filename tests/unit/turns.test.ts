@@ -5,7 +5,9 @@ import type {
   ClaudeResult,
   StreamedText,
 } from '../../src/main/claude/claudeClient.js';
+import { TUTOR_SYSTEM } from '../../src/main/claude/agents.js';
 import { ClientHolder } from '../../src/main/claude/clientHolder.js';
+import { savePrompt } from '../../src/main/claude/promptVersions.js';
 import { offlineFetch } from '../../src/main/claude/selectTransport.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import type { EventSink } from '../../src/main/ipcEvents.js';
@@ -269,6 +271,21 @@ describe('a turn that completes', () => {
       .parse(s.db.prepare('SELECT agent, version, system_text FROM prompt_versions').all());
     expect(versions).toEqual([{ agent: 'tutor', version: 1, system_text: system }]);
     expect(s.runs().map((r) => r.prompt_version)).toEqual([1, 1]);
+  });
+});
+
+describe('an edited tutor prompt (agents-01)', () => {
+  it('is what the next turn sends, and its agent_runs row records the new version', async () => {
+    const s = setup([streamed(['first']), streamed(REPLY)]);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    const EDITED = 'EDITED-TUTOR-PROMPT ask one question at a time';
+    expect(savePrompt(s.db, 'tutor', EDITED, 1)).toEqual({ ok: true, version: 2 });
+    await send(s);
+    await s.turns.settled();
+
+    expect(s.seen.map((req) => req.body['system'])).toEqual([TUTOR_SYSTEM, EDITED]);
+    expect(s.runs().map((r) => r.prompt_version)).toEqual([1, 2]);
   });
 });
 

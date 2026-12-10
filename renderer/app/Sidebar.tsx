@@ -10,6 +10,8 @@ function IconPaths({ screen }: { screen: Screen }) {
       return <path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5" />;
     case 'review':
       return <path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5" />;
+    case 'agents':
+      return <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5" />;
     case 'settings':
       return (
         <>
@@ -61,9 +63,9 @@ function Item({ screen, current, onSelect }: NavProps & { screen: Screen }) {
   );
 }
 
-/** Settings sits apart at the foot of the sidebar, as in a Mac app; the rest stack at the top. */
-export function Sidebar({ current, onSelect }: NavProps) {
-  const top = SCREENS.filter((s) => s !== 'settings');
+/** Agents shows only in Builder mode. Settings sits apart at the foot of the sidebar, as in a Mac app; the rest stack at the top. */
+export function Sidebar({ current, onSelect, builder }: NavProps & { builder: boolean }) {
+  const top = SCREENS.filter((s) => s !== 'settings' && (builder || s !== 'agents'));
   return (
     <nav className="sidebar" aria-label="Sidebar">
       <p className="brand">Apoco</p>

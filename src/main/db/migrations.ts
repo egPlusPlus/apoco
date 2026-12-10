@@ -488,4 +488,25 @@ export const migrations: readonly Migration[] = [
       for (const row of rows) setEnd.run(row.text.length, row.id);
     },
   },
+  {
+    id: 7,
+    name: 'prompt_versions is append-only',
+    // agents-01. Builder mode saves every edit as a new version and agent_runs.prompt_version
+    // names the text that ran, so no row may change or go. As for evidence (migration 2): the
+    // insert guard stops INSERT OR REPLACE (which deletes without firing DELETE triggers while
+    // recursive_triggers is off) and an upsert's DO UPDATE (the guard fires before the conflict).
+    sql: `
+      CREATE TRIGGER prompt_versions_no_update BEFORE UPDATE ON prompt_versions BEGIN
+        SELECT RAISE(ABORT, 'prompt_versions is append-only');
+      END;
+      CREATE TRIGGER prompt_versions_no_delete BEFORE DELETE ON prompt_versions BEGIN
+        SELECT RAISE(ABORT, 'prompt_versions is append-only');
+      END;
+      CREATE TRIGGER prompt_versions_no_replace BEFORE INSERT ON prompt_versions
+        WHEN EXISTS (SELECT 1 FROM prompt_versions
+                     WHERE agent = NEW.agent AND version = NEW.version) BEGIN
+        SELECT RAISE(ABORT, 'prompt_versions is append-only');
+      END;
+    `,
+  },
 ];

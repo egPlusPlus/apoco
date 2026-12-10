@@ -29,6 +29,13 @@ import type {
 import type { NotesBridge, NotesPickResult, NotesView, notesChannels } from '../shared/notesIpc.js';
 import type { UsageMonth, usageChannels } from '../shared/usageIpc.js';
 import type {
+  AgentsBridge,
+  AgentView,
+  BuilderMode,
+  PromptSaveResult,
+  agentsChannels,
+} from '../shared/agentsIpc.js';
+import type {
   ListenBridge,
   ListenResult,
   ListenStartResult,
@@ -100,6 +107,18 @@ const turns: TurnBridge = {
   },
 };
 
+const QUERY_AGENTS: (typeof agentsChannels)['list'] = 'query:agents';
+const PROMPT_SAVE: (typeof agentsChannels)['save'] = 'agent:prompt:save';
+const QUERY_BUILDER: (typeof agentsChannels)['builderMode'] = 'query:builder-mode';
+const SET_BUILDER: (typeof agentsChannels)['setBuilderMode'] = 'settings:builder-mode';
+
+const agents: AgentsBridge = {
+  agents: () => ipcRenderer.invoke(QUERY_AGENTS) as Promise<AgentView[]>,
+  savePrompt: (request) => ipcRenderer.invoke(PROMPT_SAVE, request) as Promise<PromptSaveResult>,
+  builderMode: () => ipcRenderer.invoke(QUERY_BUILDER) as Promise<BuilderMode>,
+  setBuilderMode: (mode) => ipcRenderer.invoke(SET_BUILDER, mode) as Promise<BuilderMode>,
+};
+
 const LISTEN_START: (typeof listenChannels)['start'] = 'voice:listen:start';
 const LISTEN_PCM: (typeof listenChannels)['pcm'] = 'voice:pcm';
 const LISTEN_STOP: (typeof listenChannels)['stop'] = 'voice:listen:stop';
@@ -133,6 +152,7 @@ const bridge: ApocoBridge = {
   ...sessions,
   ...notes,
   ...turns,
+  ...agents,
   ...listen,
 };
 

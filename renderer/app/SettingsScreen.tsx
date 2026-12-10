@@ -8,6 +8,7 @@ import {
   type KeyTestError,
 } from '../../src/shared/ipc';
 import type { KeyView } from '../../src/shared/keyGate';
+import { BuilderSection } from './AgentsScreen';
 import { UsageSection } from './UsageSection';
 import { VoiceSection } from './VoiceSection';
 
@@ -294,13 +295,19 @@ function KeySection({ keyView, onKeyStatus }: KeySectionProps) {
   );
 }
 
-export function SettingsScreen(props: KeySectionProps) {
+interface SettingsProps extends KeySectionProps {
+  builder: boolean;
+  onBuilder: (on: boolean) => void;
+}
+
+export function SettingsScreen({ builder, onBuilder, ...props }: SettingsProps) {
   return (
     <>
       <h1>Settings</h1>
       <KeySection {...props} />
       <VoiceSection />
       <UsageSection />
+      <BuilderSection on={builder} onChange={onBuilder} />
     </>
   );
 }
