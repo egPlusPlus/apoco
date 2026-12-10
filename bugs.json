@@ -154,5 +154,44 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-013",
+    "title": "keyRejected e2e 'draft starts with the answer' check failed once",
+    "expected": "tests/e2e/keyRejected.spec.ts:65 passes every run",
+    "saw": "Failed once in a full run on the notes-02a branch (which doesn't touch that code); passed 3 of 3 on a repeat and in a full rerun",
+    "repro": "Run the full e2e suite repeatedly (--repeat-each) under load and watch keyRejected.spec.ts:65",
+    "severity": "low",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-014",
+    "title": "Desk knocks and typing bursts can pass the 150 ms voiced minimum and be auto-sent",
+    "expected": "Non-speech transients aren't transcribed or sent",
+    "saw": "Unproven with real audio: in a Listener test, a 0.8-peak knock with 40-60 ms decay and 8 key clicks 120 ms apart were transcribed at 150 ms (dropped at 500 ms)",
+    "repro": "Run a recorded desk knock or keyboard burst through Listener with the fake transcriber; check whether whisper returns non-empty text for it",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-015",
+    "title": "Box-filter resampler aliases high frequencies when the AudioContext isn't 16 kHz",
+    "expected": "Resampling to 16 kHz low-passes before decimation",
+    "saw": "Unproven impact: 9-12 kHz tones at 48k input fold into 4-7 kHz at -4.6 to -9.5 dB; only runs if Chromium won't create a 16 kHz AudioContext",
+    "repro": "Feed 9/10/12 kHz tones at 48 kHz through src/shared/pcm.ts and measure the output spectrum",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]

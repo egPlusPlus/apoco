@@ -75,7 +75,11 @@ function seed(db: Db): void {
     T,
   );
   run('INSERT INTO extraction_queue VALUES (?, ?, ?)', id(1), SHA, T);
-  run("INSERT INTO passages VALUES (?, ?, '07 Caching › Eviction', 0, 'LRU evicts')", id(2), id(1));
+  run(
+    "INSERT INTO passages (id, source_id, heading, ord, text, start_offset, end_offset) VALUES (?, ?, '07 Caching › Eviction', 0, 'LRU evicts', 0, 10)",
+    id(2),
+    id(1),
+  );
   run("INSERT INTO concepts VALUES (?, 'cache-aside', 'read through', 'verified', 'notes')", id(3));
   run(
     "INSERT INTO agent_runs VALUES (?, 'extractor', 'claude-x', 'high', NULL, 1, 10, 5, 0, 0, 'end_turn', NULL, 120, ?)",
@@ -174,8 +178,8 @@ describe('schema on launch', () => {
       .object({ attributes: z.string() })
       .parse(core.db.prepare("SELECT attributes FROM spans WHERE name = 'app.boot'").get());
     expect(JSON.parse(row.attributes)).toMatchObject({
-      'db.schema_version': 5,
-      'db.migrations_applied': 5,
+      'db.schema_version': 6,
+      'db.migrations_applied': 6,
     });
   });
 
@@ -197,7 +201,10 @@ describe('schema on launch', () => {
 
 describe('foreign keys', () => {
   it.each([
-    ['passage with an unknown source', "INSERT INTO passages VALUES (?, ?, 'h', 1, 't')"],
+    [
+      'passage with an unknown source',
+      "INSERT INTO passages (id, source_id, heading, ord, text, start_offset, end_offset) VALUES (?, ?, 'h', 1, 't', 0, 1)",
+    ],
     [
       'claim with an unknown concept',
       `INSERT INTO claims VALUES (?, ?, 't', 'r', 'active', '${id(4)}')`,
@@ -374,7 +381,7 @@ describe('passages_fts', () => {
     const db = fresh();
     seed(db);
     db.prepare(
-      "INSERT INTO passages VALUES (?, ?, '08 Sharding', 1, 'Consistent hashing spreads keys')",
+      "INSERT INTO passages (id, source_id, heading, ord, text, start_offset, end_offset) VALUES (?, ?, '08 Sharding', 1, 'Consistent hashing spreads keys', 0, 31)",
     ).run(id(400), id(1));
 
     expect(search(db, 'evicts')).toEqual([id(2)]);
