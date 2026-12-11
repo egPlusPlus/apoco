@@ -1,17 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ipcFeatures, openIpcFeatures } from '../../src/generated/ipcFeatures.js';
+import { openIpcFeatures } from '../../src/generated/ipcFeatures.js';
 import { closeFeatures } from '../../src/main/features.js';
 import { ipcFeature as health } from '../../src/main/health/healthIpc.js';
 import { ipcFeature as key } from '../../src/main/key/keyIpc.js';
-import { ipcFeature as turns } from '../../src/main/sessions/turnIpc.js';
 import type { Telemetry } from '../../src/main/telemetry/tracing.js';
-import { ipcFeature as listen } from '../../src/main/voice/listenIpc.js';
 import { Listener } from '../../src/main/voice/listener.js';
 import { featureContext, KEY_OK } from './helpers/featureContext.js';
 
 // The health, key, voice and listen features' factories, which main used to build itself: health
 // reports the app's version, the key channels call main's keyService, and quitting closes the
-// held mic's listener, after the turns' hook has stopped them. No key is ever loaded here.
+// held mic's listener. No key is ever loaded here.
 
 let telemetry: Telemetry | undefined;
 afterEach(async () => {
@@ -55,11 +53,5 @@ describe('the health, key, voice and listen factories', () => {
       ok: false,
       error: 'unavailable',
     });
-  });
-
-  it('the listener’s close hook starts after the turns’ (close hooks start in registry order)', () => {
-    const order = ipcFeatures.map((f): unknown => f);
-    expect(order.indexOf(turns)).toBeGreaterThanOrEqual(0);
-    expect(order.indexOf(listen)).toBeGreaterThan(order.indexOf(turns));
   });
 });

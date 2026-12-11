@@ -59,6 +59,8 @@ describe('voice IPC', () => {
   it.each([
     ['another origin', 'https://evil.example/'],
     ['a lookalike host', 'app://apoco.evil/'],
+    ['a host that only starts like the app', 'app://apocox/'],
+    ['a file', 'file:///x'],
     ['no frame', undefined],
   ])('refuses a sender from %s, before any dialog opens', async (_label, url) => {
     const { call, picks, adds } = setup();

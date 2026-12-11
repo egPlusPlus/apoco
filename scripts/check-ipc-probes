@@ -135,9 +135,15 @@ typecheck() {
 # failure explicitly: set -e does not apply inside a function whose status is tested.
 check_probe() {
   local name=$1 Name=$2 others
-  git add -A -- src tests || return 1
+  # Everything the probe wrote, wherever it is (the node_modules link is this script's own).
+  git add -A -- . ':(exclude)node_modules' || return 1
   git -c user.name=probe -c user.email=probe@localhost commit --quiet --no-verify \
     -m "probe $name" || return 1
+  if [ -n "$(git status --porcelain -- . ':(exclude)node_modules')" ]; then
+    echo "probe $name left changes outside its commit:"
+    git status --porcelain -- . ':(exclude)node_modules'
+    return 1
+  fi
   # Every change is an added file of this probe's own.
   others=$(git diff --name-status HEAD~1 HEAD | grep -v -E "^A[[:space:]].*[Pp]robe${Name}" || true)
   if [ -n "$others" ]; then
