@@ -430,6 +430,31 @@ h1 {
   gap: 0.375rem;
   margin-top: 1.5rem;
 }
+/*
+ * The session screen is at least a window tall with the composer at its bottom, so a reply
+ * streaming into a short thread grows above it and never moves it (bug-027); once the thread
+ * outgrows the window, useComposerStaysPut scrolls by what streamed in. Not sticky: a sticky
+ * composer hid focus and left no room to read in short or zoomed windows.
+ */
+main:has(> .session) {
+  padding-bottom: 0;
+}
+/* Nor does a scrollbar appearing mid-reply shift it sideways. */
+html:has(.session) {
+  scrollbar-gutter: stable;
+}
+.session {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 4rem);
+}
+.session > button {
+  align-self: flex-start;
+}
+.session > .composer {
+  margin-top: auto;
+  padding: 1.5rem 0;
+}
 .composer textarea,
 .agent-editor textarea {
   box-sizing: border-box;

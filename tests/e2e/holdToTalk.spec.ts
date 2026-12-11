@@ -4,6 +4,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from '@playwright/test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -345,6 +346,124 @@ test('a transcript that lands while the tutor is still replying waits in the com
   db.close();
   expect(sends).toEqual({ n: 0 });
 });
+
+/**
+ * How far Hold to talk drifts from where it first sat, sampled until the tutor's reply finishes
+ * streaming: a press aimed at the button while text streams in must land on it (bug-027). Page
+ * scrolling moves in whole pixels, so a fraction of one is the most a still button can drift.
+ */
+async function holdDriftWhileStreaming(win: Page, hold: Locator, from?: { x: number; y: number }) {
+  await expect(win.getByTestId('streaming')).toHaveCount(1);
+  const first = from ?? (await hold.boundingBox());
+  expect(first).not.toBeNull();
+  let drift = 0;
+  let samples = 0;
+  while ((await win.getByTestId('streaming').count()) > 0) {
+    const box = await hold.boundingBox();
+    if (box !== null && first !== null) {
+      drift = Math.max(drift, Math.abs(box.x - first.x), Math.abs(box.y - first.y));
+      samples++;
+    }
+    await win.waitForTimeout(50);
+  }
+  expect(samples).toBeGreaterThan(10);
+  return drift;
+}
+
+// bug-027: each streamed line used to push the composer down, so a press aimed at the button
+// could land beside it.
+test('Hold to talk stays put while the tutor’s reply streams in', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, false);
+  const hold = await openSession(win, false);
+  expect(await holdDriftWhileStreaming(win, hold)).toBeLessThan(1);
+});
+
+test('in a window too short for the thread, Hold to talk stays in view and put while it streams', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, false);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 420);
+  });
+  await expect.poll(() => win.evaluate('innerHeight')).toBe(420);
+  const hold = await openSession(win, false);
+  expect(await holdDriftWhileStreaming(win, hold)).toBeLessThan(1);
+  const box = await hold.boundingBox();
+  expect(box).not.toBeNull();
+  expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(420);
+});
+
+async function windowHeight(app: ElectronApplication, win: Page, height: number) {
+  await app.evaluate(({ BrowserWindow }, h) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1200, h);
+  }, height);
+  await expect.poll(() => win.evaluate('innerHeight')).toBe(height);
+}
+
+// bug-027 review: a later turn's message and reply land above an on-screen composer; the press
+// that comes the moment the reply starts must still find Hold to talk where it was.
+test('on a second and third turn, a press as the reply starts lands on Hold to talk', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, false);
+  await windowHeight(app, win, 500);
+  const hold = await openSession(win);
+  await win.evaluate('scrollTo(0, 1e6)');
+  for (const turn of ['A second message', 'A third message']) {
+    const before = await hold.boundingBox();
+    expect(before).not.toBeNull();
+    if (before === null) return;
+    const x = before.x + before.width / 2;
+    const y = before.y + before.height / 2;
+    await win.locator('#reply').fill(turn);
+    await win.locator('#reply').press('Enter');
+    await expect(win.getByTestId('streaming')).toHaveCount(1);
+    const landsOn = await win.evaluate(
+      `document.elementFromPoint(${String(x)}, ${String(y)})?.closest('[data-testid=hold-to-talk]') !== null`,
+    );
+    expect(landsOn).toBe(true);
+    expect(await holdDriftWhileStreaming(win, hold, before)).toBeLessThan(1);
+  }
+});
+
+// bug-027 review: page scroll offsets snap to device pixels, so each correction is off by a
+// fraction; the fractions must not add up over a long reply. Lines 17.19 px tall are added
+// straight to the last message, 40 of them, a frame apart.
+for (const factor of [1, 1.25]) {
+  test(`at ${String(factor * 100)}% zoom, 40 lines streamed in leave Hold to talk within a pixel`, async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+    const { app, win } = await launch(dataDir);
+    await setUpVoice(app, win, false);
+    await windowHeight(app, win, 420);
+    await app.evaluate(({ BrowserWindow }, f) => {
+      BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(f);
+    }, factor);
+    await expect.poll(() => win.evaluate('devicePixelRatio')).toBe(factor);
+    await openSession(win);
+    await win.evaluate('scrollTo(0, 1e6)');
+    const drift = await win.evaluate<number>(`new Promise((done) => {
+      const hold = document.querySelector('[data-testid=hold-to-talk]');
+      const last = document.querySelector('.thread > li:last-child');
+      const start = hold.getBoundingClientRect().top;
+      let worst = 0;
+      let lines = 0;
+      const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const step = async () => {
+        const line = document.createElement('div');
+        line.style.height = '17.19px';
+        last.appendChild(line);
+        await frame();
+        worst = Math.max(worst, Math.abs(hold.getBoundingClientRect().top - start));
+        if (++lines < 40) void step();
+        else done(worst);
+      };
+      void step();
+    })`);
+    expect(drift).toBeLessThan(1);
+  });
+}
 
 /** Pastes a small PNG into the reply box, as Cmd+V with an image on the clipboard would. */
 async function pasteImage(win: Page) {
