@@ -62,3 +62,7 @@
 {"t": "2026-12-11T10:25:53Z", "id": "trim-01", "event": "builder_started", "session": "local_c02d86e2-6801-4a63-9d5e-c0989a2b25c1", "effort": "medium", "standby": true}
 {"t": "2026-12-11T10:26:39Z", "id": "ipc-05", "event": "review_started", "round": 3, "head": "5b6a189"}
 {"t": "2026-12-11T10:26:39Z", "id": "trim-01", "event": "model_changed", "model": "fable-5-2", "effort": "medium", "by": "owner"}
+{"t": "2026-12-11T10:27:49Z", "id": "test-02", "event": "builder_started", "session": "local_73dd49fd-8bf8-4c30-a05c-7f27431ca21a", "effort": "low"}
+{"t": "2026-12-11T10:27:49Z", "id": "bug-011 local_3810e49c-c64b-44a1-bb08-67b66a58a41b", "event": "builder_started", "session": "", "standby": true}
+{"t": "2026-12-11T10:27:49Z", "id": "bug-027 local_919ff95a-c9d9-4493-8434-208c79a0061d", "event": "builder_started", "session": "", "standby": true}
+{"t": "2026-12-11T10:27:49Z", "id": "bug-022 local_47212831-3312-4f48-b816-5dd75615e02e", "event": "builder_started", "session": "", "standby": true}
