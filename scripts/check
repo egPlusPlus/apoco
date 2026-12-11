@@ -1,11 +1,132 @@
 #!/usr/bin/env bash
-# Every static check, in order, stopping at the first failure. CI runs this same script.
+# Static checks, then tests. CI runs the full mode, so local and CI can't disagree.
+#   scripts/check            format, lint and types in parallel, each with its cache; if all pass,
+#                            every unit test. The last check before a PR.
+#   scripts/check --changed  format and lint on the files changed since origin/main (committed,
+#                            staged, unstaged and untracked), types on the whole project (tsc can't
+#                            check part of a program; incremental keeps it fast), then only the
+#                            tests vitest finds affected. For use while working.
+# Playwright never runs here: e2e runs only in the Linux container, through scripts/e2e-linux.
+#
+# Caches live in node_modules/.cache/apoco-check, so they go with node_modules and CI starts cold.
+# eslint's cache is keyed on each file and its config, not on the types it imports: a type-aware
+# rule can miss an error a change in another file causes until that file changes. CI's cold run
+# catches it; delete the cache directory to do the same here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -d node_modules ] || npm ci
-step() { printf '\n== %s\n' "$1"; }
-step format;    npx prettier --check .
-step lint;      npx eslint . --max-warnings 0
-step types;     npm run -s typecheck
-step tests;     npx vitest run
-echo; echo "check: all passed"
+
+MODE=full
+case "${1:-}" in
+  '') ;;
+  --changed) MODE=changed ;;
+  *)
+    echo "usage: scripts/check [--changed]" >&2
+    exit 2
+    ;;
+esac
+
+[ -d node_modules ] || scripts/setup-worktree
+
+BIN=node_modules/.bin
+CACHE=node_modules/.cache/apoco-check
+mkdir -p "$CACHE"
+LOGS=$(mktemp -d)
+trap 'rm -rf "$LOGS"' EXIT
+
+PRETTIER=("$BIN/prettier" --check --cache --cache-strategy content --cache-location "$CACHE/prettier")
+ESLINT=("$BIN/eslint" --max-warnings 0 --cache --cache-strategy content --cache-location "$CACHE/eslint")
+VITEST=("$BIN/vitest" run)
+
+# Which files to format-check and lint ("." means all).
+FORMAT_ARGS=(.)
+LINT_ARGS=(.)
+if [ "$MODE" = changed ]; then
+  BASE=$(git merge-base origin/main HEAD) || {
+    echo "check: no common commit with origin/main (git fetch origin?)" >&2
+    exit 2
+  }
+  CHANGED=()
+  while IFS= read -r -d '' f; do
+    [ -f "$f" ] && CHANGED+=("$f")
+  done < <(git diff -z --name-only --no-renames "$BASE" && git ls-files -z --others --exclude-standard)
+  echo "check --changed: ${#CHANGED[@]} file(s) changed since origin/main (${BASE:0:7})"
+
+  FORMAT_ARGS=(--ignore-unknown)
+  LINT_ARGS=(--no-warn-ignored)
+  FORMAT_ALL= LINT_ALL=
+  for f in ${CHANGED[@]+"${CHANGED[@]}"}; do
+    case "$f" in
+      # A config or tool-version change can change the verdict on every file.
+      .prettierrc* | .prettierignore | package-lock.json) FORMAT_ALL=1 ;;
+    esac
+    case "$f" in
+      eslint.config.* | package-lock.json | tsconfig*.json | */tsconfig*.json) LINT_ALL=1 ;;
+    esac
+    FORMAT_ARGS+=("$f")
+    case "$f" in
+      *.ts | *.tsx | *.mts | *.cts | *.js | *.mjs | *.cjs) LINT_ARGS+=("$f") ;;
+    esac
+  done
+  [ -z "$FORMAT_ALL" ] || FORMAT_ARGS=(.)
+  [ -z "$LINT_ALL" ] || LINT_ARGS=(.)
+  # Only flags left: nothing of that kind changed.
+  [ "${#FORMAT_ARGS[@]}" -gt 1 ] || [ "${FORMAT_ARGS[0]}" = . ] || FORMAT_ARGS=()
+  [ "${#LINT_ARGS[@]}" -gt 1 ] || [ "${LINT_ARGS[0]}" = . ] || LINT_ARGS=()
+  VITEST+=(--changed "$BASE" --passWithNoTests)
+fi
+
+# Each static step runs in the background with its output buffered to its own log, so outputs
+# never interleave; a step's log is printed only if it fails.
+STEPS=()
+PIDS=()
+start_step() {
+  local name=$1
+  shift
+  (
+    s=$SECONDS
+    status=0
+    "$@" >"$LOGS/$name" 2>&1 || status=$?
+    echo "$((SECONDS - s))" >"$LOGS/$name.time"
+    exit "$status"
+  ) &
+  STEPS+=("$name")
+  PIDS+=($!)
+}
+skip_step() { printf '  %-7s skipped (%s)\n' "$1" "$2"; }
+
+echo "== static checks (format, lint, types in parallel)"
+if [ "${#FORMAT_ARGS[@]}" -gt 0 ]; then start_step format "${PRETTIER[@]}" "${FORMAT_ARGS[@]}"; fi
+if [ "${#LINT_ARGS[@]}" -gt 0 ]; then start_step lint "${ESLINT[@]}" "${LINT_ARGS[@]}"; fi
+start_step types npm run -s typecheck
+
+FAILED=()
+for i in "${!STEPS[@]}"; do
+  name=${STEPS[$i]}
+  result=pass
+  wait "${PIDS[$i]}" || {
+    result=FAIL
+    FAILED+=("$name")
+  }
+  printf '  %-7s %s (%ss)\n' "$name" "$result" "$(cat "$LOGS/$name.time" 2>/dev/null || echo '?')"
+done
+[ "${#FORMAT_ARGS[@]}" -gt 0 ] || skip_step format "no changed files"
+[ "${#LINT_ARGS[@]}" -gt 0 ] || skip_step lint "no changed source files"
+
+if [ "${#FAILED[@]}" -gt 0 ]; then
+  for name in "${FAILED[@]}"; do
+    printf '\n== %s failed:\n' "$name"
+    cat "$LOGS/$name"
+  done
+  echo
+  echo "check: FAILED: ${FAILED[*]} (tests not run)"
+  exit 1
+fi
+
+printf '\n== tests%s\n' "$([ "$MODE" = changed ] && echo ' (affected by the changes)')"
+if ! "${VITEST[@]}"; then
+  echo
+  echo "check: FAILED: tests"
+  exit 1
+fi
+echo
+echo "check: all passed ($MODE)"

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Makes a fresh worktree ready to build in.
+#   scripts/setup-worktree           install node_modules from npm's local cache (~/.npm), going to
+#                                    the network only for what the cache lacks; skipped when
+#                                    node_modules already matches package-lock.json and this Node
+#   scripts/setup-worktree --force   reinstall anyway
+# Never copies .env files: the app reads its config the same way it does on main.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+FORCE=
+case "${1:-}" in
+  '') ;;
+  --force) FORCE=1 ;;
+  *)
+    echo "usage: scripts/setup-worktree [--force]" >&2
+    exit 2
+    ;;
+esac
+
+# What the install depends on: the lockfile and the Node ABI the native modules are built for.
+STAMP=node_modules/.apoco-setup-stamp
+WANT="$(git hash-object package-lock.json) node-$(node -p process.versions.modules)"
+if [ -z "$FORCE" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$WANT" ]; then
+  echo "setup-worktree: node_modules already matches package-lock.json (--force to reinstall)"
+  exit 0
+fi
+
+start=$SECONDS
+npm ci --prefer-offline --no-audit --no-fund
+echo "$WANT" >"$STAMP"
+echo "setup-worktree: installed in $((SECONDS - start))s"
