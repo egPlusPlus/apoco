@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import type { IpcContract } from './ipc.js';
 
 /**
  * Held-mic listening (architecture "Voice"): the window streams 16 kHz mono PCM to main while
  * the mic is held, and main answers with what whisper.cpp heard. Every channel is an invoke, so
- * a transcript goes back as a reply, to the asking window only. Kept apart from ipc.ts so voice
- * work and other channels don't edit the same lines.
+ * a transcript goes back as a reply, to the asking window only. The listen feature module, with
+ * the voice settings: main's half is src/main/voice/listenIpc.ts, the window's
+ * src/main/voice/listenPreload.ts.
  */
 export const listenChannels = {
   start: 'voice:listen:start',
@@ -74,14 +76,30 @@ export const voicePrefsChannels = {
 export const VoicePrefsSchema = z.strictObject({ reviewFirst: z.boolean() });
 export type VoicePrefs = z.infer<typeof VoicePrefsSchema>;
 
-/** The listening half of window.apoco. */
-export interface ListenBridge {
-  /** Starts a listen, replacing any earlier one. */
-  startListening(): Promise<ListenStartResult>;
-  /** One chunk of 16 kHz mono Int16 (little-endian) samples. */
-  sendPcm(chunk: PcmChunk): Promise<ListenResult>;
-  /** Ends the listen; whatever speech is left is transcribed. */
-  stopListening(listenId: string): Promise<ListenResult>;
-  voicePrefs(): Promise<VoicePrefs>;
-  setVoicePrefs(prefs: VoicePrefs): Promise<VoicePrefs>;
+/** The listen feature's part of the IPC contract (src/shared/ipc.ts): listening and its settings. */
+export const ipcContract = {
+  feature: 'listen',
+  invoke: [
+    listenChannels.start,
+    listenChannels.pcm,
+    listenChannels.stop,
+    voicePrefsChannels.get,
+    voicePrefsChannels.set,
+  ],
+  sync: [],
+  events: [],
+} as const satisfies IpcContract;
+
+/** The listening part of window.apoco (src/main/voice/listenPreload.ts). */
+declare module './ipc.js' {
+  interface ApocoBridge {
+    /** Starts a listen, replacing any earlier one. */
+    startListening(): Promise<ListenStartResult>;
+    /** One chunk of 16 kHz mono Int16 (little-endian) samples. */
+    sendPcm(chunk: PcmChunk): Promise<ListenResult>;
+    /** Ends the listen; whatever speech is left is transcribed. */
+    stopListening(listenId: string): Promise<ListenResult>;
+    voicePrefs(): Promise<VoicePrefs>;
+    setVoicePrefs(prefs: VoicePrefs): Promise<VoicePrefs>;
+  }
 }

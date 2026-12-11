@@ -120,7 +120,7 @@ set -m
 if [ "${#FORMAT_ARGS[@]}" -gt 0 ]; then start_step format "${PRETTIER[@]}" "${FORMAT_ARGS[@]}"; fi
 if [ "${#LINT_ARGS[@]}" -gt 0 ]; then start_step lint "${ESLINT[@]}" "${LINT_ARGS[@]}"; fi
 start_step types npm run -s typecheck
-start_step ipc node scripts/check-ipc-registry.mjs
+start_step ipc node scripts/check-ipc-registry.mjs --all
 set +m
 
 FAILED=()
