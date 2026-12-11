@@ -2,11 +2,11 @@
 
 ## Now
 
-20 of 38 features merged: the db, app shell, key setup and checks, tutor chat with streaming, Markdown and image attachments, Settings, the notes folder and passage splitting, the extractor agent (not wired in yet), Builder mode with locked prompt versions, and voice (whisper transcription, hold to talk). No real Claude key has been used; everything runs against fakes.
+23 of 40 features merged, now including the router (chat-03), the extraction runner (notes-02c) and record-and-replay test fixtures (test-01). No real Claude key has been used; everything runs against fakes.
 
 ## In flight
 
-Nothing. Grind paused on 2026-12-10 for the owner's plugin update.
+Grind resumed 2026-12-10 on eStack 1.4.0: dev-01 (faster checks) and the flaky-test bugs first, then bug-022, then chat-04.
 
 ## Tried and failed
 
@@ -21,4 +21,4 @@ Nothing. Grind paused on 2026-12-10 for the owner's plugin update.
 
 ## Next
 
-notes-02c (wire the extractor into the notes pass), then chat-03/04/07/08, notes-03/04, course-_, review-_, voice-03. Open medium bug: bug-010.
+dev-01, bug-013, bug-011 (flaky, high), bug-022 (bounded Claude calls, high), then chat-04, chat-07, chat-08, notes-03/04, course-_, review-_, voice-03. Open medium bug: bug-010.

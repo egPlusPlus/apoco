@@ -13,4 +13,5 @@ A Mac app (Electron + Next.js static export) that tutors you Socratically on you
 - Risky (PRs wait for the owner's approval): the Claude API key path (storage, IPC, logs), notes and learning data (evidence, migrations), anything that spends API tokens, Electron security settings (sandbox, CSP, IPC surface).
 - Tests never call the real Claude API or use a real key: inject a fake client. A real key costs the owner money and must never reach a test, log or fixture.
 - Recordings (`tests/fixtures/recordings/`) are made only by the owner in record mode (`APOCO_RECORD`, docs/recording.md) and never contain the key; agents and CI never run record mode.
+- Temporary until bug-022: every Claude call sets max_tokens and caps its input explicitly, with a test pinning both.
 - Spans and logs hold sizes, durations and ids, never prompts, replies, transcripts or note text (privacy; the exporter truncates as a backstop, not a license).

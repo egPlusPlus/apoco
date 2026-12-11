@@ -148,6 +148,17 @@
     "notes": "Owner-approved 2026-12-10: record mode is run by the owner only, with their real key, on a made-up sample note; agents and CI never run it; recordings never contain the key."
   },
   {
+    "id": "dev-01",
+    "behavior": "scripts/check runs format, lint and typecheck in parallel with caches and has a --changed mode that checks and tests only what changed since origin/main; scripts/setup-worktree installs dependencies from the local cache",
+    "depends_on": [],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": "scripts/check --changed",
+    "pr": null,
+    "notes": "eStack 1.4.0 templates (shared/templates.md). Full mode stays what CI runs."
+  },
+  {
     "id": "chat-04",
     "behavior": "After each completed tutor turn the grader appends evidence rows (solid, partial or miss, hinted) for the claims it touched, in the background; interrupted turns are skipped",
     "depends_on": ["chat-02", "db-02"],
