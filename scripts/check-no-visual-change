@@ -155,13 +155,18 @@ ONE_PROPERTY_RULE='.sidebar { letter-spacing: 0.5px; }'
 ONE_PROPERTY_NAME='letter-spacing'
 UNUSED_SELECTOR='.check-no-visual-change-self-test'
 UNUSED_RULE="$UNUSED_SELECTOR { color: red; }"
+# The unused-selector tree also changes one property that shows only while a nav item has
+# keyboard focus: only the styles recorded after each Tab can catch it.
+FOCUS_ONLY_RULE='.nav-item:focus-visible { cursor: help; }'
+FOCUS_ONLY_NAME='cursor: default → help'
 # Every self-test tree carries the hover fixture: an image that every nav item loads at start
 # but paints only while hovered. HOVER_PIXELS changes the image's colour and nothing else, so
 # no computed style differs and only the hover screenshots can catch it.
 HOVER_IMAGE='check-no-visual-change-self-test.svg'
 # The image is restated on :hover, since the app's own .nav-item:hover sets the background
-# shorthand, which would reset it; appended last, these longhands win.
-HOVER_RULE=".nav-item { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 0 0; } .nav-item:hover { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 100% 100%; }"
+# shorthand, which would reset it. The class is doubled so these longhands win wherever the
+# app's rule is loaded, before or after the root CSS file.
+HOVER_RULE=".nav-item.nav-item { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 0 0; } .nav-item.nav-item:hover { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 100% 100%; }"
 HOVER_COLOUR='#2050c0'
 HOVER_PIXELS_COLOUR='#c05020'
 
@@ -189,7 +194,7 @@ case "$MODE" in
     pack_self_test "$WORK/base.tar" "$HOVER_COLOUR"
     cp "$WORK/base.tar" "$WORK/unchanged.tar"
     pack_self_test "$WORK/one-property.tar" "$HOVER_COLOUR" "$ONE_PROPERTY_RULE"
-    pack_self_test "$WORK/unused-selector.tar" "$HOVER_COLOUR" "$UNUSED_RULE"
+    pack_self_test "$WORK/unused-selector.tar" "$HOVER_COLOUR" "$UNUSED_RULE $FOCUS_ONLY_RULE"
     pack_self_test "$WORK/hover-pixels.tar" "$HOVER_PIXELS_COLOUR"
     BUILDS=(base unchanged one-property unused-selector hover-pixels)
     ;;
@@ -217,7 +222,8 @@ capture_one() {
     "${RUN[@]}" --name "$NAME-$name" --network none \
       -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" -e "APOCO_VISUAL_PART_JOBS=$PART_JOBS" \
       "$IMAGE" apoco-e2e-run visual-capture "$name" ${PARTS[@]+"${PARTS[@]}"} 2>&1 |
-    while IFS= read -r line; do printf '[%s] %s\n' "$name" "$line"; done
+    while IFS= read -r line; do printf '[%s] %s\n' "$name" "$line"; done ||
+    echo "[$name] the capture did not finish (its container exited $?)" >&2
 }
 
 # Every build, JOBS at a time (in rounds: this Mac's bash 3.2 can't wait for just one).
@@ -292,6 +298,7 @@ echo "check-no-visual-change --self-test ($took):"
 expect unchanged pass ''
 expect one-property fail "$ONE_PROPERTY_NAME"
 expect unused-selector fail "$UNUSED_SELECTOR"
+expect unused-selector fail "$FOCUS_ONLY_NAME"
 expect hover-pixels fail '/hover-' 'computed-style difference'
 [ "$failed" = 0 ] || { echo "check-no-visual-change: self-test FAILED" >&2; exit 1; }
 echo "check-no-visual-change: self-test passed"
