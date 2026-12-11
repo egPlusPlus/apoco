@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import type { IpcContract } from './ipc.js';
 
 /**
- * Session channels (architecture "IPC"). main parses every payload and result with these.
- * Kept apart from ipc.ts so session work and key work don't edit the same lines.
+ * Session channels (architecture "IPC"). main parses every payload and result with these. The
+ * sessions feature module: main's half is src/main/sessions/sessionIpc.ts, the window's
+ * src/main/sessions/sessionPreload.ts. The turns feature's contract is src/shared/turnIpc.ts.
  */
 export const sessionChannels = {
   create: 'session:create',
@@ -12,6 +14,19 @@ export const sessionChannels = {
   get: 'query:session',
   questions: 'query:questions',
 } as const;
+
+/** The sessions feature's part of the IPC contract (src/shared/ipc.ts). */
+export const ipcContract = {
+  feature: 'sessions',
+  invoke: [
+    sessionChannels.create,
+    sessionChannels.draft,
+    sessionChannels.get,
+    sessionChannels.questions,
+  ],
+  sync: [sessionChannels.draftNow],
+  events: [],
+} as const satisfies IpcContract;
 
 /** Session and message ids: ULIDs, upper-case Crockford base32. */
 export const UlidSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -227,14 +242,16 @@ export type OpenQuestion = z.infer<typeof OpenQuestionSchema>;
 export const MAX_OPEN_QUESTIONS = 20;
 export const OpenQuestionsResultSchema = z.array(OpenQuestionSchema).max(MAX_OPEN_QUESTIONS);
 
-/** The session half of window.apoco. */
-export interface SessionBridge {
-  createSession(request: SessionCreateRequest): Promise<SessionView>;
-  saveDraft(request: SessionDraftRequest): Promise<SessionDraftResult>;
-  /** Blocks until main has written the draft. Only for pagehide/beforeunload. */
-  saveDraftNow(request: SessionDraftRequest): SessionDraftResult;
-  getSession(sessionId: string): Promise<SessionView | null>;
-  openQuestions(): Promise<OpenQuestion[]>;
+/** The session part of window.apoco (src/main/sessions/sessionPreload.ts). */
+declare module './ipc.js' {
+  interface ApocoBridge {
+    createSession(request: SessionCreateRequest): Promise<SessionView>;
+    saveDraft(request: SessionDraftRequest): Promise<SessionDraftResult>;
+    /** Blocks until main has written the draft. Only for pagehide/beforeunload. */
+    saveDraftNow(request: SessionDraftRequest): SessionDraftResult;
+    getSession(sessionId: string): Promise<SessionView | null>;
+    openQuestions(): Promise<OpenQuestion[]>;
+  }
 }
 
 // ---- Turns (chat-02): sending a message and streaming the tutor's reply ----
@@ -242,7 +259,8 @@ export interface SessionBridge {
 /**
  * Turn channels (architecture "IPC"). The window asks with these; main answers each turn with
  * turnEvents sent to the asking window only. Apart from sessionChannels so chat-01's stay as
- * they are.
+ * they are. The turns feature module's contract and part of window.apoco are in
+ * src/shared/turnIpc.ts.
  */
 export const turnChannels = {
   send: 'session:send',
@@ -408,13 +426,3 @@ export const TurnEventSchema = z.discriminatedUnion('type', [
 ]);
 export type TurnEvent = z.infer<typeof TurnEventSchema>;
 export type TurnEventType = TurnEvent['type'];
-
-/** The turn half of window.apoco. */
-export interface TurnBridge {
-  sendMessage(request: SessionSendRequest): Promise<SessionSendResult>;
-  respond(request: SessionRespondRequest): Promise<SessionRespondResult>;
-  stopTurn(request: SessionStopRequest): Promise<SessionStopResult>;
-  getThread(sessionId: string): Promise<SessionThread | null>;
-  /** Calls listener with each turn event main sends this window, unparsed; returns unsubscribe. */
-  onTurnEvent(listener: (event: { type: TurnEventType; payload: unknown }) => void): () => void;
-}

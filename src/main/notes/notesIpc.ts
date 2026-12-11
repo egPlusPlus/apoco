@@ -9,6 +9,9 @@ import {
 } from '../../shared/notesIpc.js';
 import { guarded, type IpcLike } from '../ipcGuard.js';
 import type { IpcFeature } from '../ipcHandlers.js';
+import { ExtractionRunner } from './extractionRunner.js';
+import { pickNotesFolder } from './folderDialog.js';
+import { NotesLibrary } from './notesLibrary.js';
 
 export interface NotesStore {
   view(): NotesView;
@@ -65,8 +68,51 @@ declare module '../ipcHandlers.js' {
   }
 }
 
-/** The notes feature's handlers, found and registered by registerIpc. */
-export const ipcFeature: IpcFeature = {
+/**
+ * The notes feature: the folder's watcher (NotesLibrary) and the extraction of its queued notes,
+ * which runs while a key exists. A saved key retries what the account paused; removing it stops
+ * the call in flight. At startup it resumes watching the folder chosen on an earlier run (the
+ * notes view says 'scanning' meanwhile). Quitting stops watching first, so a pass still hashing
+ * drops its result instead of writing to a closing database, then aborts an extraction in flight
+ * (its note stays queued with no try counted) and waits for it to record its agent_runs row.
+ */
+export const ipcFeature: IpcFeature<'notes'> = {
+  open: (app) => {
+    const { db, tracer, log } = app;
+    const library: NotesLibrary = new NotesLibrary({
+      db,
+      tracer,
+      log,
+      appDataDir: app.dataDir,
+      recorded: () => {
+        extraction.kick();
+      },
+    });
+    const extraction: ExtractionRunner = new ExtractionRunner({
+      db,
+      tracer,
+      log,
+      client: () => app.claude.get(),
+      folder: () => library.folderPath(),
+    });
+    app.onKeyReset(() => {
+      extraction.keySaved();
+    });
+    app.onKeyForgotten(() => {
+      extraction.stop();
+    });
+    void library.resume();
+    return {
+      deps: { notes: { store: library, pickFolder: pickNotesFolder, tracer } },
+      // Waits after turns when quitting.
+      closeOrder: 1,
+      close: async () => {
+        library.close();
+        extraction.close();
+        await extraction.idle();
+      },
+    };
+  },
   register: (ipc, deps) => {
     registerNotesIpc(ipc, deps.notes);
   },

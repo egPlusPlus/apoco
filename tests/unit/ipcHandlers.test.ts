@@ -1,4 +1,3 @@
-import { attachmentChannels } from '../../src/shared/attachmentIpc.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,8 +9,6 @@ import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { ipcContracts } from '../../src/generated/ipcContracts.js';
 import { channels, contract, keyEvents, type KeyStatus } from '../../src/shared/ipc.js';
-import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
-import { agentsChannels } from '../../src/shared/agentsIpc.js';
 import { listenChannels, voicePrefsChannels } from '../../src/shared/listenIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
@@ -167,14 +164,10 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session, turn, agents, listen and attachment channel, and every feature module’s', () => {
+  it('the contract is every key and listen channel, and every feature module’s', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
       [
         ...ALL,
-        ...Object.values(sessionChannels),
-        ...Object.values(turnChannels),
-        ...Object.values(attachmentChannels),
-        ...Object.values(agentsChannels),
         ...Object.values(listenChannels),
         ...Object.values(voicePrefsChannels),
         ...ipcContracts.flatMap((c) => [...c.invoke, ...c.sync]),
@@ -182,10 +175,9 @@ describe('registerIpc', () => {
     );
     expect(contract.events).toEqual([
       ...Object.values(keyEvents),
-      ...Object.values(turnEvents),
       ...ipcContracts.flatMap((c) => c.events),
     ]);
-    expect(SYNC).toEqual([sessionChannels.draftNow, ...ipcContracts.flatMap((c) => c.sync)]);
+    expect(SYNC).toEqual(ipcContracts.flatMap((c) => c.sync));
   });
 
   it.each(ALL)('%s refuses a foreign or missing sender and runs nothing', async (channel) => {

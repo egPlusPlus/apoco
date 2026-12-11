@@ -12,9 +12,12 @@ import {
   turnChannels,
 } from '../../shared/sessionIpc.js';
 import type { Db } from '../db/db.js';
+import { appAttachments } from '../attachments/attachmentStore.js';
 import { guarded, type IpcLike } from '../ipcGuard.js';
+import type { IpcFeature } from '../ipcHandlers.js';
+import { appDrafts } from './draftRevisions.js';
 import { listMessages, sessionExists } from './messageStore.js';
-import type { TurnRunner } from './turns.js';
+import { TurnRunner } from './turns.js';
 
 export interface TurnIpcDeps {
   readonly db: Db;
@@ -84,3 +87,44 @@ export function registerTurnIpc(ipc: IpcLike, deps: TurnIpcDeps): void {
     },
   });
 }
+
+declare module '../ipcHandlers.js' {
+  interface IpcDeps {
+    readonly turns: TurnIpcDeps['turns'];
+  }
+}
+
+/**
+ * The turns feature: its TurnRunner, and its handlers (which read sessions' db and tracer).
+ * Removing the key aborts every turn in flight; quitting aborts them too, then waits for each to
+ * store its partial reply, agent_runs row and span before the database closes.
+ */
+export const ipcFeature: IpcFeature<'turns'> = {
+  open: (app) => {
+    const turns = new TurnRunner({
+      db: app.db,
+      attachments: appAttachments(app),
+      tracer: app.tracer,
+      client: () => app.claude.get(),
+      rejectedCurrentKey: (client) => app.claude.rejection(client),
+      drafts: appDrafts(app),
+      events: app.events,
+      log: app.log,
+    });
+    app.onKeyForgotten(() => {
+      turns.abortAll();
+    });
+    return {
+      deps: { turns },
+      // Waits first when quitting: a reply the learner is watching is stored before notes'.
+      closeOrder: 0,
+      close: async () => {
+        turns.abortAll();
+        await turns.settled();
+      },
+    };
+  },
+  register: (ipc, deps) => {
+    registerTurnIpc(ipc, { ...deps.sessions, turns: deps.turns });
+  },
+};

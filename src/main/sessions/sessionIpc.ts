@@ -14,7 +14,8 @@ import {
 } from '../../shared/sessionIpc.js';
 import type { Db } from '../db/db.js';
 import { guarded, guardedSync, type IpcLike } from '../ipcGuard.js';
-import type { DraftRevisions } from './draftRevisions.js';
+import type { IpcFeature } from '../ipcHandlers.js';
+import { appDrafts, type DraftRevisions } from './draftRevisions.js';
 import { createAskSession, getSession, listOpenQuestions, saveDraft } from './sessionStore.js';
 
 export type {
@@ -33,7 +34,8 @@ export interface SessionIpcDeps {
 
 /**
  * The session channels, each behind registerIpc's guard (src/main/ipcGuard.ts) and in a span
- * that holds ids and sizes, never text. registerIpc calls this; nothing else does.
+ * that holds ids and sizes, never text. registerIpc calls this, through ipcFeature; nothing else
+ * does.
  */
 export function registerSessionIpc(ipc: IpcLike, deps: SessionIpcDeps): void {
   const { db, tracer } = deps;
@@ -111,3 +113,19 @@ export function registerSessionIpc(ipc: IpcLike, deps: SessionIpcDeps): void {
     },
   });
 }
+
+declare module '../ipcHandlers.js' {
+  interface IpcDeps {
+    readonly sessions: SessionIpcDeps;
+  }
+}
+
+/** The sessions feature: its drafts' revisions (shared with turns) and its handlers. */
+export const ipcFeature: IpcFeature<'sessions'> = {
+  open: (app) => ({
+    deps: { sessions: { db: app.db, tracer: app.tracer, drafts: appDrafts(app) } },
+  }),
+  register: (ipc, deps) => {
+    registerSessionIpc(ipc, deps.sessions);
+  },
+};
