@@ -431,9 +431,10 @@ h1 {
   margin-top: 1.5rem;
 }
 /*
- * The session screen is at least a window tall and its composer sits at the bottom, sticky:
- * streamed lines grow the thread above it, never move it, so Hold to talk stays where the
- * pointer aimed (bug-027). main drops its bottom padding here; the composer pads itself.
+ * The session screen is at least a window tall with the composer at its bottom, so a reply
+ * streaming into a short thread grows above it and never moves it (bug-027); once the thread
+ * outgrows the window, useComposerStaysPut scrolls by what streamed in. Not sticky: a sticky
+ * composer hid focus and left no room to read in short or zoomed windows.
  */
 main:has(> .session) {
   padding-bottom: 0;
@@ -451,11 +452,8 @@ html:has(.session) {
   align-self: flex-start;
 }
 .session > .composer {
-  position: sticky;
-  bottom: 0;
   margin-top: auto;
   padding: 1.5rem 0;
-  background: var(--surface);
 }
 .composer textarea,
 .agent-editor textarea {

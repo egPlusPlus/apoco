@@ -28,6 +28,7 @@ import { withTranscript } from '../../src/shared/voiceMic';
 import { AttachmentImage, PendingAttachment, useAttachment } from './Attachments';
 import { MicButton } from './MicButton';
 import { TutorMarkdown } from './tutorMarkdown';
+import { useComposerStaysPut } from './useComposerStaysPut';
 
 /** How long typing must pause before the draft is written to sessions.draft. */
 const DRAFT_SAVE_MS = 300;
@@ -117,6 +118,8 @@ interface ComposerProps {
    * revision) before the gate can unmount the composer.
    */
   onRestorer: (restore: Restorer | undefined) => void;
+  /** The composer's box, for keeping it still while the thread grows (bug-027). */
+  boxRef: RefObject<HTMLDivElement | null>;
 }
 
 /** Enter sends, Shift+Enter adds a line (architecture "The composer"); Stop while it streams. */
@@ -127,6 +130,7 @@ function ReplyComposer({
   onSend,
   onStop,
   onRestorer,
+  boxRef,
 }: ComposerProps) {
   const [state, setState] = useState(() => composerStart(session.draft, session.draftRev));
   // The same state, readable at once from event handlers (render reads `state`).
@@ -179,6 +183,7 @@ function ReplyComposer({
 
   return (
     <div
+      ref={boxRef}
       className="composer"
       onDragOver={(e) => {
         e.preventDefault();
@@ -379,6 +384,9 @@ export function SessionScreen({
   }, []);
   const { state, send, stop, respond } = useThread(session.id, startTurn, restore);
   const messages = visibleMessages(state.messages, session.originText);
+  const threadRef = useRef<HTMLOListElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  useComposerStaysPut(threadRef, composerRef);
 
   return (
     <div className="session">
@@ -391,7 +399,7 @@ export function SessionScreen({
           {session.originText}
         </h1>
       </header>
-      <ol className="thread" aria-label="Conversation">
+      <ol ref={threadRef} className="thread" aria-label="Conversation">
         {messages.map((m) => (
           <li key={m.id} className={`message ${m.role}`} data-testid={`message-${m.role}`}>
             {m.role === 'tutor' ? (
@@ -437,6 +445,7 @@ export function SessionScreen({
         onSend={send}
         onStop={state.streaming === null ? undefined : stop}
         onRestorer={onRestorer}
+        boxRef={composerRef}
       />
     </div>
   );

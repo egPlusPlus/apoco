@@ -348,18 +348,26 @@ test('a transcript that lands while the tutor is still replying waits in the com
 });
 
 /**
- * Where Hold to talk sits, sampled until the tutor's reply finishes streaming: a press aimed at
- * the button while text streams in must land on it (bug-027).
+ * How far Hold to talk drifts from where it first sat, sampled until the tutor's reply finishes
+ * streaming: a press aimed at the button while text streams in must land on it (bug-027). Page
+ * scrolling moves in whole pixels, so a fraction of one is the most a still button can drift.
  */
-async function holdPositionsWhileStreaming(win: Page, hold: Locator) {
+async function holdDriftWhileStreaming(win: Page, hold: Locator) {
   await expect(win.getByTestId('streaming')).toHaveCount(1);
-  const seen = new Set<string>();
+  const first = await hold.boundingBox();
+  expect(first).not.toBeNull();
+  let drift = 0;
+  let samples = 0;
   while ((await win.getByTestId('streaming').count()) > 0) {
     const box = await hold.boundingBox();
-    if (box !== null) seen.add(`${String(box.x)},${String(box.y)}`);
+    if (box !== null && first !== null) {
+      drift = Math.max(drift, Math.abs(box.x - first.x), Math.abs(box.y - first.y));
+      samples++;
+    }
     await win.waitForTimeout(50);
   }
-  return seen;
+  expect(samples).toBeGreaterThan(10);
+  return drift;
 }
 
 // bug-027: each streamed line used to push the composer down, so a press aimed at the button
@@ -369,8 +377,7 @@ test('Hold to talk stays put while the tutor’s reply streams in', async () => 
   const { app, win } = await launch(dataDir);
   await setUpVoice(app, win, false);
   const hold = await openSession(win, false);
-  const seen = await holdPositionsWhileStreaming(win, hold);
-  expect(seen.size).toBe(1);
+  expect(await holdDriftWhileStreaming(win, hold)).toBeLessThan(1);
 });
 
 test('in a window too short for the thread, Hold to talk stays in view and put while it streams', async () => {
@@ -382,8 +389,7 @@ test('in a window too short for the thread, Hold to talk stays in view and put w
   });
   await expect.poll(() => win.evaluate('innerHeight')).toBe(420);
   const hold = await openSession(win, false);
-  const seen = await holdPositionsWhileStreaming(win, hold);
-  expect(seen.size).toBe(1);
+  expect(await holdDriftWhileStreaming(win, hold)).toBeLessThan(1);
   const box = await hold.boundingBox();
   expect(box).not.toBeNull();
   expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(420);
