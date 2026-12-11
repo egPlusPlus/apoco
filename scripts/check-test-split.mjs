@@ -6,18 +6,21 @@
 // - the same full test names (describe path and title, it.each cases expanded, as vitest reports
 //   them), each with the same result, as the old file run on the base ref (it runs a copy of it
 //   beside the old path, so its relative imports resolve, and deletes the copy afterwards);
-// - the same tests, read from the source: for every test, its describe path, title (and it.each
-//   table) and body text, compared as written;
+// - the same code, read from the source (scripts/test-split.mjs): every module-level
+//   describe/it/test block whole, and every other module-level statement of the old file moved
+//   unchanged (export aside) into the new files or the new helpers they import, hooks staying
+//   with the state they reset;
 // - every new file passes run alone, and again run alone with --sequence.shuffle (the seed is
 //   printed, so a failure can be rerun).
-// Shared setup moved into a helper isn't compared; the type check and the runs above cover it.
+// A new helper is a relative import of a new file that doesn't exist on the base ref.
 // Exit 0 when all hold, 1 with the differences listed otherwise, 2 on bad arguments.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, normalize } from 'node:path';
 import ts from 'typescript';
 import { z } from 'zod';
+import { compareSplit, withoutBaseCopies } from './test-split.mjs';
 
 const USAGE =
   "usage: scripts/check-test-split <old test file> <new file or 'glob'>... [--base <ref>] [--max-lines <n>]";
@@ -51,9 +54,7 @@ const { base, maxLines, oldFile, patterns } = parseArgs(process.argv.slice(2));
 const problems = [];
 const isGlob = (/** @type {string} */ p) => /[*?[{]/.test(p);
 
-const newFiles = [...new Set(patterns.flatMap((p) => (isGlob(p) ? globSync(p) : [p])))]
-  .filter((f) => !f.includes('__split_base_'))
-  .sort();
+const newFiles = withoutBaseCopies(patterns.flatMap((p) => (isGlob(p) ? globSync(p) : [p])));
 for (const p of patterns) {
   if (!isGlob(p) && !existsSync(p)) problems.push(`missing: ${p}`);
 }
@@ -144,52 +145,36 @@ compare(
 );
 
 /**
- * Every it/test call in files, keyed by describe path, table and title, valued by body text.
+ * The relative .ts imports of files that are new since the base ref: the helpers a split made.
  * @param {string[]} files
  */
-function bodies(files) {
-  /** @type {Map<string, string[]>} */
-  const found = new Map();
-  /** @param {ts.Expression} e */
-  const root = (e) => {
-    while (ts.isCallExpression(e) || ts.isPropertyAccessExpression(e)) e = e.expression;
-    return ts.isIdentifier(e) ? e.text : '';
-  };
+function newHelpers(files) {
+  /** @type {Set<string>} */
+  const found = new Set();
   for (const file of files) {
-    const src = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-    /** @param {ts.Node} n @param {string[]} path */
-    const visit = (n, path) => {
-      const [first] = ts.isCallExpression(n) ? n.arguments : [];
-      const last = ts.isCallExpression(n) ? n.arguments.at(-1) : undefined;
-      if (ts.isCallExpression(n) && first !== undefined && last !== undefined && first !== last) {
-        const kind = root(n.expression);
-        const title = first.getText(src);
-        if (kind === 'describe') {
-          ts.forEachChild(last, (c) => {
-            visit(c, [...path, title]);
-          });
-          return;
-        }
-        if (kind === 'it' || kind === 'test') {
-          const key = [...path, `${n.expression.getText(src)} ${title}`].join(' > ');
-          found.set(key, [...(found.get(key) ?? []), last.getText(src)]);
-          return;
-        }
-      }
-      ts.forEachChild(n, (c) => {
-        visit(c, path);
-      });
-    };
-    visit(src, []);
+    const src = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
+    for (const s of src.statements) {
+      if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier)) continue;
+      const spec = s.moduleSpecifier.text;
+      if (!spec.startsWith('.')) continue;
+      const path = normalize(join(dirname(file), spec.replace(/\.js$/, '.ts')));
+      const onBase =
+        spawnSync('git', ['cat-file', '-e', `${base}:${path}`], { stdio: 'ignore' }).status === 0;
+      if (existsSync(path) && !onBase) found.add(path);
+    }
   }
-  return found;
+  return [...found];
 }
 
-// Same bodies, read from the source.
-compare(bodies([copy]), bodies(newFiles), (key, w, n) =>
-  w.length === n.length
-    ? `source "${key}": body text differs`
-    : `source "${key}": ${String(w.length)} on ${base}, ${String(n.length)} now`,
+// Same code, read from the source.
+problems.push(
+  ...compareSplit(
+    { path: oldFile, text: readFileSync(copy, 'utf8') },
+    [...newFiles, ...newHelpers(newFiles)].map((path) => ({
+      path,
+      text: readFileSync(path, 'utf8'),
+    })),
+  ),
 );
 
 // Each new file on its own, in order and shuffled.

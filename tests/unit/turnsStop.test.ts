@@ -18,10 +18,7 @@ import {
   setup,
   until,
   send,
-  stopTelemetry,
 } from './helpers/turnSetup.js';
-
-afterEach(stopTelemetry);
 
 let telemetry: Telemetry | undefined;
 afterEach(async () => {

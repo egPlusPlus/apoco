@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach } from 'vitest';
 import { z } from 'zod';
 import { AttachmentStore } from '../../../src/main/attachments/attachmentStore.js';
 import type { ClaudeClientDeps } from '../../../src/main/claude/claudeClient.js';
@@ -29,11 +30,10 @@ export const REPLY = ['REPLY-what ', 'do you ', 'think?'];
 export const NOTE = { type: 'text', text: routeNote('answer') };
 
 let telemetry: Telemetry | undefined;
-/** Each test file runs this after every test: it stops the telemetry setup() started. */
-export async function stopTelemetry(): Promise<void> {
+afterEach(async () => {
   await telemetry?.shutdown();
   telemetry = undefined;
-}
+});
 
 export const MessageRow = z.object({
   id: z.string(),

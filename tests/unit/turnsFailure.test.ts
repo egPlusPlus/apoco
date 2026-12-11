@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { offlineFetch } from '../../src/main/claude/selectTransport.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
@@ -10,9 +10,7 @@ import {
 } from '../../src/main/sessions/messageStore.js';
 import { MAX_TURN_TEXT, QuestionTextSchema } from '../../src/shared/sessionIpc.js';
 import { apiError, erroring, fakeTransport, routed, streamed } from './helpers/fakeAnthropic.js';
-import { QUESTION, SENT, REPLY, NOTE, setup, send, stopTelemetry } from './helpers/turnSetup.js';
-
-afterEach(stopTelemetry);
+import { QUESTION, SENT, REPLY, NOTE, setup, send } from './helpers/turnSetup.js';
 
 describe('a turn that fails', () => {
   it.each([

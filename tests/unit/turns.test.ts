@@ -1,21 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { TUTOR_SYSTEM } from '../../src/main/claude/agents.js';
 import { savePrompt } from '../../src/main/claude/promptVersions.js';
 import { hanging, streamed } from './helpers/fakeAnthropic.js';
-import {
-  KEY,
-  QUESTION,
-  SENT,
-  REPLY,
-  NOTE,
-  setup,
-  until,
-  send,
-  stopTelemetry,
-} from './helpers/turnSetup.js';
-
-afterEach(stopTelemetry);
+import { KEY, QUESTION, SENT, REPLY, NOTE, setup, until, send } from './helpers/turnSetup.js';
 
 describe('a turn that completes', () => {
   it('stores your message, streams the reply in order, stores it with content_json and one agent_runs row', async () => {

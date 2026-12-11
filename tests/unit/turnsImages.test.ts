@@ -1,12 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { apiError, streamed } from './helpers/fakeAnthropic.js';
-import { QUESTION, SENT, NOTE, setup, send, stopTelemetry } from './helpers/turnSetup.js';
-
-afterEach(stopTelemetry);
+import { QUESTION, SENT, NOTE, setup, send } from './helpers/turnSetup.js';
 
 describe('images (chat-05)', () => {
   const Image = z.object({
