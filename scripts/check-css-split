@@ -4,7 +4,7 @@
 #                                                        classes and elements; no selector twice
 #   scripts/check-css-split all                          css-03: also, globals.css holds only
 #                                                        tokens, the element reset and reduced motion
-#   --structure-only   skip the visual comparison (scripts/check-no-visual-change, ~20 minutes)
+#   --structure-only   skip the visual comparison (scripts/check-no-visual-change, a few minutes)
 #   --base <ref>       compare how the app looks with another ref instead of origin/main
 set -euo pipefail
 cd "$(dirname "$0")/.."
