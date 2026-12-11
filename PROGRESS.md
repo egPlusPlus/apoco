@@ -21,4 +21,6 @@ Grind resumed 2026-12-10 on eStack 1.4.0: dev-01 (faster checks) and the flaky-t
 
 ## Next
 
+Paused (owner, 2026-12-10): no new feature that adds an IPC channel starts until ipc-04 merges; ipc-01→04 make IPC features register themselves so the four hotspot files stop conflicting.
+
 dev-01, bug-013, bug-011 (flaky, high), bug-022 (bounded Claude calls, high), then chat-04, chat-07, chat-08, notes-03/04, course-_, review-_, voice-03. Open medium bug: bug-010.
