@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Proves that adding an IPC feature edits no shared file (ipc-04): builds two probe features,
+# alpha and beta, each on its own branch from HEAD in a throwaway worktree, and checks that
+#   - each probe only adds files, and every file it adds is its own (its name is in the path):
+#     src/shared/probe<Name>Ipc.ts, src/main/probe<Name>/..., tests/unit/probe<Name>.test.ts;
+#   - each passes the typecheck, its own test and scripts/check-ipc-registry --all;
+#   - git merge-tree merges the two branches with no conflict.
+# Touches nothing in this checkout: the worktrees and branches are removed on exit.
+#   scripts/check-ipc-probes
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+[ -d node_modules ] || scripts/setup-worktree
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/apoco-ipc-probes.XXXXXX")
+TAG="ipc-probe-$$"
+cleanup() {
+  for name in alpha beta; do
+    git worktree remove --force "$WORK/$name" 2>/dev/null || true
+    git branch -D "$TAG-$name" >/dev/null 2>&1 || true
+  done
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# Writes one probe feature into the worktree $1, named $2 (lower case) / $3 (capitalized).
+write_probe() {
+  local dir=$1 p=$2 P=$3
+  mkdir -p "$dir/src/main/probe$P"
+  cat >"$dir/src/shared/probe${P}Ipc.ts" <<EOF
+import type { IpcContract } from './ipc.js';
+
+/** Probe $p (scripts/check-ipc-probes): an IPC feature added without editing a shared file. */
+export const probe${P}Channels = { ping: 'probe-$p:ping' } as const;
+
+export const ipcContract = {
+  feature: 'probe-$p',
+  invoke: [probe${P}Channels.ping],
+  sync: [],
+  events: [],
+} as const satisfies IpcContract;
+
+declare module './ipc.js' {
+  interface ApocoBridge {
+    probe${P}Ping(text: string): Promise<string>;
+  }
+}
+EOF
+  cat >"$dir/src/main/probe$P/probe${P}Ipc.ts" <<EOF
+import { z } from 'zod';
+import { probe${P}Channels } from '../../shared/probe${P}Ipc.js';
+import { guarded } from '../ipcGuard.js';
+import type { IpcFeature } from '../ipcHandlers.js';
+
+declare module '../ipcHandlers.js' {
+  interface IpcDeps {
+    readonly probe$P: { readonly prefix: string };
+  }
+}
+
+export const ipcFeature: IpcFeature<'probe$P'> = {
+  open: () => ({ deps: { probe$P: { prefix: '$p:' } } }),
+  register: (ipc, deps) => {
+    guarded(ipc, probe${P}Channels.ping, {
+      args: z.tuple([z.string().max(64)]),
+      result: z.string(),
+      run: (_span, text) => deps.probe$P.prefix + text,
+    });
+  },
+};
+EOF
+  cat >"$dir/src/main/probe$P/probe${P}Preload.ts" <<EOF
+import type { IpcRenderer } from 'electron';
+import type { ApocoBridge } from '../../shared/ipc.js';
+import type { probe${P}Channels } from '../../shared/probe${P}Ipc.js';
+
+const PING: (typeof probe${P}Channels)['ping'] = 'probe-$p:ping';
+
+export const ipcPreload = (ipc: IpcRenderer): Pick<ApocoBridge, 'probe${P}Ping'> => ({
+  probe${P}Ping: (text) => ipc.invoke(PING, text) as Promise<string>,
+});
+EOF
+  cat >"$dir/tests/unit/probe$P.test.ts" <<EOF
+import { describe, expect, it } from 'vitest';
+import { ipcContracts } from '../../src/generated/ipcContracts.js';
+import { ipcPreloads } from '../../src/generated/ipcPreloads.js';
+import type { IpcSenderEvent } from '../../src/main/ipcGuard.js';
+import { ipcFeature } from '../../src/main/probe$P/probe${P}Ipc.js';
+import { contract } from '../../src/shared/ipc.js';
+import { probe${P}Channels } from '../../src/shared/probe${P}Ipc.js';
+
+type Listener = (event: IpcSenderEvent, ...args: unknown[]) => unknown;
+
+describe('probe $p', () => {
+  it('joins the contract, main and window.apoco from its own files', async () => {
+    expect(ipcContracts.map((c) => c.feature)).toContain('probe-$p');
+    expect(contract.invoke).toContain(probe${P}Channels.ping);
+
+    const handlers = new Map<string, Listener>();
+    const ipc = {
+      handle: (channel: string, listener: Listener) => handlers.set(channel, listener),
+      on: () => undefined,
+    };
+    const opened = ipcFeature.open(undefined as never);
+    ipcFeature.register(ipc, opened.deps as never);
+    const handler = handlers.get(probe${P}Channels.ping);
+    await expect(
+      Promise.resolve(handler?.({ senderFrame: { url: 'app://apoco/' } }, 'x')),
+    ).resolves.toBe('$p:x');
+
+    const sent: unknown[][] = [];
+    const renderer = {
+      invoke: (...args: unknown[]) => {
+        sent.push(args);
+        return Promise.resolve('reply');
+      },
+    };
+    const bridge = ipcPreloads(renderer as never);
+    await expect(bridge.probe${P}Ping('y')).resolves.toBe('reply');
+    expect(sent).toEqual([[probe${P}Channels.ping, 'y']]);
+  });
+});
+EOF
+}
+
+# Typechecks without incremental caches: the probes share this checkout's node_modules.
+typecheck() {
+  node scripts/ipc-registry.mjs &&
+    npx tsc -p tsconfig.main.json --noEmit &&
+    npx tsc -p renderer/tsconfig.json --noEmit &&
+    npx tsc -p tsconfig.json --noEmit
+}
+
+# Commits probe $1 ($2 capitalized) in the current directory and checks it. Each step returns on
+# failure explicitly: set -e does not apply inside a function whose status is tested.
+check_probe() {
+  local name=$1 Name=$2 others
+  # Everything the probe wrote, wherever it is (the node_modules link is this script's own).
+  git add -A -- . ':(exclude)node_modules' || return 1
+  git -c user.name=probe -c user.email=probe@localhost commit --quiet --no-verify \
+    -m "probe $name" || return 1
+  if [ -n "$(git status --porcelain -- . ':(exclude)node_modules')" ]; then
+    echo "probe $name left changes outside its commit:"
+    git status --porcelain -- . ':(exclude)node_modules'
+    return 1
+  fi
+  # Every change is an added file of this probe's own.
+  others=$(git diff --name-status HEAD~1 HEAD | grep -v -E "^A[[:space:]].*[Pp]robe${Name}" || true)
+  if [ -n "$others" ]; then
+    echo "probe $name changed more than its own new files:"
+    echo "$others"
+    return 1
+  fi
+  typecheck || return 1
+  npx vitest run "tests/unit/probe$Name.test.ts" || return 1
+  scripts/check-ipc-registry --all || return 1
+}
+
+failed=0
+for name in alpha beta; do
+  Name="$(printf '%s' "${name:0:1}" | tr '[:lower:]' '[:upper:]')${name:1}"
+  dir="$WORK/$name"
+  git worktree add --quiet -b "$TAG-$name" "$dir" HEAD
+  ln -s "$ROOT/node_modules" "$dir/node_modules"
+  write_probe "$dir" "$name" "$Name"
+  (cd "$dir" && check_probe "$name" "$Name") >"$WORK/$name.log" 2>&1 || {
+    echo "check-ipc-probes: probe $name failed:" >&2
+    tail -40 "$WORK/$name.log" >&2
+    failed=1
+  }
+  [ "$failed" -eq 0 ] && echo "check-ipc-probes: probe $name: own files only, typecheck, its test and check-ipc-registry --all pass"
+done
+[ "$failed" -eq 0 ] || exit 1
+
+if ! git merge-tree --write-tree --name-only "$TAG-alpha" "$TAG-beta" >"$WORK/merge.txt" 2>&1; then
+  echo "check-ipc-probes: the two probes conflict:" >&2
+  cat "$WORK/merge.txt" >&2
+  exit 1
+fi
+echo "check-ipc-probes: ok: git merge-tree merges probe alpha and probe beta with no conflict"

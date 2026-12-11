@@ -1,11 +1,11 @@
 import {
   KeyStatusSchema,
-  keyEvents,
   type KeyRemoveResult,
   type KeySetResult,
   type KeyStatus,
   type KeyTestResult,
 } from '../../shared/ipc.js';
+import { keyEvents } from '../../shared/keyIpc.js';
 import type { EventSink } from '../ipcEvents.js';
 import type { Logger } from '../log/logger.js';
 import { rejectedCurrentKey, type KeyGeneration, type KeyStore } from './keyStore.js';

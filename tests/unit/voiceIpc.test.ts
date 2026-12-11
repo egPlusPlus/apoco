@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IpcSenderEvent } from '../../src/main/ipcGuard.js';
-import { channels, contract, type VoiceKind, type VoicePickResult } from '../../src/shared/ipc.js';
+import { contract, type VoiceKind, type VoicePickResult } from '../../src/shared/ipc.js';
+import { voiceChannels } from '../../src/shared/voiceIpc.js';
 import { registerVoiceIpc, type VoiceModelStore } from '../../src/main/voice/voiceIpc.js';
 
 type Listener = (event: IpcSenderEvent, ...args: unknown[]) => Promise<unknown>;
@@ -50,21 +51,23 @@ const APP = 'app://apoco/';
 describe('voice IPC', () => {
   it('registers exactly voice:status and voice:model:pick', () => {
     const { handlers } = setup();
-    expect([...handlers.keys()].sort()).toEqual([channels.voicePick, channels.voiceStatus].sort());
-    expect(channels.voicePick).toBe('voice:model:pick');
-    expect(channels.voiceStatus).toBe('voice:status');
+    expect([...handlers.keys()].sort()).toEqual([voiceChannels.pick, voiceChannels.status].sort());
+    expect(voiceChannels.pick).toBe('voice:model:pick');
+    expect(voiceChannels.status).toBe('voice:status');
   });
 
   it.each([
     ['another origin', 'https://evil.example/'],
     ['a lookalike host', 'app://apoco.evil/'],
+    ['a host that only starts like the app', 'app://apocox/'],
+    ['a file', 'file:///x'],
     ['no frame', undefined],
   ])('refuses a sender from %s, before any dialog opens', async (_label, url) => {
     const { call, picks, adds } = setup();
-    await expect(call(channels.voicePick, url, { kind: 'whisper' })).rejects.toThrow(
+    await expect(call(voiceChannels.pick, url, { kind: 'whisper' })).rejects.toThrow(
       'unknown sender',
     );
-    await expect(call(channels.voiceStatus, url)).rejects.toThrow('unknown sender');
+    await expect(call(voiceChannels.status, url)).rejects.toThrow('unknown sender');
     expect(picks).toEqual([]);
     expect(adds).toEqual([]);
   });
@@ -77,7 +80,7 @@ describe('voice IPC', () => {
     ['a second argument', { kind: 'whisper' }, '/etc/passwd'],
   ])('answers malformed to %s, without opening a dialog', async (_label, ...payload) => {
     const { call, picks, adds } = setup();
-    expect(await call(channels.voicePick, APP, ...payload)).toEqual({
+    expect(await call(voiceChannels.pick, APP, ...payload)).toEqual({
       ok: false,
       error: 'malformed',
     });
@@ -87,7 +90,7 @@ describe('voice IPC', () => {
 
   it('answers canceled when the dialog is closed without a choice', async () => {
     const { call, adds } = setup({ picked: undefined });
-    expect(await call(channels.voicePick, APP, { kind: 'piper' })).toEqual({
+    expect(await call(voiceChannels.pick, APP, { kind: 'piper' })).toEqual({
       ok: false,
       error: 'canceled',
     });
@@ -96,7 +99,7 @@ describe('voice IPC', () => {
 
   it('checks the file main picked, for the kind asked for', async () => {
     const { call, picks, adds } = setup({ picked: '/models/en.onnx' });
-    expect(await call(channels.voicePick, APP, { kind: 'piper' })).toEqual({
+    expect(await call(voiceChannels.pick, APP, { kind: 'piper' })).toEqual({
       ok: true,
       status: { whisper: null, piper: null },
     });
@@ -110,18 +113,18 @@ describe('voice IPC', () => {
       status: { whisper: { name: 'a.bin', state: 'ok', path: '/Users/me/a.bin' }, piper: null },
     } as unknown as VoicePickResult;
     const { call } = setup({ addResult: leaky });
-    await expect(call(channels.voicePick, APP, { kind: 'whisper' })).rejects.toThrow();
+    await expect(call(voiceChannels.pick, APP, { kind: 'whisper' })).rejects.toThrow();
   });
 
   it('answers status to the app window, and refuses status with a payload', async () => {
     const { call } = setup();
-    expect(await call(channels.voiceStatus, APP)).toEqual({ whisper: null, piper: null });
-    await expect(call(channels.voiceStatus, APP, { kind: 'whisper' })).rejects.toThrow();
+    expect(await call(voiceChannels.status, APP)).toEqual({ whisper: null, piper: null });
+    await expect(call(voiceChannels.status, APP, { kind: 'whisper' })).rejects.toThrow();
   });
 
   it('is in the IPC contract, so the runtime surface check accepts it', () => {
     expect(contract.invoke).toEqual(
-      expect.arrayContaining([channels.voiceStatus, channels.voicePick]),
+      expect.arrayContaining([voiceChannels.status, voiceChannels.pick]),
     );
   });
 });
