@@ -137,10 +137,10 @@
     "repro": "Run scripts/check while several other test suites run in parallel",
     "severity": "high",
     "found_by": "grind",
-    "status": "open",
+    "status": "in_review",
     "regression_test": null,
-    "branch": null,
-    "pr": null,
+    "branch": "fix/bug-011",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/47",
     "notes": " Raised to high 2026-12-10: flaky tests cost every builder a rerun.",
     "flake": {
       "hits": [
@@ -153,6 +153,27 @@
           "t": "2026-12-11T08:30:00Z",
           "test": "tests/unit/notesLibrary.test.ts switching folders mid-pass records only the new folder",
           "by": "ipc-03 reviewer (~5 timeouts, always with Docker e2e running alongside)"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "ipc-05 reviewer round 3",
+          "runs": 4,
+          "fails": 1,
+          "conditions": "probe beta full unit run, other suites loading the machine"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "ipc-05 builder",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "local FORCE_COLOR probe run under load"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "test-02 reviewer round 3",
+          "runs": 8,
+          "fails": 2,
+          "conditions": "full unit suite, machine loaded (2,000-note test on main)"
         }
       ],
       "runs": 5,
@@ -298,10 +319,10 @@
     "repro": "grep maxTokens src/main/claude/claudeClient.ts: `readonly maxTokens?: number` with a default at line 166",
     "severity": "high",
     "found_by": "review",
-    "status": "open",
+    "status": "in_review",
     "regression_test": null,
-    "branch": null,
-    "pr": null
+    "branch": "fix/bug-022",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/46"
   },
   {
     "id": "bug-023",
@@ -365,21 +386,56 @@
     "repro": "scripts/e2e-linux tests/e2e/holdToTalk.spec.ts -g \"still replying waits in the composer\" --repeat-each=100 --workers=3",
     "severity": "high",
     "found_by": "grind",
-    "status": "open",
+    "status": "in_review",
     "flake": {
       "hits": [
         {
           "t": "2026-12-11T09:00:00Z",
           "test": "tests/e2e/holdToTalk.spec.ts still replying waits in the composer",
           "by": "ipc-03 builder and reviewer"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "CI run 48765795039 on PR #43 (no app change)",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "CI e2e"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "ipc-05 reviewer round 4",
+          "runs": 5,
+          "fails": 0,
+          "conditions": "scripts/e2e-linux --repeat-each 5"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "CI run 48765795039 attempt 2 (PR #43)",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "CI e2e"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "CI run 48766624354 (fix/bug-011)",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "CI e2e"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "CI on PR #47 head 0cc5ff2",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "CI e2e"
         }
       ],
       "runs": 555,
       "fails": 30
     },
     "regression_test": null,
-    "branch": null,
-    "pr": null
+    "branch": "fix/bug-027",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/48"
   },
   {
     "id": "bug-028",
@@ -392,6 +448,57 @@
     "status": "open",
     "confirmed": false,
     "prove_by": "Add the media rule above, run --capture-only, expect a pass",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-029",
+    "title": "e2eSandboxLint 'applies to every e2e spec, and every spec launches sandboxed' times out at vitest's default 5 s under full-suite load",
+    "expected": "The test passes under CI load like its siblings",
+    "saw": "TestTimeoutError at 5000 ms in CI run 48758970171 (probe-beta full suite); ~0.9 s alone; siblings set timeout 120_000",
+    "repro": "Run the full unit suite several times concurrently on CI (scripts/check-ipc-probes --methods)",
+    "severity": "high",
+    "found_by": "review",
+    "status": "in_review",
+    "flake": {
+      "hits": [
+        {
+          "t": "2026-12-11T10:30:00Z",
+          "test": "tests/unit/e2eSandboxLint.test.ts applies to every e2e spec",
+          "by": "CI run 48758970171"
+        }
+      ],
+      "runs": 4,
+      "fails": 1
+    },
+    "regression_test": null,
+    "branch": "feat/ipc-05",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/43"
+  },
+  {
+    "id": "bug-030",
+    "title": "Switching notes folders mid-scan still opens and hashes every file of the old folder before the new folder's scan starts",
+    "expected": "syncOnce stops the stale pass as soon as the folder changes, so the new folder's scan starts promptly",
+    "saw": "syncOnce in src/main/notes/notesLibrary.ts checks for a folder change only after hashing every file (found by the bug-011 builder's read of the 'switching folders mid-pass' test)",
+    "repro": "Choose a folder with ~2,000 notes, then choose another folder while the first scan runs; the second scan waits for the first to hash every file",
+    "severity": "medium",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null,
+    "notes": "Unconfirmed by a timed repro. Touches src/ notes code (risky area), so its PR waits for the owner. bug-011 reviewer: the switching-folders test doesn't catch a generation check moved to the top of the loop (a switch during the last read would record the old folder); the bug-030 fix needs a test that holds the last read."
+  },
+  {
+    "id": "bug-031",
+    "title": "CI uploads no e2e test-results when e2e fails, so failures can't be diagnosed from CI",
+    "expected": "A failed e2e job uploads test-results/ (error-context.md, traces) as an artifact",
+    "saw": "bug-027's builder found only gitleaks results uploaded; 4 CI e2e failures today had nothing to download",
+    "repro": "gh run download <failed e2e run>: no test-results artifact",
+    "severity": "low",
+    "found_by": "grind",
+    "status": "open",
     "regression_test": null,
     "branch": null,
     "pr": null

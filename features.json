@@ -474,10 +474,10 @@
     "behavior": "Adding a window.apoco method edits no shared test: each feature pins its own methods (channel, call kind, arguments, events) in a test inside its own feature folder, with the same strength as ipc-01's pin, and tests/unit/preloadSurface.test.ts only checks that every exposed method is pinned by exactly one feature's test. Two probe features on separate branches that each add a window.apoco method change only their own folders, and git merge-tree merges them with zero conflicts while the full unit suite passes on the merge. Every assertion ipc-01's pin makes today still holds somewhere",
     "depends_on": ["ipc-04"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/ipc-05",
     "verify": "scripts/check-ipc-probes --methods",
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/43",
     "notes": "Owner approved 2026-12-11 after ipc-04 showed the pin is the last shared list."
   },
   {
@@ -485,7 +485,7 @@
     "behavior": "scripts/check-no-visual-change builds origin/main and the current tree inside the e2e container, drives both through every screen and state (Home, Session with Markdown and pending attachments, Notes, Settings with key missing, ok, invalid and confirming removal, voice and usage, Agents in Builder mode, the key gate, the mic notice and hold-to-talk on, plus hover, focus-visible and disabled controls) in light, dark and reduced motion, and fails on any difference in any element's computed style or any pixel of the screenshots. It also fails if any selector in the built CSS matches no element in any captured state. Nothing is committed as a baseline",
     "depends_on": [],
     "risky": false,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/css-01",
     "verify": null,
     "pr": "https://github.com/egPlusPlus/apoco/pull/41"
@@ -497,8 +497,8 @@
     "behavior": "renderer/app/globals.css holds only tokens (custom properties, including the dark-mode overrides), the element reset and the reduced-motion rule. The shared classes (primary, secondary, quiet, card, muted, small, mono, dot, link, status, visually-hidden) and the shared element styles (main, h1) move to renderer/app/primitives.css, and the three selectors defined twice (.secondary, .agent-editor textarea, .markdown table) each become one rule. Component rules stay where they are for now. scripts/check-css-split (structure check plus css-01's check) is added here. css-01's check shows no visual change, and the existing tests pass unchanged",
     "depends_on": ["css-01"],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_progress",
+    "branch": "feat/css-02",
     "verify": "scripts/check-css-split primitives",
     "pr": null
   },
@@ -515,15 +515,40 @@
     "pr": null
   },
   {
+    "id": "css-04",
+    "kind": "refactor",
+    "behavior": "scripts/check-no-visual-change against a base finishes in at most 8 minutes on the owner's Mac (about 20 today) while catching every difference it catches today: the hover and focus delta is computed inside the page and only changed cells are returned, base and head are captured in two containers at once, and a screenshot is retaken only when settle finished something. Its --self-test still passes all three cases, and a timing line is printed per stage",
+    "depends_on": ["css-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": "scripts/check-no-visual-change --self-test",
+    "pr": null,
+    "notes": "Proposed by the css-01 builder from a measured profile (side-session-notes/css-01-capture-timing.md): styles() 57%, screenshots 17%, settle 17%. Not to skip hover/focus in reduced motion. Also from css-01 review 3: move the pointer to (0,0) at the start of non-still state() so a clicked nav item's at-rest pixels are captured, and make stillHovering check the hovered element is the target."
+  },
+  {
+    "id": "trim-01",
+    "kind": "refactor",
+    "behavior": "Code nothing uses is gone: no unused files, exports, types, dependencies, CSS rules, scripts or test helpers remain, and code duplicated across features is folded into one place where the copies are truly the same. The app behaves exactly as before (unit, e2e and the no-visual-change check pass unchanged against the base), no test is weakened or deleted except tests of removed dead code, and a dead-code check in scripts/check fails when new unused code is added",
+    "depends_on": ["ipc-05", "css-01", "css-02", "css-03", "test-02"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": "scripts/check-dead-code",
+    "pr": null,
+    "effort": "medium",
+    "notes": "Owner asked 2026-12-11 for /estack:prototype on cutting redundant or unnecessary code as much as possible, after the ipc and css chains. Touches risky areas (key path, notes data, IPC), so the hardened PR waits for owner approval."
+  },
+  {
     "id": "test-02",
     "kind": "refactor",
     "effort": "low",
     "behavior": "tests/unit/turns.test.ts is split by what it tests into files of at most 400 lines each: the shared setup goes to tests/unit/helpers/turnSetup.ts; the completed-turn, edited-prompt, one-at-a-time and privacy blocks go to turns.test.ts; the Stop blocks and 'review findings' go to turnsStop.test.ts; the failure, 401 and returnToDraft blocks go to turnsFailure.test.ts; the image blocks go to turnsImages.test.ts; and the fake API's image and size rules go to fakeAnthropic.test.ts. A codemod moves each describe block verbatim. Measured against origin/main: the same set of full test names (describe path plus title, it.each cases expanded), each with the same result and the same body text, and every new file also passes on its own and with --sequence.shuffle. scripts/check-test-split is added here and can be reused for later splits",
     "depends_on": [],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "merged",
+    "branch": "feat/test-02",
     "verify": "scripts/check-test-split tests/unit/turns.test.ts 'tests/unit/turns*.test.ts' tests/unit/fakeAnthropic.test.ts",
-    "pr": null
+    "pr": "https://github.com/egPlusPlus/apoco/pull/45"
   }
 ]
