@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { z } from 'zod';
-import { NOTE_KINDS, type NoteKind } from '../../shared/notesIpc.js';
+import { NOTE_FAILURES, NOTE_KINDS, type NoteKind } from '../../shared/notesIpc.js';
 import type { Db } from '../db/db.js';
 
 /** A file of the notes folder that was hashed on this pass. */
@@ -67,7 +67,8 @@ export function applyScan(
 
   const enqueue = db.prepare(
     `INSERT INTO extraction_queue (source_id, sha256, queued_at) VALUES (?, ?, ?)
-     ON CONFLICT (source_id) DO UPDATE SET sha256 = excluded.sha256, queued_at = excluded.queued_at`,
+     ON CONFLICT (source_id) DO UPDATE SET sha256 = excluded.sha256, queued_at = excluded.queued_at,
+       tries = 0, retry_at = NULL, failure = NULL`,
   );
   const rehash = db.prepare('UPDATE sources SET sha256 = ?, kind = ? WHERE id = ?');
   const move = db.prepare('UPDATE sources SET path = ?, title = ?, kind = ? WHERE id = ?');
@@ -110,16 +111,19 @@ const ListedRow = z.object({
   kind: z.enum(NOTE_KINDS),
   path: z.string(),
   queued: z.number(),
+  /** Why the extractor gave up on its current bytes, if it did. */
+  failure: z.enum(NOTE_FAILURES).nullable(),
 });
 export type ListedRow = z.infer<typeof ListedRow>;
 
-/** Every file source, and whether its current hash is waiting for the extractor. */
+/** Every file source, whether its current hash is queued, and why it was given up on if so. */
 export function fileSources(db: Db): ListedRow[] {
   return z.array(ListedRow).parse(
     db
       .prepare(
         `SELECT s.id, s.kind, s.path,
-           EXISTS (SELECT 1 FROM extraction_queue q WHERE q.source_id = s.id) AS queued
+           EXISTS (SELECT 1 FROM extraction_queue q WHERE q.source_id = s.id) AS queued,
+           (SELECT q.failure FROM extraction_queue q WHERE q.source_id = s.id) AS failure
          FROM sources s WHERE s.kind IN ('note', 'pdf') AND s.path IS NOT NULL`,
       )
       .all(),

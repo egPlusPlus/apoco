@@ -64,7 +64,15 @@ function listen(scratch: {
 function notes(): IpcDeps['notes'] {
   return {
     store: {
-      view: () => ({ folder: null, files: [], total: 0, skipped: 0 }),
+      view: () => ({
+        folder: null,
+        files: [],
+        total: 0,
+        skipped: 0,
+        extracted: 0,
+        queued: 0,
+        failed: 0,
+      }),
       choose: () => Promise.resolve({ ok: false, error: 'not-a-folder' }),
     },
     pickFolder: () => Promise.resolve(undefined),

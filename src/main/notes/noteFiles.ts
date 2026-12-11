@@ -268,3 +268,34 @@ async function insideRoot(root: string, abs: string, opened: FileStamp): Promise
     return false;
   }
 }
+
+export type ReadNoteResult =
+  | { readonly ok: true; readonly sha256: string; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly reason: HashFailure };
+
+/**
+ * A note's bytes and their SHA-256, read with hashNote's guards: opened read-only without
+ * following a link, a regular file still inside root, no bigger than maxBytes (not read at all
+ * if it is), and unchanged from the first byte to the last.
+ */
+export async function readNote(
+  root: string,
+  abs: string,
+  maxBytes: number,
+): Promise<ReadNoteResult> {
+  let bytes: Uint8Array = new Uint8Array(0);
+  const result = await hashNote(root, abs, {
+    maxBytes,
+    hasher: async (file) => {
+      const chunks: Uint8Array[] = [];
+      const hash = createHash('sha256');
+      for await (const chunk of file.chunks()) {
+        hash.update(chunk);
+        chunks.push(chunk);
+      }
+      bytes = Buffer.concat(chunks);
+      return hash.digest('hex');
+    },
+  });
+  return result.ok ? { ok: true, sha256: result.sha256, bytes } : result;
+}

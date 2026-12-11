@@ -67,6 +67,8 @@ export interface NotesLibraryDeps {
   readonly limits?: Partial<NoteLimits>;
   /** Hashes an open note; injected in tests to hold a pass part-way. */
   readonly hash?: NoteHasher;
+  /** Called after a pass recorded the folder: the extraction queue may have changed. */
+  readonly recorded?: () => void;
 }
 
 const DEBOUNCE_MS = 300;
@@ -179,24 +181,37 @@ export class NotesLibrary implements NotesStore {
   }
 
   view(): NotesView {
-    if (this.folder === undefined) return { folder: null, files: [], total: 0, skipped: 0 };
+    if (this.folder === undefined)
+      return {
+        folder: null,
+        files: [],
+        total: 0,
+        skipped: 0,
+        extracted: 0,
+        queued: 0,
+        failed: 0,
+      };
     const files: NoteFile[] = [];
     for (const row of fileSources(this.deps.db)) {
       const rel = this.recorded.get(row.path);
       if (rel === undefined) continue;
-      files.push({
-        id: row.id,
-        path: rel,
-        kind: row.kind,
-        state: row.queued ? 'queued' : 'current',
-      });
+      files.push(
+        row.failure !== null
+          ? { id: row.id, path: rel, kind: row.kind, state: 'failed', reason: row.failure }
+          : { id: row.id, path: rel, kind: row.kind, state: row.queued ? 'queued' : 'current' },
+      );
     }
     files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const queued = files.filter((f) => f.state === 'queued').length;
+    const failed = files.filter((f) => f.state === 'failed').length;
     return {
       folder: { name: basename(this.folder), state: this.state },
       files: files.slice(0, MAX_LISTED_NOTES),
       total: files.length,
       skipped: this.skipped,
+      extracted: files.length - queued - failed,
+      queued,
+      failed,
     };
   }
 
@@ -211,6 +226,11 @@ export class NotesLibrary implements NotesStore {
       if (this.running === undefined) return;
       await this.running;
     }
+  }
+
+  /** The notes folder's real path, once one is chosen. */
+  folderPath(): string | undefined {
+    return this.folder;
   }
 
   /** Stops watching. Recorded sources stay. */
@@ -364,6 +384,7 @@ export class NotesLibrary implements NotesStore {
         'notes.unhashed': failed,
       });
       if (unstable) this.changed(null);
+      this.deps.recorded?.();
     });
     this.onSynced?.();
   }

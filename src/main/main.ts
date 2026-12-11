@@ -28,6 +28,7 @@ import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
 import { pickNotesFolder } from './notes/folderDialog.js';
+import { ExtractionRunner } from './notes/extractionRunner.js';
 import { NotesLibrary } from './notes/notesLibrary.js';
 import { dataDir } from './paths.js';
 import { DraftRevisions } from './sessions/draftRevisions.js';
@@ -68,6 +69,8 @@ let core: Core | undefined;
 let registered: Registered | undefined;
 /** The notes folder's watcher; stopped on quit. */
 let notes: NotesLibrary | undefined;
+/** Extracts queued notes while a key exists; stopped on quit and when the key is removed. */
+let extraction: ExtractionRunner | undefined;
 let turns: TurnRunner | undefined;
 /** The held mic's listen and its whisper-cli runs; closed (runs killed) on quit. */
 let listener: Listener | undefined;
@@ -166,6 +169,9 @@ function wireIpc(c: Core): void {
     keys,
     resetClient: () => {
       claude.reset();
+      // A key was saved (or found invalid): a pause the account caused ends, and queued notes
+      // are tried with the new key.
+      extraction?.keySaved();
     },
     events,
     log,
@@ -175,6 +181,7 @@ function wireIpc(c: Core): void {
     { db: c.db, tracer: c.telemetry.tracer, ...transport },
     () => {
       turns?.abortAll();
+      extraction?.stop();
     },
     (generation) => keyIpc.rejected(generation),
   );
@@ -205,6 +212,17 @@ function wireIpc(c: Core): void {
     tracer: c.telemetry.tracer,
     log,
     appDataDir: dataDir(c.env),
+    recorded: () => {
+      extraction?.kick();
+    },
+  });
+  const library = notes;
+  extraction = new ExtractionRunner({
+    db: c.db,
+    tracer: c.telemetry.tracer,
+    log,
+    client: () => claude.get(),
+    folder: () => library.folderPath(),
   });
   registered = wireIpcMain({
     health: () =>
@@ -309,6 +327,8 @@ async function closeDown(): Promise<void> {
   // Stop watching first: a pass that is still hashing then drops its result instead of
   // writing to a database that is about to close.
   notes?.close();
+  // Aborts an extraction in flight; its note stays queued with no try counted.
+  extraction?.close();
   // Ends a held mic's listen and kills any whisper-cli still running.
   listener?.close();
   const running = turns;
@@ -319,6 +339,16 @@ async function closeDown(): Promise<void> {
       timer = setTimeout(resolve, QUIT_SETTLE_MS);
     });
     await Promise.race([running.settled(), timeout]).catch(() => undefined);
+    clearTimeout(timer);
+  }
+  // The aborted call records its agent_runs row and span before the database closes.
+  const extracting = extraction;
+  if (extracting !== undefined) {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, QUIT_SETTLE_MS);
+    });
+    await Promise.race([extracting.idle(), timeout]).catch(() => undefined);
     clearTimeout(timer);
   }
   await core?.close().catch((error: unknown) => {

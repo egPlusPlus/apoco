@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   NotesPickResultSchema,
   NotesViewSchema,
+  type NoteFailure,
   type NoteFile,
   type NotesFolderState,
   type NotesPickError,
@@ -36,6 +37,17 @@ const STATE_TEXT: Record<NotesFolderState, string> = {
 const FILE_STATE: Record<NoteFile['state'], string> = {
   queued: 'Queued for extraction',
   current: 'Up to date',
+  failed: 'Couldn’t be read',
+};
+
+/** Why a note couldn't be read; each waits for the file to change before it is tried again. */
+const FAILURE_TEXT: Record<NoteFailure, string> = {
+  'too-large': 'Too long to extract. Split it into smaller notes.',
+  'cut-off': 'The extraction was cut off twice. Shorter notes extract more reliably.',
+  refused: 'Claude declined to extract it, twice.',
+  'unusable-reply': 'The extraction came back unusable, twice.',
+  rejected: 'The request for this note was refused, twice.',
+  'not-saved': 'The extraction couldn’t be saved, twice.',
 };
 
 const plural = (n: number, one: string, many: string) =>
@@ -135,13 +147,22 @@ export function NotesScreen() {
               {view.skipped > 0 &&
                 ` · ${plural(view.skipped, 'other file or folder', 'other files or folders')} passed over`}
             </p>
+            <p className="muted small" data-testid="notes-extraction">
+              {view.extracted.toLocaleString('en-US')} extracted ·{' '}
+              {view.queued.toLocaleString('en-US')} queued
+              {view.failed > 0 && ` · ${view.failed.toLocaleString('en-US')} couldn’t be read`}
+            </p>
           </div>
           {view.files.length > 0 && (
             <ul className="notes-list" aria-label="Notes">
               {view.files.map((file) => (
                 <li key={file.id} data-testid="note-file" data-state={file.state}>
                   <span className="mono">{file.path}</span>
-                  <span className="muted small">{FILE_STATE[file.state]}</span>
+                  <span className="muted small">
+                    {file.reason === undefined
+                      ? FILE_STATE[file.state]
+                      : `${FILE_STATE[file.state]}: ${FAILURE_TEXT[file.reason]}`}
+                  </span>
                 </li>
               ))}
             </ul>

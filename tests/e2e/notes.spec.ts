@@ -34,7 +34,10 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-async function launch(dataDir: string): Promise<{ app: ElectronApplication; win: Page }> {
+async function launch(
+  dataDir: string,
+  env: Record<string, string> = {},
+): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
     chromiumSandbox: true,
     args: APP_ARGS_WITH_KEYRING,
@@ -43,6 +46,7 @@ async function launch(dataDir: string): Promise<{ app: ElectronApplication; win:
       APOCO_DATA_DIR: dataDir,
       APOCO_ENV: 'ci',
       APOCO_TEST_KEY_VERIFIER: 'accept',
+      ...env,
     },
   });
   opened.push(app);
@@ -98,10 +102,12 @@ function db(dataDir: string) {
 }
 
 test('a chosen folder’s notes are recorded by hash, watched, and re-queued only when their bytes change', async () => {
+  // No scripted Claude here: the ci transport is offline, so a note with text stays queued
+  // (notes-02c). A heading-only note has no passage to send and would be taken off at once.
   const dataDir = tempDir('apoco-e2e-');
   const notes = tempDir('apoco-e2e-notes-');
   put(notes, '01-caching.md', '# Caching\nLRU evicts the least recently used.\n');
-  put(notes, 'ch2/02-sharding.markdown', '# Sharding\n');
+  put(notes, 'ch2/02-sharding.markdown', '# Sharding\nSplit rows by key.\n');
   put(notes, 'papers/dynamo.pdf', '%PDF-1.4 fake');
   put(notes, 'diagram.png', 'not a note');
   put(notes, '.obsidian/workspace.md', 'hidden');
@@ -147,7 +153,7 @@ test('a chosen folder’s notes are recorded by hash, watched, and re-queued onl
         kind: 'note',
         title: '02-sharding.markdown',
         path: join(notes, 'ch2', '02-sharding.markdown'),
-        sha256: sha('# Sharding\n'),
+        sha256: sha('# Sharding\nSplit rows by key.\n'),
       },
       {
         kind: 'pdf',
@@ -169,9 +175,9 @@ test('a chosen folder’s notes are recorded by hash, watched, and re-queued onl
       ]);
 
     // Rewritten with the same bytes: not queued. Changed bytes, and a new file: queued.
-    put(notes, 'ch2/02-sharding.markdown', '# Sharding\n');
+    put(notes, 'ch2/02-sharding.markdown', '# Sharding\nSplit rows by key.\n');
     put(notes, '01-caching.md', '# Caching\nLRU evicts the least recently used entry.\n');
-    put(notes, '03-queues.md', '# Queues\n');
+    put(notes, '03-queues.md', '# Queues\nFirst in, first out.\n');
     unlinkSync(join(notes, 'papers', 'dynamo.pdf'));
     await expect
       .poll(() => listed(win), { timeout: 15_000 })
@@ -194,7 +200,7 @@ test('a chosen folder’s notes are recorded by hash, watched, and re-queued onl
         .all(),
     ).toEqual([
       { sha256: sha('# Caching\nLRU evicts the least recently used entry.\n') },
-      { sha256: sha('# Queues\n') },
+      { sha256: sha('# Queues\nFirst in, first out.\n') },
     ]);
   } finally {
     store.close();
@@ -218,10 +224,125 @@ test('a chosen folder’s notes are recorded by hash, watched, and re-queued onl
       ['03-queues.md', 'queued'],
       ['ch2/02-sharding.markdown', 'current'],
     ]);
-  put(notes, 'ch2/02-sharding.markdown', '# Sharding, revised\n');
+  put(notes, 'ch2/02-sharding.markdown', '# Sharding\nSplit rows by key, revised.\n');
   await expect
     .poll(() => listed(again.win), { timeout: 15_000 })
     .toContainEqual(['ch2/02-sharding.markdown', 'queued']);
+});
+
+// notes-02c: with a key, queued notes are extracted one at a time (the scripted transport
+// answers every extraction with one concept and one claim citing the first passage), written
+// with their queue-row delete; PDFs stay queued; a note too big is given up on with its reason;
+// the screen counts extracted, queued and couldn't-be-read.
+test('queued notes are extracted while a key exists, and the screen counts extracted and queued', async () => {
+  const dataDir = tempDir('apoco-e2e-data-');
+  const notes = tempDir('apoco-e2e-notes-');
+  put(notes, '01-caching.md', '# Caching\nLRU evicts the least recently used.\n');
+  put(notes, '02-queues.md', '# Queues\nA queue decouples producers from consumers.\n');
+  put(notes, 'papers/dynamo.pdf', '%PDF-1.4 fake');
+  // More text than one note may send (16 requests of 48K characters): given up on, no call.
+  put(notes, 'big.md', `# Big\n${'word '.repeat(240_000)}\n`);
+  const { app, win } = await launch(dataDir, { APOCO_TEST_CLAUDE: 'fake' });
+  await nextPick(app, notes);
+  await win.getByRole('button', { name: 'Choose notes folder…' }).click();
+
+  await expect
+    .poll(() => listed(win), { timeout: 30_000 })
+    .toEqual([
+      ['01-caching.md', 'current'],
+      ['02-queues.md', 'current'],
+      ['big.md', 'failed'],
+      ['papers/dynamo.pdf', 'queued'],
+    ]);
+  await expect(win.getByTestId('notes-extraction')).toHaveText(
+    '2 extracted · 1 queued · 1 couldn’t be read',
+  );
+  await expect(win.locator('[data-testid="note-file"][data-state="failed"]')).toContainText(
+    'Couldn’t be read: Too long to extract.',
+  );
+
+  const store = db(dataDir);
+  try {
+    expect(
+      store
+        .prepare(
+          `SELECT s.title, k.name, c.status, p.ord
+           FROM claims c JOIN concepts k ON k.id = c.concept_id
+           JOIN claim_passages cp ON cp.claim_id = c.id JOIN passages p ON p.id = cp.passage_id
+           JOIN sources s ON s.id = p.source_id ORDER BY s.title`,
+        )
+        .all(),
+    ).toEqual([
+      { title: '01-caching.md', name: 'Scripted concept', status: 'active', ord: 0 },
+      { title: '02-queues.md', name: 'Scripted concept', status: 'active', ord: 0 },
+    ]);
+    expect(
+      store
+        .prepare(
+          `SELECT s.title, q.tries, q.failure FROM extraction_queue q
+           JOIN sources s ON s.id = q.source_id ORDER BY s.title`,
+        )
+        .all(),
+    ).toEqual([
+      { title: 'big.md', tries: 2, failure: 'too-large' },
+      { title: 'dynamo.pdf', tries: 0, failure: null },
+    ]);
+
+    // Changed bytes: queued again, then extracted again; the old claim (no evidence) is gone.
+    put(notes, '01-caching.md', '# Caching\nLRU evicts the least recently used entry.\n');
+    await expect
+      .poll(() => listed(win), { timeout: 30_000 })
+      .toContainEqual(['01-caching.md', 'queued']);
+    await expect
+      .poll(() => listed(win), { timeout: 30_000 })
+      .toContainEqual(['01-caching.md', 'current']);
+    await expect(win.getByTestId('notes-extraction')).toHaveText(
+      '2 extracted · 1 queued · 1 couldn’t be read',
+    );
+    expect(store.prepare('SELECT count(*) AS n FROM claims').get()).toEqual({ n: 2 });
+    // The big note was never sent: only the two extractions and the re-extraction ran.
+    expect(store.prepare('SELECT count(*) AS n FROM agent_runs').get()).toEqual({ n: 3 });
+  } finally {
+    store.close();
+  }
+});
+
+test('without a key nothing is extracted: notes stay queued', async () => {
+  const dataDir = tempDir('apoco-e2e-data-');
+  const notes = tempDir('apoco-e2e-notes-');
+  put(notes, '01-caching.md', '# Caching\n');
+  const { app, win } = await launch(dataDir, { APOCO_TEST_CLAUDE: 'fake' });
+  await win.evaluate(() =>
+    (globalThis as unknown as { apoco: { removeKey(): Promise<unknown> } }).apoco.removeKey(),
+  );
+  // Notes sits behind the key gate, so the folder is chosen through the bridge itself.
+  await nextPick(app, notes);
+  const picked = await win.evaluate(() =>
+    (
+      globalThis as unknown as { apoco: { pickNotesFolder(): Promise<{ ok: boolean }> } }
+    ).apoco.pickNotesFolder(),
+  );
+  expect(picked.ok).toBe(true);
+  await expect
+    .poll(
+      async () =>
+        await win.evaluate(() =>
+          (
+            globalThis as unknown as { apoco: { notes(): Promise<{ queued: number }> } }
+          ).apoco.notes(),
+        ),
+      { timeout: 15_000 },
+    )
+    .toMatchObject({ total: 1, queued: 1, extracted: 0 });
+  // Give a pass time to run, had it been going to.
+  await win.waitForTimeout(1_500);
+  const store = db(dataDir);
+  try {
+    expect(store.prepare('SELECT count(*) AS n FROM agent_runs').get()).toEqual({ n: 0 });
+    expect(store.prepare('SELECT tries FROM extraction_queue').all()).toEqual([{ tries: 0 }]);
+  } finally {
+    store.close();
+  }
 });
 
 test('refuses the app’s own data folder as a notes folder', async () => {

@@ -204,6 +204,11 @@ export function erroring(type: string, deltas: readonly string[] = ['partial']):
     );
 }
 
+/** A reply sent as these deltas that ends with this stop_reason (max_tokens, refusal…). */
+export function stopped(deltas: readonly string[], stopReason: string): Respond {
+  return () => eventStream(sse([start, ...textEvents(0, deltas), ...end(0, stopReason)]));
+}
+
 /** A non-streamed reply whose text is this JSON (a structured output), with this stop_reason. */
 export function jsonReply(value: unknown, stopReason = 'end_turn'): Respond {
   return () =>
