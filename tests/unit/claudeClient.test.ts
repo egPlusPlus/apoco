@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AGENT_NAMES, type AgentName } from '../../src/main/claude/agents.js';
 import {
   ClaudeClient,
+  inputChars,
   type CallMeta,
   type ClaudeClientDeps,
 } from '../../src/main/claude/claudeClient.js';
@@ -234,7 +235,12 @@ function setup(responses: Respond[], deps: Partial<ClaudeClientDeps> = {}) {
   return { db, client, seen: transport.seen, runs, spans };
 }
 
-const input = { system: SYSTEM, messages: [{ role: 'user' as const, content: PROMPT }] };
+const input = {
+  system: SYSTEM,
+  messages: [{ role: 'user' as const, content: PROMPT }],
+  maxTokens: 1_024,
+  maxInputChars: 100_000,
+};
 const meta = (agent: AgentName = 'grader'): CallMeta => ({ agent, promptVersion: 3 });
 const Answer = z.object({ answer: z.number() });
 
@@ -442,6 +448,106 @@ describe('ClaudeClient failures', () => {
   });
 });
 
+// bug-022: the caller's limits are what is sent and enforced; there is no default to fall back on.
+describe('ClaudeClient limits', () => {
+  it('sends the caller’s maxTokens as max_tokens, streamed or not', async () => {
+    const { client, seen } = setup([
+      json(200, message('{"answer":1}', 'end_turn')),
+      streamed(['{"answer":1}']),
+      streamed(['hi']),
+    ]);
+    await client.structured(meta(), { ...input, maxTokens: 777 }, Answer);
+    await client.structured(meta(), { ...input, maxTokens: 778 }, Answer, { stream: true });
+    await client.streamText(meta('tutor'), { ...input, maxTokens: 779 }, () => undefined);
+    expect(seen.map((req) => req.body['max_tokens'])).toEqual([777, 778, 779]);
+  });
+
+  it('counts every string sent: system, text, image base64 and replayed thinking', () => {
+    expect(
+      inputChars({
+        system: [{ type: 'text', text: 'abc' }],
+        messages: [
+          { role: 'user', content: 'de' },
+          {
+            role: 'assistant',
+            content: [{ type: 'thinking', thinking: 'fgh', signature: 'ij' }],
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'klmn' } },
+            ],
+          },
+        ],
+      }),
+    ).toBe(
+      // Every string value: 'text'+'abc', 'user'+'de', 'assistant'+'thinking'+'fgh'+'ij',
+      // 'user'+'image'+'base64'+'image/png'+'klmn'.
+      4 + 3 + (4 + 2) + (9 + 8 + 3 + 2) + (4 + 5 + 6 + 9 + 4),
+    );
+  });
+
+  // Review of #46: a cap that compares false (NaN) or bounds nothing (Infinity, a value cast past
+  // the type) must refuse the call, not let it through.
+  it.each([
+    ['maxInputChars', Number.NaN],
+    ['maxInputChars', Number.POSITIVE_INFINITY],
+    ['maxInputChars', 0],
+    ['maxInputChars', 1.5],
+    ['maxInputChars', -1],
+    ['maxInputChars', undefined],
+    ['maxTokens', Number.NaN],
+    ['maxTokens', Number.POSITIVE_INFINITY],
+    ['maxTokens', 0],
+    ['maxTokens', 1.5],
+    ['maxTokens', -1],
+    ['maxTokens', undefined],
+  ] as const)('refuses %s = %s without sending anything', async (field, value) => {
+    const { client, seen, runs } = setup([json(200, message('{"answer":1}', 'end_turn'))]);
+    // Built past the type on purpose: this is what a cast or bad arithmetic could hand over.
+    const bad: unknown = { ...input, [field]: value };
+    const result = await client.structured(meta(), bad as typeof input, Answer);
+    const streamedText = await client.streamText(
+      meta('tutor'),
+      bad as typeof input,
+      () => undefined,
+    );
+    expect(result).toMatchObject({ ok: false, error: { kind: 'invalid_limits' } });
+    expect(streamedText).toMatchObject({ ok: false, error: { kind: 'invalid_limits' } });
+    expect(seen).toEqual([]);
+    expect(runs().map((r) => [r.error, r.input_tokens, r.output_tokens])).toEqual([
+      ['InvalidCallLimits', 0, 0],
+      ['InvalidCallLimits', 0, 0],
+    ]);
+  });
+
+  it('sends an input exactly at its cap', async () => {
+    const { client, seen } = setup([json(200, message('{"answer":1}', 'end_turn'))]);
+    const result = await client.structured(
+      meta(),
+      { ...input, maxInputChars: inputChars(input) },
+      Answer,
+    );
+    expect(result.ok).toBe(true);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('refuses an input one character over its cap: nothing sent, one row, no tokens', async () => {
+    const { client, seen, runs, spans } = setup([]);
+    const over = { ...input, maxInputChars: inputChars(input) - 1 };
+    const structured = await client.structured(meta(), over, Answer);
+    const streamedText = await client.streamText(meta('tutor'), over, () => undefined);
+    expect(structured).toMatchObject({ ok: false, error: { kind: 'input_too_large' } });
+    expect(streamedText).toMatchObject({ ok: false, error: { kind: 'input_too_large' } });
+    expect(seen).toEqual([]);
+    expect(runs()).toEqual([
+      expect.objectContaining({ input_tokens: 0, output_tokens: 0, error: 'InputCapExceeded' }),
+      expect.objectContaining({ input_tokens: 0, output_tokens: 0, error: 'InputCapExceeded' }),
+    ]);
+    expect(spans().map((s) => s.status)).toEqual(['error', 'error']);
+  });
+});
+
 describe('ClaudeClient streaming text', () => {
   it('passes each delta to the caller in order and records the final message', async () => {
     const { client, seen, runs } = setup([streamed(['Hel', 'lo', ' there'])]);
@@ -518,7 +624,7 @@ describe('ClaudeClient privacy', () => {
     }
   });
 
-  it('puts only agent, model, effort, token counts and stop_reason on the span', async () => {
+  it('puts only agent, model, effort, token counts, stop_reason and the call’s sizes and limits on the span', async () => {
     const { client, spans } = setup([json(200, message('{"answer":4}', 'end_turn'))]);
     await client.structured(meta('planner'), input, Answer);
     const rows = spans();
@@ -533,6 +639,9 @@ describe('ClaudeClient privacy', () => {
       'claude.cache_read': 900,
       'claude.cache_write': 30,
       'claude.stop_reason': 'end_turn',
+      'claude.input_chars': inputChars(input),
+      'claude.max_input_chars': 100_000,
+      'claude.max_tokens': 1_024,
     });
   });
 

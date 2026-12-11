@@ -33,6 +33,15 @@ import {
 } from './messageStore.js';
 import { routeMessage, routeNote, type Route } from './router.js';
 
+/** The tutor reply's cap, thinking included: the 64,000 a streamed call has always had. */
+export const TUTOR_MAX_TOKENS = 64_000;
+/**
+ * The tutor's input cap (bug-022), as inputChars counts it. Text history isn't trimmed: this is
+ * the API's 32 MB request limit (taken as 32 MiB, the larger reading), and inputChars never
+ * exceeds the body's bytes, so it refuses only requests the API would refuse anyway.
+ */
+export const TUTOR_MAX_INPUT_CHARS = 32 * 1024 * 1024;
+
 /**
  * The part of ClaudeClient a turn uses: the router's structured call, then the tutor's stream.
  * Tests pass a ClaudeClient on a fake transport.
@@ -298,7 +307,13 @@ export class TurnRunner {
 
     const result = await client.streamText(
       { agent: 'tutor', promptVersion: prompt.version, sessionId: turn.sessionId },
-      { system: prompt.text, messages, signal: turn.controller.signal },
+      {
+        system: prompt.text,
+        messages,
+        maxTokens: TUTOR_MAX_TOKENS,
+        maxInputChars: TUTOR_MAX_INPUT_CHARS,
+        signal: turn.controller.signal,
+      },
       (text) => {
         const seq = turn.deltas;
         turn.text += text;
@@ -396,11 +411,15 @@ export function turnError(error: ClaudeError | { readonly kind: 'unrecorded' }):
         : { kind: 'rate_limit', retryAfter: error.retryAfterSeconds };
     case 'context_window':
       return { kind: 'too_long' };
+    // input_too_large: today's 413 for a request over the API's limit was invalid_request, and
+    // it keeps the same message.
     case 'max_tokens':
     case 'unexpected_stop':
     case 'parse':
     case 'aborted':
     case 'invalid_request':
+    case 'input_too_large':
+    case 'invalid_limits':
     case 'unknown':
     case 'unrecorded':
       return { kind: 'failed' };

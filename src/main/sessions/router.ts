@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ClaudeClient } from '../claude/claudeClient.js';
 import type { ClaudeError } from '../claude/errors.js';
 import { currentPrompt } from '../claude/promptVersions.js';
+import { MAX_PROMPT_UTF16 } from '../../shared/agentsIpc.js';
 import type { Db } from '../db/db.js';
 
 /**
@@ -35,6 +36,13 @@ export const ROUTER_MAX_TOKENS = 1_024;
 export const MAX_TUTOR_CHARS = 2_000;
 /** The most of the learner's text sent, in UTF-16 code units: its end, the newest. */
 export const MAX_MESSAGE_CHARS = 4_000;
+/**
+ * The input cap the client enforces (bug-022), as inputChars counts it: the longest prompt the
+ * app saves, plus RouterInput as JSON with every character escaped at worst (6 units, \u0000),
+ * plus room for its keys. Derived from the bounds above, so no input they let through is refused.
+ */
+export const ROUTER_MAX_INPUT_CHARS =
+  MAX_PROMPT_UTF16 + 6 * (MAX_TUTOR_CHARS + MAX_MESSAGE_CHARS) + 100;
 
 /**
  * The last `max` UTF-16 code units of text, never starting on the second half of a surrogate
@@ -162,6 +170,7 @@ export function routeMessage(
           system: prompt.text,
           messages: [{ role: 'user', content: JSON.stringify(input) }],
           maxTokens: ROUTER_MAX_TOKENS,
+          maxInputChars: ROUTER_MAX_INPUT_CHARS,
           signal,
         },
         first ? FirstReply : LaterReply,

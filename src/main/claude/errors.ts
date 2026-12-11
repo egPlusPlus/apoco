@@ -30,6 +30,10 @@ export type ClaudeError =
   | { readonly kind: 'max_tokens'; readonly partialText: string }
   /** The conversation no longer fits the model's context window. */
   | { readonly kind: 'context_window' }
+  /** The input was over the call's maxInputChars, so it was never sent (bug-022). */
+  | { readonly kind: 'input_too_large' }
+  /** maxTokens or maxInputChars wasn't a positive integer, so nothing was sent: a bug. */
+  | { readonly kind: 'invalid_limits' }
   /** Any other stop_reason (tool_use, pause_turn, compaction): this layer sends no tools. */
   | { readonly kind: 'unexpected_stop'; readonly stopReason: string | null }
   /** A structured reply that isn't JSON or doesn't match the caller's schema. */

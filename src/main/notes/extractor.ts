@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ClaudeClient } from '../claude/claudeClient.js';
 import type { ClaudeError } from '../claude/errors.js';
 import { currentPrompt } from '../claude/promptVersions.js';
+import { MAX_PROMPT_UTF16 } from '../../shared/agentsIpc.js';
 import type { Db } from '../db/db.js';
 
 /** A current passage of the note, as the extractor needs it. */
@@ -81,6 +82,15 @@ export const EXTRACTION_BUDGET: ExtractionBudget = { batchChars: 48_000, maxBatc
  * result); notes-02c tries a hash at most twice.
  */
 export const EXTRACTOR_MAX_TOKENS = 16_000;
+
+/**
+ * The input cap the client enforces for one batch (bug-022), as inputChars counts it: the
+ * longest prompt the app saves, the batch's passage JSON (at most batchChars, as batch()
+ * measures it) and room for the {"passages":…} wrapper. A batch batch() accepts always fits.
+ */
+export function extractorMaxInputChars(batchChars: number): number {
+  return MAX_PROMPT_UTF16 + batchChars + 64;
+}
 
 /** Longest fields kept; a longer one is dropped as invalid rather than cut. */
 const LIMITS = { name: 200, summary: 2_000, claim: 1_000, rubric: 2_000 } as const;
@@ -228,6 +238,7 @@ async function run(
           { role: 'user', content: JSON.stringify({ passages: items.map((i) => i.sent) }) },
         ],
         maxTokens: EXTRACTOR_MAX_TOKENS,
+        maxInputChars: extractorMaxInputChars(budget.batchChars),
         ...(signal === undefined ? {} : { signal }),
       },
       ExtractionReply,

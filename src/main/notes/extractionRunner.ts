@@ -431,11 +431,13 @@ export class ExtractionRunner {
         return 'suspect';
       case 'max_tokens':
       case 'context_window':
+      case 'input_too_large':
         return this.noteFailed(row, 'cut-off');
       case 'refusal':
         return this.noteFailed(row, 'refused');
       case 'parse':
       case 'unexpected_stop':
+      case 'invalid_limits':
       case 'unknown':
         return this.noteFailed(row, 'unusable-reply');
     }
