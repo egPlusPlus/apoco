@@ -19,27 +19,30 @@ export function composerKeyAction(event: ComposerKey, text: string): ComposerAct
   return text.trim() === '' ? 'swallow' : 'send';
 }
 
-/** Where the composer's box was and is, in window pixels, and how tall the window is. */
-export interface ComposerMove {
-  /** The box's top before the thread above it changed. */
-  readonly before: number;
-  /** The box's top now. */
-  readonly after: number;
+/** Where the composer should sit and where it is, in window pixels, and the page's scroll. */
+export interface ComposerPlace {
+  /** Where it should stay on screen: its top when last placed, kept unrounded. */
+  readonly target: number;
+  /** Its top now. */
+  readonly top: number;
   readonly height: number;
+  readonly scrollY: number;
   readonly viewportHeight: number;
 }
 
 /**
- * How far to scroll so the composer stays where it was on screen after the thread above it grew
- * (bug-027): a press aimed at Hold to talk while a reply streams must land on it. Only while the
- * composer was in view; one off screen is left where the page puts it.
+ * The page scroll that puts the composer back where it was on screen after the thread above it
+ * changed (bug-027), or null to leave the page alone: it is already there, or it was not in view.
+ * Absolute, from the unrounded target, so the page's whole-pixel snapping never adds up.
  */
-export function keepComposerStillBy({
-  before,
-  after,
+export function composerScrollTo({
+  target,
+  top,
   height,
+  scrollY,
   viewportHeight,
-}: ComposerMove): number {
-  const wasInView = before < viewportHeight && before + height > 0;
-  return wasInView ? after - before : 0;
+}: ComposerPlace): number | null {
+  const wasInView = target < viewportHeight && target + height > 0;
+  if (!wasInView || top === target) return null;
+  return scrollY + top - target;
 }
