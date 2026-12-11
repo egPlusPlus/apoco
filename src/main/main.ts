@@ -11,11 +11,9 @@ import {
 } from 'electron';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { channels } from '../shared/ipc.js';
 import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { ClientHolder } from './claude/clientHolder.js';
 import { selectClaudeTransport } from './claude/selectTransport.js';
-import { checkHealth } from './health.js';
 import { closeFeatures, type Closable, type FeatureContext } from './features.js';
 import { openWindowRequest } from './externalLinks.js';
 import { appWindowsSink } from './ipcEvents.js';
@@ -30,11 +28,7 @@ import { selectVerifier } from './key/selectVerifier.js';
 import { dataDir } from './paths.js';
 import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
 import { inSpan } from './telemetry/tracing.js';
-import { pickModelFile } from './voice/modelDialog.js';
 import { lockPermissions } from './mediaPermission.js';
-import { Listener } from './voice/listener.js';
-import { selectTranscriber } from './voice/selectTranscriber.js';
-import { VoiceModels } from './voice/voiceModels.js';
 
 const SCHEME = 'app';
 const ORIGIN = APP_ORIGIN;
@@ -64,8 +58,6 @@ let core: Core | undefined;
 let registered: Registered | undefined;
 /** What each feature module's factory built, for its close hook on quit. */
 let features: readonly Closable[] = [];
-/** The held mic's listen and its whisper-cli runs; closed (runs killed) on quit. */
-let listener: Listener | undefined;
 const log = openLog();
 
 function rendererRoot(): string {
@@ -179,12 +171,20 @@ function wireIpc(c: Core): void {
     (generation) => keyIpc.rejected(generation),
   );
   const context: FeatureContext = {
+    env: c.env,
+    host: {
+      version: app.getVersion(),
+      isPackaged: app.isPackaged,
+      getAppPath: () => app.getAppPath(),
+      resourcesPath: process.resourcesPath,
+    },
     db: c.db,
     tracer: c.telemetry.tracer,
     log,
     dataDir: dataDir(c.env),
     events,
     claude,
+    key: keyIpc,
     onKeyReset: (run) => {
       keyReset.push(run);
     },
@@ -192,30 +192,11 @@ function wireIpc(c: Core): void {
       keyForgotten.push(run);
     },
   };
-  // Each feature module builds its own services (sessions, turns, attachments, agents, notes,
-  // usage); main builds only what is not yet a feature module.
+  // Each feature module builds its own services; main builds only the key and the Claude client
+  // every feature shares.
   const opened = openIpcFeatures(context);
   features = opened.opened;
-  const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
-  const whisperHost = {
-    isPackaged: app.isPackaged,
-    getAppPath: () => app.getAppPath(),
-    resourcesPath: process.resourcesPath,
-  };
-  listener = new Listener({
-    source: selectTranscriber(c.env, whisperHost, () => voiceModels.whisperPath()),
-    tracer: c.telemetry.tracer,
-  });
-  registered = wireIpcMain({
-    health: () =>
-      checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
-    keys: keyIpc,
-    voice: { models: voiceModels, pickFile: pickModelFile },
-    listen: { listener, db: c.db, tracer: c.telemetry.tracer },
-    ...opened.deps,
-  });
-  // Re-check stored models in the background; voice:status says 'checking' until it's done.
-  void voiceModels.verify();
+  registered = wireIpcMain(opened.deps);
 }
 
 function createWindow(): void {
@@ -300,12 +281,10 @@ let closing: Promise<void> | undefined;
  * and span, then flushes telemetry and closes the database. Never rejects.
  */
 async function closeDown(): Promise<void> {
-  // Each feature's close hook stops its work at once; the waits, each up to QUIT_SETTLE_MS, come
-  // after, in closeOrder (turns, then notes' extraction).
-  const settling = closeFeatures(features, QUIT_SETTLE_MS);
-  // Ends a held mic's listen and kills any whisper-cli still running.
-  listener?.close();
-  await settling;
+  // Each feature's close hook stops its work at once, in the registry's order; the waits, each up
+  // to QUIT_SETTLE_MS, come after, in closeOrder (turns, then notes' extraction).
+  // Listen's hook ends a held mic's listen and kills any whisper-cli still running.
+  await closeFeatures(features, QUIT_SETTLE_MS);
   await core?.close().catch((error: unknown) => {
     log.error('app.close_failed', { error });
   });

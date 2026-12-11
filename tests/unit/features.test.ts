@@ -203,7 +203,15 @@ function context(responses: Respond[] = [], structured: Respond[] | Respond = ro
   );
   const events: { channel: string; payload: unknown }[] = [];
   const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const unused = () => Promise.reject(new Error('not used'));
   const app: FeatureContext = {
+    env: { APOCO_ENV: 'ci' },
+    host: {
+      version: '0.0.0-test',
+      isPackaged: false,
+      getAppPath: () => tmpdir(),
+      resourcesPath: tmpdir(),
+    },
     db,
     tracer: telemetry.tracer,
     log,
@@ -214,6 +222,7 @@ function context(responses: Respond[] = [], structured: Respond[] | Respond = ro
       },
     },
     claude,
+    key: { status: unused, save: unused, test: unused, remove: unused },
     onKeyReset: (run) => {
       reset.push(run);
     },
@@ -262,21 +271,7 @@ function register(app: FeatureContext, opened: ReturnType<typeof openIpcFeatures
       sync.push(channel);
     },
   };
-  const unused = () => Promise.reject(new Error('not used'));
-  registerIpc(ipc, {
-    health: unused,
-    keys: { status: unused, save: unused, test: unused, remove: unused },
-    voice: {
-      models: { status: () => ({ whisper: null, piper: null }), add: unused },
-      pickFile: unused,
-    },
-    listen: {
-      listener: { start: unused, push: unused, stop: unused },
-      db: app.db,
-      tracer: app.tracer,
-    },
-    ...opened.deps,
-  });
+  registerIpc(ipc, opened.deps);
   const call = async (channel: string, ...args: unknown[]) => {
     const handler = handlers.get(channel);
     if (handler === undefined) throw new Error(`no handler for ${channel}`);

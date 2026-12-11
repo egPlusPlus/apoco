@@ -27,6 +27,9 @@ jobs:
       - run: npm ci
       - name: Static checks
         run: scripts/check
+      # Two probe IPC features, each on its own branch, must merge with no conflict (ipc-04).
+      - name: IPC probes
+        run: scripts/check-ipc-probes
       - name: Build
         run: npm run build
       - name: Trace check
