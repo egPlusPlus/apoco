@@ -11,9 +11,13 @@ const EnvSchema = z.object({
   /**
    * e2e only: 'fake' streams a scripted tutor reply instead of calling Anthropic. Ignored unless
    * APOCO_ENV=ci and the app is unpackaged; with APOCO_ENV=ci Claude is never called anyway.
-   * 'fake-markdown' streams a scripted reply written in Markdown, with HTML and links in it.
+   * 'fake-markdown' streams a scripted reply written in Markdown, with HTML and links in it;
+   * 'fake-markdown-all' one that also uses every block the tutor's Markdown can render;
+   * 'fake-stall' starts a reply and sends no words, so the app stays mid-stream (css-01).
    */
-  APOCO_TEST_CLAUDE: z.enum(['fake', 'fake-markdown']).optional(),
+  APOCO_TEST_CLAUDE: z
+    .enum(['fake', 'fake-markdown', 'fake-markdown-all', 'fake-stall'])
+    .optional(),
   /** e2e only: 'fake' answers every utterance with a fixed line. Same gating as APOCO_TEST_CLAUDE. */
   APOCO_TEST_WHISPER: z.enum(['fake']).optional(),
   /**

@@ -23,13 +23,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 
-docker info >/dev/null 2>&1 || { echo "e2e-linux: Docker isn't running" >&2; exit 1; }
-
-# Run by the ID just built: another worktree rebuilding the shared tag can't swap it mid-run.
-IMAGE=$(docker build -q -t apoco-e2e ops/e2e)
-KEY=$({ cat package-lock.json; echo "$IMAGE"; } | shasum -a 256 | cut -c1-16)
-VOLUME="apoco-e2e-nm-$KEY"
-
 # Unique per run, so several worktrees can run at once.
 NAME="apoco-e2e-$(basename "$ROOT" | tr -c 'a-zA-Z0-9_.-\n' '-')-$$-$RANDOM"
 OUT=$(mktemp -d)
@@ -62,20 +55,10 @@ run_step() {
   return "$status"
 }
 
-# No host environment passes through: only what is named here.
-RUN=(docker run -i --rm --init --shm-size=1g --security-opt "seccomp=$ROOT/ops/e2e/seccomp.json")
-
-# Dependencies: npm ci once per lockfile, under a lock inside the volume.
-install_deps() {
-  COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - package.json package-lock.json |
-    "${RUN[@]}" --name "$NAME-install" -v "$VOLUME:/work/node_modules" "$IMAGE" apoco-e2e-run install
-}
+# The image, the dependency volume, RUN, install_deps and existing_files.
+# shellcheck source=lib/e2e-container.sh
+. scripts/lib/e2e-container.sh
 run_step install_deps
-
-existing_files() {
-  git ls-files -z --cached --others --exclude-standard |
-    while IFS= read -r -d '' f; do [ -e "$f" ] && printf '%s\0' "$f"; done
-}
 
 # Exits with Playwright's code (the container's), or 1 if packing the source failed.
 run_tests() {

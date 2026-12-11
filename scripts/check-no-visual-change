@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Fails if the current tree looks different from a base commit anywhere in the app.
+#   scripts/check-no-visual-change [--base REF]   REF defaults to origin/main
+#   scripts/check-no-visual-change --capture-only only drive the current tree; fail on unused CSS
+#   scripts/check-no-visual-change --self-test    prove the check works (see below)
+#
+# Inside the e2e container (as scripts/e2e-linux: no window opens on this Mac, no network, the
+# sandbox on), builds REF and the current tree (the files git tracks or would track, uncommitted
+# edits included), drives each through every screen and state in tests/visual/capture.spec.ts, in
+# light, dark and reduced motion, with every focusable control focused by keyboard and every
+# control hovered, and fails on:
+#   - any difference in any element's computed style (custom properties aside: the values that
+#     use them are compared), or in any pixel of any screenshot;
+#   - any selector in the current tree's built CSS that matches no element in any captured state.
+# Nothing is saved as a baseline: both sides are rendered fresh, on the same machine, each run.
+# The report and the screenshots that differ land in test-results/visual/.
+#
+# --self-test runs the check four times against the current tree (plus a hover fixture: an image
+# the nav items paint only while hovered) as its own base: unchanged (must pass), with one CSS
+# property changed (must fail, naming it), with one rule whose selector matches nothing (must
+# fail, naming it), and with only the hover image's colour changed (must fail on hover
+# screenshots alone, no computed style differing). It exits 0 only if all four do.
+#
+# Known limit: a running endless animation (animation-iteration-count: infinite) is cancelled
+# before each moment is read, so an edit inside its @keyframes changes nothing the check sees.
+# The app has no @keyframes today.
+#
+# The two trees must share package-lock.json: this compares how the app looks, not dependencies.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+
+BASE=origin/main
+MODE=compare
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --base)
+      BASE=${2:?--base needs a commit}
+      shift 2
+      ;;
+    --capture-only)
+      MODE=capture
+      shift
+      ;;
+    --self-test)
+      MODE=self-test
+      shift
+      ;;
+    *)
+      echo "usage: scripts/check-no-visual-change [--base REF | --capture-only | --self-test]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+NAME="apoco-visual-$(basename "$ROOT" | tr -c 'a-zA-Z0-9_.-\n' '-')-$$-$RANDOM"
+OUT=$(mktemp -d)
+WORK=$(mktemp -d)
+JOB=
+cleanup() {
+  docker rm -f "$NAME-install" "$NAME" >/dev/null 2>&1 || true
+  rm -rf "$OUT" "$WORK"
+}
+# As in scripts/e2e-linux: steps run in the background so a signal removes the container at once.
+on_signal() {
+  trap - INT TERM
+  echo "check-no-visual-change: interrupted, removing the container" >&2
+  cleanup
+  [ -z "$JOB" ] || kill "$JOB" 2>/dev/null || true
+  exit "$1"
+}
+trap cleanup EXIT
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+run_step() {
+  "$@" &
+  JOB=$!
+  local status=0
+  wait "$JOB" || status=$?
+  JOB=
+  return "$status"
+}
+
+# The image, the dependency volume, RUN, install_deps and existing_files.
+# shellcheck source=lib/e2e-container.sh
+. scripts/lib/e2e-container.sh
+
+# The current tree, as tar: what the capture code comes from, and the head that is checked.
+pack_current() {
+  existing_files | COPYFILE_DISABLE=1 tar --null -T - --no-xattrs --no-mac-metadata -cf "$1"
+}
+
+# The first CSS file the root layout imports: where the self-test's changes go.
+root_css() {
+  local css
+  css=$(sed -n "s/^import '\.\/\(.*\.css\)';$/\1/p" renderer/app/layout.tsx | head -1)
+  [ -n "$css" ] || {
+    echo "check-no-visual-change: renderer/app/layout.tsx imports no CSS file" >&2
+    exit 1
+  }
+  echo "renderer/app/$css"
+}
+
+# A self-test tree, as tar: the current tree plus the hover fixture (HOVER_RULE and its image
+# in HOVER_COLOUR), with an optional extra rule appended to the root CSS file.
+pack_self_test() {
+  local tar=$1 colour=$2 rule=${3:-} dir
+  dir=$(mktemp -d "$WORK/tree.XXXXXX")
+  tar -xf "$WORK/tool.tar" -C "$dir"
+  printf '\n%s\n' "$HOVER_RULE" >>"$dir/$(root_css)"
+  [ -z "$rule" ] || printf '\n%s\n' "$rule" >>"$dir/$(root_css)"
+  mkdir -p "$dir/renderer/public"
+  printf '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="%s"/></svg>\n' \
+    "$colour" >"$dir/renderer/public/$HOVER_IMAGE"
+  COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf "$tar" -C "$dir" .
+}
+
+# The self-test's changes. ONE_PROPERTY changes a single property on an element every screen
+# shows; UNUSED is a rule no element matches. Their names are what the reports must mention.
+ONE_PROPERTY_RULE='.sidebar { letter-spacing: 0.5px; }'
+ONE_PROPERTY_NAME='letter-spacing'
+UNUSED_SELECTOR='.check-no-visual-change-self-test'
+UNUSED_RULE="$UNUSED_SELECTOR { color: red; }"
+# Every self-test tree carries the hover fixture: an image that every nav item loads at start
+# but paints only while hovered. HOVER_PIXELS changes the image's colour and nothing else, so
+# no computed style differs and only the hover screenshots can catch it.
+HOVER_IMAGE='check-no-visual-change-self-test.svg'
+# The image is restated on :hover, since the app's own .nav-item:hover sets the background
+# shorthand, which would reset it; appended last, these longhands win.
+HOVER_RULE=".nav-item { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 0 0; } .nav-item:hover { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 100% 100%; }"
+HOVER_COLOUR='#2050c0'
+HOVER_PIXELS_COLOUR='#c05020'
+
+pack_current "$WORK/tool.tar"
+case "$MODE" in
+  compare)
+    git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || {
+      echo "check-no-visual-change: no commit $BASE (git fetch origin?)" >&2
+      exit 2
+    }
+    if ! git show "$BASE:package-lock.json" | cmp -s - package-lock.json; then
+      echo "check-no-visual-change: package-lock.json differs from $BASE; this compares only" >&2
+      echo "  how the app looks, so change dependencies in a PR of their own" >&2
+      exit 2
+    fi
+    git archive --format=tar -o "$WORK/base.tar" "$BASE"
+    cp "$WORK/tool.tar" "$WORK/head.tar"
+    BUILDS=(base head)
+    ;;
+  capture)
+    cp "$WORK/tool.tar" "$WORK/head.tar"
+    BUILDS=(head)
+    ;;
+  self-test)
+    pack_self_test "$WORK/base.tar" "$HOVER_COLOUR"
+    cp "$WORK/base.tar" "$WORK/unchanged.tar"
+    pack_self_test "$WORK/one-property.tar" "$HOVER_COLOUR" "$ONE_PROPERTY_RULE"
+    pack_self_test "$WORK/unused-selector.tar" "$HOVER_COLOUR" "$UNUSED_RULE"
+    pack_self_test "$WORK/hover-pixels.tar" "$HOVER_PIXELS_COLOUR"
+    BUILDS=(base unchanged one-property unused-selector hover-pixels)
+    ;;
+esac
+
+run_step install_deps
+
+run_visual() {
+  set +e
+  (cd "$WORK" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - tool.tar \
+    "${BUILDS[@]/%/.tar}") |
+    "${RUN[@]}" --name "$NAME" --network none \
+      -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" \
+      "$IMAGE" apoco-e2e-run visual "${BUILDS[@]}"
+  local codes=("${PIPESTATUS[@]}")
+  [ "${codes[0]}" = 0 ] || { echo "check-no-visual-change: packing the trees failed" >&2; exit 1; }
+  exit "${codes[1]}"
+}
+
+start=$(date +%s)
+status=0
+run_step run_visual || status=$?
+rm -rf "$ROOT/test-results/visual"
+mkdir -p "$ROOT/test-results"
+[ ! -d "$OUT/visual" ] || cp -R "$OUT/visual" "$ROOT/test-results/visual"
+took="$(($(date +%s) - start))s"
+
+# The exit code the compare step gave a build, or "none" if it never ran.
+result() { cat "$ROOT/test-results/visual/$1.status" 2>/dev/null || echo none; }
+report() { cat "$ROOT/test-results/visual/$1/report.txt" 2>/dev/null || true; }
+
+if [ "$MODE" != self-test ]; then
+  if [ "$status" = 0 ] && [ "$(result head)" = 0 ]; then
+    echo "check-no-visual-change: no visual change ($took; test-results/visual/)"
+    exit 0
+  fi
+  report head
+  echo "check-no-visual-change: FAILED in $took (report and screenshots: test-results/visual/)" >&2
+  exit 1
+fi
+
+failed=0
+# expect BUILD pass|fail MENTION [ABSENT]: the report must name MENTION, and not contain ABSENT.
+expect() {
+  local build=$1 want=$2 mention=$3 absent=${4:-} got
+  got=$(result "$build")
+  if [ "$want" = pass ] && [ "$got" = 0 ]; then
+    echo "  $build: passed, as it must"
+  elif [ "$want" = fail ] && [ "$got" != 0 ] && [ "$got" != none ] && [ "$got" != 3 ] &&
+    report "$build" | grep -qF -- "$mention" &&
+    { [ -z "$absent" ] || ! report "$build" | grep -qF -- "$absent"; }; then
+    echo "  $build: failed, naming $mention, as it must"
+  else
+    echo "  $build: WRONG (wanted $want${mention:+ naming $mention}, compare exit: $got)" >&2
+    report "$build" >&2
+    failed=1
+  fi
+}
+echo "check-no-visual-change --self-test ($took):"
+expect unchanged pass ''
+expect one-property fail "$ONE_PROPERTY_NAME"
+expect unused-selector fail "$UNUSED_SELECTOR"
+expect hover-pixels fail '/hover-' 'computed-style difference'
+[ "$failed" = 0 ] || { echo "check-no-visual-change: self-test FAILED" >&2; exit 1; }
+echo "check-no-visual-change: self-test passed"

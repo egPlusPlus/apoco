@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
 import {
+  SCRIPTED_MARKDOWN_ALL_REPLY,
   SCRIPTED_MARKDOWN_REPLY,
   offlineFetch,
   SCRIPTED_REVOKED_MARKER,
@@ -75,6 +76,50 @@ describe('selectClaudeTransport', () => {
     expect(result).toMatchObject({ ok: true, value: { text: SCRIPTED_MARKDOWN_REPLY } });
     expect(SCRIPTED_MARKDOWN_REPLY).toContain('<script>');
     expect(SCRIPTED_MARKDOWN_REPLY).toContain('](https://');
+  });
+
+  // css-01: the no-visual-change check needs every Markdown block the stylesheet styles.
+  it('streams the every-block Markdown reply for fake-markdown-all, under the same rules', async () => {
+    const env = { APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake-markdown-all' } as const;
+    expect(selectClaudeTransport({ ...env, APOCO_ENV: 'dev' }, unpackaged, deps)).toEqual({});
+    expect(selectClaudeTransport(env, packaged, deps)).toEqual({
+      fetch: offlineFetch,
+      maxRetries: 0,
+    });
+    const fake = selectClaudeTransport(env, unpackaged, deps);
+    if (fake.fetch === undefined) throw new Error('expected the scripted transport');
+    const result = await client(fake.fetch).streamText(meta, input, () => undefined);
+    expect(result).toMatchObject({ ok: true, value: { text: SCRIPTED_MARKDOWN_ALL_REPLY } });
+    for (const block of ['\n# ', '\n### ', '\n#### ', '\n1. ', '\n```\n', '\n| ---- |']) {
+      expect(`\n${SCRIPTED_MARKDOWN_ALL_REPLY}`).toContain(block);
+    }
+    expect(SCRIPTED_MARKDOWN_ALL_REPLY).toContain(SCRIPTED_MARKDOWN_REPLY);
+    // About 60 words at the real pace, one every SCRIPTED_CHUNK_MS.
+  }, 20_000);
+
+  // css-01: the check captures the app mid-stream, Stop button showing.
+  it('starts a reply and sends no words for fake-stall, until it is stopped', async () => {
+    const env = { APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake-stall' } as const;
+    expect(selectClaudeTransport({ ...env, APOCO_ENV: 'dev' }, unpackaged, deps)).toEqual({});
+    expect(selectClaudeTransport(env, packaged, deps)).toEqual({
+      fetch: offlineFetch,
+      maxRetries: 0,
+    });
+    const fake = selectClaudeTransport(env, unpackaged, deps);
+    if (fake.fetch === undefined) throw new Error('expected the scripted transport');
+    const controller = new AbortController();
+    const deltas: string[] = [];
+    // The ordinary fake sends a word every 120 ms, so 500 ms of silence tells the two apart.
+    setTimeout(() => {
+      controller.abort();
+    }, 500);
+    const result = await client(fake.fetch).streamText(
+      meta,
+      { ...input, signal: controller.signal },
+      (d) => deltas.push(d),
+    );
+    expect(deltas).toEqual([]);
+    expect(result).toMatchObject({ ok: false, error: { kind: 'aborted' } });
   });
 });
 
