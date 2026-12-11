@@ -339,11 +339,11 @@ export function checkSplit(stage, input) {
       if (!firsts.some((f) => elementOf(f) === e)) problems.push(`${prims.file}: no rule for ${e}`);
     // Order is the cascade: a primitive must be able to override the reset.
     const layout = input.layout.replace(/\/\*[\s\S]*?\*\//g, '');
-    const importAt = (/** @type {string} */ name) =>
-      layout.search(new RegExp(`^import\\s+['"]\\./${name}\\.css['"];?\\s*$`, 'm'));
-    if (importAt('primitives') === -1)
+    const globalsAt = layout.search(/^import\s+['"]\.\/globals\.css['"];?\s*$/m);
+    const primitivesAt = layout.search(/^import\s+['"]\.\/primitives\.css['"];?\s*$/m);
+    if (primitivesAt === -1)
       problems.push('renderer/app/layout.tsx does not import ./primitives.css');
-    else if (importAt('globals') === -1 || importAt('globals') > importAt('primitives'))
+    else if (globalsAt === -1 || globalsAt > primitivesAt)
       problems.push('renderer/app/layout.tsx must import ./globals.css before ./primitives.css');
   }
 
