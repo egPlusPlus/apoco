@@ -10,7 +10,16 @@ import { checkSplit, STAGES } from './css-split.mjs';
 
 const USAGE = 'usage: scripts/check-css-split <primitives | all> [--structure-only] [--base <ref>]';
 
-/** @param {string[]} argv */
+/** @returns {never} */
+function usage() {
+  console.error(USAGE);
+  process.exit(2);
+}
+
+/**
+ * @param {string[]} argv
+ * @returns {{ stage: 'primitives' | 'all', base: string, structureOnly: boolean }}
+ */
 function parseArgs(argv) {
   let base = 'origin/main';
   let structureOnly = false;
@@ -25,15 +34,9 @@ function parseArgs(argv) {
     else positional.push(a);
   }
   const [stage, ...rest] = positional;
-  if (stage !== 'primitives' && stage !== 'all') {
-    console.error(USAGE);
-    process.exit(2);
-  }
-  if (rest.length > 0 || base === '') {
-    console.error(USAGE);
-    process.exit(2);
-  }
-  return { stage, base, structureOnly };
+  if ((stage === 'primitives' || stage === 'all') && rest.length === 0 && base !== '')
+    return { stage, base, structureOnly };
+  return usage();
 }
 
 const { stage, base, structureOnly } = parseArgs(process.argv.slice(2));
@@ -61,3 +64,4 @@ if (structureOnly) process.exit(0);
 console.log(`check-css-split ${stage}: comparing how the app looks with ${base}`);
 const visual = spawnSync('scripts/check-no-visual-change', ['--base', base], { stdio: 'inherit' });
 process.exit(visual.status ?? 1);
+/* eslint-enable security/detect-non-literal-fs-filename -- end of the disable at the top */

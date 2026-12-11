@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Static checks, then tests. CI runs the full mode, so local and CI can't disagree.
-#   scripts/check            format, lint, types and the IPC registry check in parallel (prettier
+#   scripts/check            format, lint, types, the IPC registry and CSS split checks in parallel (prettier
 #                            and tsc cached, eslint cold); if all pass, every unit test. The last
 #                            check before a PR.
 #   scripts/check --changed  format and lint on the files changed since origin/main (committed,
@@ -115,12 +115,14 @@ skip_step() { printf '  %-7s skipped (%s)\n' "$1" "$2"; }
 # The IPC feature registries (git-ignored) first: lint, types and tests all read them.
 node scripts/ipc-registry.mjs
 
-echo "== static checks (format, lint, types, ipc in parallel)"
+echo "== static checks (format, lint, types, ipc, css in parallel)"
 set -m
 if [ "${#FORMAT_ARGS[@]}" -gt 0 ]; then start_step format "${PRETTIER[@]}" "${FORMAT_ARGS[@]}"; fi
 if [ "${#LINT_ARGS[@]}" -gt 0 ]; then start_step lint "${ESLINT[@]}" "${LINT_ARGS[@]}"; fi
 start_step types npm run -s typecheck
 start_step ipc node scripts/check-ipc-registry.mjs --all
+# The stylesheet split's structure (css-02); css-03 raises the stage to all.
+start_step css node scripts/check-css-split.mjs primitives --structure-only
 set +m
 
 FAILED=()

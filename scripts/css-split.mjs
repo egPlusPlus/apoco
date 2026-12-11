@@ -237,7 +237,11 @@ export function isPrimitive(selector) {
 function isElementOnly(selector) {
   return splitTop(selector, ' ')
     .filter((part) => !['>', '+', '~'].includes(part))
-    .every((part) => /^([a-zA-Z][\w-]*|\*)?(::?[\w-]+(\([^)]*\))?)*$/.test(part) && part !== '');
+    .every((part) => {
+      // Without its pseudo-classes and pseudo-elements, what is left must be an element or *.
+      const rest = part.replace(/\([^)]*\)/g, '').replace(/::?[\w-]+/g, '');
+      return part !== '' && (rest === '' || rest === '*' || /^[a-zA-Z][\w-]*$/.test(rest));
+    });
 }
 
 /** @param {string} body */
@@ -324,8 +328,8 @@ export function checkSplit(stage, input) {
           `${at(input.globals, n.line)}: @${n.name} is not a token, reset or reduced-motion rule`,
         );
       } else if (n.kind === 'media') {
-        if (/prefers-reduced-motion/.test(n.params)) continue;
-        if (/prefers-color-scheme/.test(n.params)) {
+        if (n.params.includes('prefers-reduced-motion')) continue;
+        if (n.params.includes('prefers-color-scheme')) {
           for (const r of n.rules)
             if (r.selectors.join(',') !== ':root' || !onlyCustomProperties(r.body))
               problems.push(
