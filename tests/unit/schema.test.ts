@@ -74,7 +74,12 @@ function seed(db: Db): void {
     SHA,
     T,
   );
-  run('INSERT INTO extraction_queue VALUES (?, ?, ?)', id(1), SHA, T);
+  run(
+    'INSERT INTO extraction_queue (source_id, sha256, queued_at) VALUES (?, ?, ?)',
+    id(1),
+    SHA,
+    T,
+  );
   run(
     "INSERT INTO passages (id, source_id, heading, ord, text, start_offset, end_offset) VALUES (?, ?, '07 Caching › Eviction', 0, 'LRU evicts', 0, 10)",
     id(2),
@@ -178,8 +183,8 @@ describe('schema on launch', () => {
       .object({ attributes: z.string() })
       .parse(core.db.prepare("SELECT attributes FROM spans WHERE name = 'app.boot'").get());
     expect(JSON.parse(row.attributes)).toMatchObject({
-      'db.schema_version': 7,
-      'db.migrations_applied': 7,
+      'db.schema_version': 8,
+      'db.migrations_applied': 8,
     });
   });
 

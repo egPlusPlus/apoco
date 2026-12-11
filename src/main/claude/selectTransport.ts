@@ -32,6 +32,27 @@ export const SCRIPTED_MARKDOWN_REPLY = [
   'What happens on a write?',
 ].join('\n');
 
+/**
+ * What the scripted transport answers a structured request (one with output_config.format): the
+ * extractor's shape, one concept with one claim citing the first passage, so an e2e run can
+ * watch a note get extracted (notes-02c) without any network.
+ */
+export const SCRIPTED_EXTRACTION = {
+  concepts: [
+    {
+      name: 'Scripted concept',
+      summary: 'The one concept the scripted transport finds in any note.',
+      claims: [
+        {
+          text: 'The scripted claim cites the first passage.',
+          rubric: 'Says that the scripted claim cites the first passage.',
+          passages: ['p1'],
+        },
+      ],
+    },
+  ],
+};
+
 /** Time between the scripted reply's chunks: slow enough for an e2e test to press Stop. */
 export const SCRIPTED_CHUNK_MS = 120;
 
@@ -106,10 +127,16 @@ export function replyEvents(chunks: readonly string[]): string[] {
   ];
 }
 
+/** Whether a request asks for a JSON reply in a schema (output_config.format). */
+function structured(body: Record<string, unknown>): boolean {
+  return z.object({ output_config: z.object({ format: z.object({}).loose() }) }).safeParse(body)
+    .success;
+}
+
 /**
- * What the scripted transport answers: a 400 for messages the real API would refuse, a line
- * naming the type and size of the images in the last message (so e2e can see what was sent),
- * or `reply`.
+ * What the scripted transport answers: a 400 for messages the real API would refuse,
+ * SCRIPTED_EXTRACTION for a structured request, a line naming the type and size of the images
+ * in the last message (so e2e can see what was sent), or `reply`.
  */
 async function scriptedAnswer(body: unknown, reply: string): Promise<string | Response> {
   const parsed = z
@@ -119,6 +146,7 @@ async function scriptedAnswer(body: unknown, reply: string): Promise<string | Re
     const error = { type: 'error', error: { type: 'invalid_request_error', message: 'scripted' } };
     return new Response(JSON.stringify(error), { status: 400 });
   }
+  if (structured(parsed.data)) return JSON.stringify(SCRIPTED_EXTRACTION);
   const images = await Promise.all(
     lastImages(parsed.data).map(async ({ mime, bytes }) => {
       const meta = await sharp(bytes).metadata();

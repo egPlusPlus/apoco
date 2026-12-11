@@ -183,3 +183,8 @@ export function erroring(type: string, deltas: readonly string[] = ['partial']):
       ]),
     );
 }
+
+/** A reply sent as these deltas that ends with this stop_reason (max_tokens, refusal…). */
+export function stopped(deltas: readonly string[], stopReason: string): Respond {
+  return () => eventStream(sse([start, ...textEvents(0, deltas), ...end(0, stopReason)]));
+}

@@ -92,7 +92,7 @@ function expectIntactAfterWiden(db: Db): void {
 
 describe('agent_runs.stop_reason', () => {
   it('is rebuilt by migration 4, after the progress views', () => {
-    expect(migrations.map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(migrations.map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(migrations.find((m) => m.id === WIDEN_ID)?.sql).toContain('agent_runs_new');
   });
 

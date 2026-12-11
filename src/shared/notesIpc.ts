@@ -56,6 +56,10 @@ export const NotesViewSchema = z.strictObject({
   total: z.number().int().nonnegative(),
   /** Entries the last scan passed over: other types, hidden, links, unreadable, too big, too deep. */
   skipped: z.number().int().nonnegative(),
+  /** Recorded files whose current bytes have been extracted (nothing waiting). */
+  extracted: z.number().int().nonnegative(),
+  /** Recorded files waiting for the extractor (PDFs stay here: they aren't extracted yet). */
+  queued: z.number().int().nonnegative(),
 });
 export type NotesView = z.infer<typeof NotesViewSchema>;
 

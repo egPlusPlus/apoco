@@ -128,6 +128,7 @@ function library(
     maxWaitMs?: number;
     hash?: NoteHasher;
     limits?: Partial<NoteLimits>;
+    recorded?: () => void;
   } = {},
 ) {
   let n = 0;
@@ -143,6 +144,7 @@ function library(
     maxWaitMs: opts.maxWaitMs ?? 200,
     ...(opts.hash === undefined ? {} : { hash: opts.hash }),
     ...(opts.limits === undefined ? {} : { limits: opts.limits }),
+    ...(opts.recorded === undefined ? {} : { recorded: opts.recorded }),
   });
   f.libs.push(lib);
   return lib;
@@ -271,7 +273,14 @@ describe('choosing a notes folder', () => {
   it('a run that starts with no folder chosen has nothing to show', async () => {
     const lib = library();
     await lib.resume();
-    expect(lib.view()).toEqual({ folder: null, files: [], total: 0, skipped: 0 });
+    expect(lib.view()).toEqual({
+      folder: null,
+      files: [],
+      total: 0,
+      skipped: 0,
+      extracted: 0,
+      queued: 0,
+    });
   });
 
   it.each([
@@ -655,7 +664,9 @@ describe('the rows themselves', () => {
 
   it('a queue row needs a real source and a SHA-256', () => {
     const enqueue = (id: string, hash: string) =>
-      f.db.prepare('INSERT INTO extraction_queue VALUES (?, ?, 1)').run(id, hash);
+      f.db
+        .prepare('INSERT INTO extraction_queue (source_id, sha256, queued_at) VALUES (?, ?, 1)')
+        .run(id, hash);
     expect(() => enqueue(ID, sha('x'))).toThrow(/FOREIGN KEY/);
     insertSource(ID, '/n/a.md');
     expect(() => enqueue(ID, 'not-a-hash')).toThrow(/CHECK/);
@@ -695,3 +706,40 @@ describe('spans and logs', () => {
   });
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */
+
+describe('extraction counts (notes-02c)', () => {
+  it('counts the folder’s files as extracted or queued, and says when the queue may have changed', async () => {
+    put('a.md', 'a');
+    put('b.md', 'b');
+    put('paper.pdf', '%PDF-1.4 fake');
+    const recorded = vi.fn();
+    const watcher = manualWatch();
+    const lib = await chosen(library({ watch: watcher.watch, recorded }));
+    expect(recorded).toHaveBeenCalledTimes(1);
+    expect(lib.view()).toMatchObject({ total: 3, extracted: 0, queued: 3 });
+
+    const a = sourceAt('a.md');
+    if (a === undefined) throw new Error('expected a.md recorded');
+    f.db.prepare('DELETE FROM extraction_queue WHERE source_id = ?').run(a.id);
+    expect(lib.view()).toMatchObject({ total: 3, extracted: 1, queued: 2 });
+
+    put('a.md', 'a, changed');
+    watcher.event('a.md');
+    await lib.idle();
+    expect(recorded).toHaveBeenCalledTimes(2);
+    expect(lib.view()).toMatchObject({ total: 3, extracted: 0, queued: 3 });
+  });
+
+  it('a new hash starts its tries again', async () => {
+    put('a.md', 'a');
+    const watcher = manualWatch();
+    const lib = await chosen(library({ watch: watcher.watch }));
+    f.db.prepare('UPDATE extraction_queue SET tries = 2, retry_at = 5').run();
+    put('a.md', 'a, changed');
+    watcher.event('a.md');
+    await lib.idle();
+    expect(f.db.prepare('SELECT sha256, tries, retry_at FROM extraction_queue').all()).toEqual([
+      { sha256: sha('a, changed'), tries: 0, retry_at: null },
+    ]);
+  });
+});

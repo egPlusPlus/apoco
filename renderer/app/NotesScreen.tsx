@@ -135,6 +135,10 @@ export function NotesScreen() {
               {view.skipped > 0 &&
                 ` · ${plural(view.skipped, 'other file or folder', 'other files or folders')} passed over`}
             </p>
+            <p className="muted small" data-testid="notes-extraction">
+              {view.extracted.toLocaleString('en-US')} extracted ·{' '}
+              {view.queued.toLocaleString('en-US')} queued
+            </p>
           </div>
           {view.files.length > 0 && (
             <ul className="notes-list" aria-label="Notes">

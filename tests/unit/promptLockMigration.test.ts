@@ -33,8 +33,8 @@ function seeded(): Db {
 }
 
 describe('migration 7: prompt_versions is append-only', () => {
-  it('is the last migration', () => {
-    expect(migrations.map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  it('comes after migration 6', () => {
+    expect(migrations.map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(migrations.find((m) => m.id === LOCK_ID)?.sql).toContain('prompt_versions_no_update');
   });
 
@@ -70,7 +70,10 @@ describe('migration 7: prompt_versions is append-only', () => {
   it('keeps the prompts a schema-6 database already had', () => {
     const db = at(6);
     db.prepare("INSERT INTO prompt_versions VALUES ('tutor', 1, ?, 1)").run(V1);
-    migrate(db);
+    migrate(
+      db,
+      migrations.filter((m) => m.id <= LOCK_ID),
+    );
     expect(schemaVersion(db)).toBe(LOCK_ID);
     expect(rows(db)).toEqual([{ agent: 'tutor', version: 1, system_text: V1 }]);
     expect(() => db.prepare('DELETE FROM prompt_versions').run()).toThrow(LOCKED);

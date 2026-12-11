@@ -509,4 +509,16 @@ export const migrations: readonly Migration[] = [
       END;
     `,
   },
+  {
+    id: 8,
+    name: 'extraction_queue: tries and when the next may start',
+    // notes-02c. Extraction spends tokens, so a queued hash is tried at most twice
+    // (src/main/notes/extractionRunner.ts, MAX_TRIES), the second after a backoff. Kept in the
+    // database so quitting and relaunching doesn't start the count again. A new hash for the
+    // source (applyScan) starts at 0 again.
+    sql: `
+      ALTER TABLE extraction_queue ADD COLUMN tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0);
+      ALTER TABLE extraction_queue ADD COLUMN retry_at INTEGER;
+    `,
+  },
 ];

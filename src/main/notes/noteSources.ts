@@ -67,7 +67,8 @@ export function applyScan(
 
   const enqueue = db.prepare(
     `INSERT INTO extraction_queue (source_id, sha256, queued_at) VALUES (?, ?, ?)
-     ON CONFLICT (source_id) DO UPDATE SET sha256 = excluded.sha256, queued_at = excluded.queued_at`,
+     ON CONFLICT (source_id) DO UPDATE SET sha256 = excluded.sha256, queued_at = excluded.queued_at,
+       tries = 0, retry_at = NULL`,
   );
   const rehash = db.prepare('UPDATE sources SET sha256 = ?, kind = ? WHERE id = ?');
   const move = db.prepare('UPDATE sources SET path = ?, title = ?, kind = ? WHERE id = ?');

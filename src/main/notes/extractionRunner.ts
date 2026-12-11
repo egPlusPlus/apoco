@@ -1,0 +1,360 @@
+import type { Span, Tracer } from '@opentelemetry/api';
+import { sep } from 'node:path';
+import { ulid } from 'ulid';
+import { z } from 'zod';
+import type { ClaudeClient } from '../claude/claudeClient.js';
+import type { ClaudeError } from '../claude/errors.js';
+import type { Db } from '../db/db.js';
+import type { Logger } from '../log/logger.js';
+import { inSpan } from '../telemetry/tracing.js';
+import { storeExtraction } from './extractionStore.js';
+import {
+  extractConcepts,
+  extractorPrompt,
+  type ExtractionBudget,
+  type ExtractionFailure,
+} from './extractor.js';
+import { readNote } from './noteFiles.js';
+import { splitNote } from './passageSplit.js';
+
+/** Extraction spends tokens: a queued hash is sent at most this many times. */
+export const MAX_TRIES = 2;
+
+/** How long after a failed try the next may start (or longer, if a 429 says so). */
+export const RETRY_MS = 10 * 60_000;
+
+/**
+ * Bigger notes aren't read: well past what EXTRACTION_BUDGET lets one note send (16 batches of
+ * 48K characters), so such a note would be refused as too_large anyway.
+ */
+export const MAX_NOTE_BYTES = 4 * 1024 * 1024;
+
+export interface ExtractionRunnerDeps {
+  readonly db: Db;
+  readonly tracer: Tracer;
+  readonly log: Pick<Logger, 'warn'>;
+  /** The Claude client for the saved key; undefined while there is no usable key. */
+  readonly client: () => Promise<Pick<ClaudeClient, 'structured'> | undefined>;
+  /** The notes folder (a real path): only queued notes inside it are read. */
+  readonly folder: () => string | undefined;
+  readonly now?: () => number;
+  readonly newId?: () => string;
+  readonly retryMs?: number;
+  readonly maxNoteBytes?: number;
+  readonly budget?: Partial<ExtractionBudget>;
+}
+
+const Due = z.object({
+  source_id: z.string(),
+  path: z.string(),
+  sha256: z.string(),
+  tries: z.number(),
+});
+type Due = z.infer<typeof Due>;
+
+/**
+ * What one note's turn came to:
+ * - extracted: written, queue row gone
+ * - failed: a try counted; the row waits for its retry (or is given up on)
+ * - skipped: nothing sent and nothing counted (unreadable, changed since queued, stale result)
+ * - stop: the pass ends here, nothing counted (aborted, or the key was rejected)
+ * - halt: a try counted, and the pass ends (Anthropic is unreachable, busy or rate-limiting)
+ */
+type Outcome = 'extracted' | 'failed' | 'skipped' | 'stop' | 'halt';
+
+/**
+ * Extracts the notes waiting in extraction_queue, one at a time, oldest first, while a key
+ * exists. Each note is read (and checked to still have the queued hash), split into passages,
+ * sent to the extractor with the prompt current at that moment, and written in one transaction
+ * with its queue-row delete (extractionStore.ts). A failure never loses the queue row: it
+ * counts a try, and a hash is tried at most MAX_TRIES times, RETRY_MS apart. PDFs stay queued.
+ *
+ * kick() starts a pass (or one more after the running one); stop() aborts the call in flight
+ * and ends the pass without counting a try (the key was removed); close() also refuses any
+ * later pass (quitting).
+ */
+export class ExtractionRunner {
+  private running: Promise<void> | undefined;
+  private again = false;
+  private closed = false;
+  private controller: AbortController | undefined;
+  private timer: NodeJS.Timeout | undefined;
+
+  private readonly now: () => number;
+  private readonly newId: () => string;
+  private readonly retryMs: number;
+  private readonly maxNoteBytes: number;
+
+  constructor(private readonly deps: ExtractionRunnerDeps) {
+    this.now = deps.now ?? Date.now;
+    this.newId = deps.newId ?? (() => ulid());
+    this.retryMs = deps.retryMs ?? RETRY_MS;
+    this.maxNoteBytes = deps.maxNoteBytes ?? MAX_NOTE_BYTES;
+  }
+
+  kick(): void {
+    if (this.closed) return;
+    if (this.running !== undefined) {
+      this.again = true;
+      return;
+    }
+    this.running = (async () => {
+      do await this.pass();
+      while (this.takeAgain());
+    })()
+      .catch((error: unknown) => {
+        this.deps.log.warn('notes.extraction_failed', {
+          error: error instanceof Error ? error.name : 'unknown',
+        });
+      })
+      .finally(() => {
+        this.running = undefined;
+      });
+  }
+
+  /** Resolves once no pass is running. */
+  async idle(): Promise<void> {
+    while (this.running !== undefined) await this.running;
+  }
+
+  /** Aborts the call in flight and ends the pass; the note stays queued with no try counted. */
+  stop(): void {
+    this.again = false;
+    this.controller?.abort();
+  }
+
+  /** stop(), and no pass starts after this. */
+  close(): void {
+    this.closed = true;
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = undefined;
+    this.stop();
+  }
+
+  private isClosed(): boolean {
+    return this.closed;
+  }
+
+  private takeAgain(): boolean {
+    const again = this.again && !this.closed;
+    this.again = false;
+    return again;
+  }
+
+  private async pass(): Promise<void> {
+    const folder = this.deps.folder();
+    if (folder === undefined || this.closed) return;
+    const client = await this.deps.client();
+    // close() may have come while the client loaded.
+    if (client === undefined || this.isClosed()) return;
+    const controller = new AbortController();
+    this.controller = controller;
+    try {
+      await inSpan(this.deps.tracer, 'notes.extraction_pass', async (span) => {
+        const due = this.due(folder);
+        const counts = { extracted: 0, failed: 0, skipped: 0 };
+        let outcome = 'done';
+        for (const row of due) {
+          if (controller.signal.aborted) {
+            outcome = 'stopped';
+            break;
+          }
+          const result = await this.extractOne(client, folder, row, controller.signal);
+          if (result === 'stop' || result === 'halt') {
+            if (result === 'halt') counts.failed++;
+            outcome = result === 'stop' ? 'stopped' : 'halted';
+            break;
+          }
+          // eslint-disable-next-line security/detect-object-injection -- a closed union
+          counts[result]++;
+        }
+        span.setAttributes({
+          'notes.due': due.length,
+          'notes.extracted': counts.extracted,
+          'notes.failed': counts.failed,
+          'notes.skipped': counts.skipped,
+          'notes.outcome': outcome,
+        });
+      });
+    } finally {
+      if (this.controller === controller) this.controller = undefined;
+    }
+    this.scheduleRetry();
+  }
+
+  /** Queued notes (not PDFs) in the folder, not given up on, whose backoff is over. */
+  private due(folder: string): Due[] {
+    return z
+      .array(Due)
+      .parse(
+        this.deps.db
+          .prepare(
+            `SELECT q.source_id, s.path, q.sha256, q.tries
+             FROM extraction_queue q JOIN sources s ON s.id = q.source_id
+             WHERE s.kind = 'note' AND s.path IS NOT NULL AND q.tries < ?
+               AND (q.retry_at IS NULL OR q.retry_at <= ?)
+             ORDER BY q.queued_at, q.source_id`,
+          )
+          .all(MAX_TRIES, this.now()),
+      )
+      .filter((row) => row.path.startsWith(folder + sep));
+  }
+
+  /** Wakes a pass when the earliest backoff is up. */
+  private scheduleRetry(): void {
+    if (this.closed) return;
+    const next = z.object({ at: z.number().nullable() }).parse(
+      this.deps.db
+        .prepare(
+          `SELECT min(q.retry_at) AS at FROM extraction_queue q JOIN sources s ON s.id = q.source_id
+             WHERE s.kind = 'note' AND q.tries < ? AND q.retry_at IS NOT NULL`,
+        )
+        .get(MAX_TRIES),
+    ).at;
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = undefined;
+    if (next === null) return;
+    this.timer = setTimeout(
+      () => {
+        this.timer = undefined;
+        this.kick();
+      },
+      Math.max(0, next - this.now()),
+    );
+    this.timer.unref();
+  }
+
+  private extractOne(
+    client: Pick<ClaudeClient, 'structured'>,
+    folder: string,
+    row: Due,
+    signal: AbortSignal,
+  ): Promise<Outcome> {
+    const attempt = row.tries + 1;
+    return inSpan(
+      this.deps.tracer,
+      'notes.extract_note',
+      async (span) => {
+        const read = await readNote(folder, row.path, this.maxNoteBytes);
+        if (!read.ok) {
+          span.setAttribute('note.outcome', `read_${read.reason}`);
+          // Too big to ever be extracted: given up on for this hash without a call.
+          if (read.reason === 'too-large') {
+            this.giveUp(row);
+            return 'failed';
+          }
+          return 'skipped';
+        }
+        // Changed since it was queued: the library's next pass queues the new hash.
+        if (read.sha256 !== row.sha256) {
+          span.setAttribute('note.outcome', 'changed');
+          return 'skipped';
+        }
+        const passages = splitNote(new TextDecoder('utf-8').decode(read.bytes));
+        const sent = passages.map((p) => ({ id: this.newId(), heading: p.heading, text: p.text }));
+        const passageIds = sent.map((p) => p.id);
+        span.setAttribute('note.passages', passages.length);
+        let concepts: Parameters<typeof storeExtraction>[1]['concepts'] = [];
+        if (passages.length > 0) {
+          if (signal.aborted) {
+            span.setAttribute('note.outcome', 'aborted');
+            return 'stop';
+          }
+          const result = await extractConcepts(
+            { client, tracer: this.deps.tracer, prompt: extractorPrompt(this.deps.db) },
+            sent,
+            { signal, ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }) },
+          );
+          if (!result.ok) return this.failed(row, result.failure, span);
+          concepts = result.concepts;
+        }
+        let stored;
+        try {
+          stored = storeExtraction(
+            this.deps.db,
+            { sourceId: row.source_id, sha256: row.sha256, passages, passageIds, concepts },
+            { now: this.now(), newId: this.newId },
+          );
+        } catch (error: unknown) {
+          this.deps.log.warn('notes.extraction_store_failed', {
+            'source.id': row.source_id,
+            error: error instanceof Error ? error.name : 'unknown',
+          });
+          span.setAttribute('note.outcome', 'store_failed');
+          this.countTry(row, undefined);
+          return 'failed';
+        }
+        if (stored === 'stale') {
+          span.setAttribute('note.outcome', 'stale');
+          return 'skipped';
+        }
+        span.setAttributes({
+          'note.outcome': 'ok',
+          'claims.added': stored.claimsAdded,
+          'claims.deleted': stored.claimsDeleted,
+          'claims.dismissed': stored.claimsDismissed,
+          'concepts.added': stored.conceptsAdded,
+          'concepts.deleted': stored.conceptsDeleted,
+        });
+        return 'extracted';
+      },
+      { 'source.id': row.source_id, 'note.try': attempt },
+    );
+  }
+
+  private failed(row: Due, failure: ExtractionFailure, span: Span): Outcome {
+    if (failure.kind === 'too_large') {
+      span.setAttribute('note.outcome', `too_large_${failure.reason}`);
+      this.giveUp(row);
+      return 'failed';
+    }
+    if (failure.kind === 'unrecorded') {
+      span.setAttribute('note.outcome', 'unrecorded');
+      this.countTry(row, undefined);
+      return 'failed';
+    }
+    const error: ClaudeError = failure.error;
+    span.setAttribute('note.outcome', error.kind);
+    switch (error.kind) {
+      case 'aborted':
+      case 'auth':
+        return 'stop';
+      case 'connection':
+      case 'overloaded':
+        this.countTry(row, undefined);
+        return 'halt';
+      case 'rate_limit':
+        this.countTry(row, error.retryAfterSeconds);
+        return 'halt';
+      case 'permission':
+      case 'refusal':
+      case 'max_tokens':
+      case 'context_window':
+      case 'unexpected_stop':
+      case 'parse':
+      case 'invalid_request':
+      case 'unknown':
+        this.countTry(row, undefined);
+        return 'failed';
+    }
+  }
+
+  /** One more try spent on this hash; the next waits for the backoff, if there is a next. */
+  private countTry(row: Due, retryAfterSeconds: number | undefined): void {
+    const tries = row.tries + 1;
+    const wait = Math.max(this.retryMs, (retryAfterSeconds ?? 0) * 1000);
+    this.deps.db
+      .prepare(
+        'UPDATE extraction_queue SET tries = ?, retry_at = ? WHERE source_id = ? AND sha256 = ?',
+      )
+      .run(tries, tries >= MAX_TRIES ? null : this.now() + wait, row.source_id, row.sha256);
+  }
+
+  private giveUp(row: Due): void {
+    this.deps.db
+      .prepare(
+        'UPDATE extraction_queue SET tries = ?, retry_at = NULL WHERE source_id = ? AND sha256 = ?',
+      )
+      .run(MAX_TRIES, row.source_id, row.sha256);
+  }
+}

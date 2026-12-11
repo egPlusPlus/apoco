@@ -6,9 +6,11 @@ import {
   offlineFetch,
   SCRIPTED_REVOKED_MARKER,
   scriptedTutorFetch,
+  SCRIPTED_EXTRACTION,
   selectClaudeTransport,
 } from '../../src/main/claude/selectTransport.js';
 import { migrate, openDb } from '../../src/main/db/db.js';
+import { ExtractionReply } from '../../src/main/notes/extractor.js';
 import { ApiKey } from '../../src/main/key/apiKey.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 
@@ -74,6 +76,16 @@ const input = { system: 'S', messages: [{ role: 'user' as const, content: 'Q' }]
 const meta = { agent: 'tutor' as const, promptVersion: 1 };
 
 describe('the scripted transport', () => {
+  it('answers a structured request with the scripted extraction, parsed by the real client', async () => {
+    const result = await client(scriptedTutorFetch('unused', 1)).structured(
+      { agent: 'extractor', promptVersion: 1 },
+      input,
+      ExtractionReply,
+      { stream: true },
+    );
+    expect(result).toMatchObject({ ok: true, value: SCRIPTED_EXTRACTION });
+  });
+
   it('streams its reply a word at a time through the real client', async () => {
     const deltas: string[] = [];
     const result = await client(scriptedTutorFetch('one two three', 1)).streamText(
