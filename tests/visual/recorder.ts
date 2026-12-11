@@ -176,18 +176,25 @@ const PROBE = String.raw`(() => {
       }
       return out;
     },
-    settle() {
-      // Every running transition and animation jumps to its end (an endless one is cancelled),
-      // as the screenshot's animations: 'disabled' does, so styles are read at rest, never
-      // part-way through a hover or focus transition.
-      for (const animation of document.getAnimations()) {
-        const timing = animation.effect ? animation.effect.getComputedTiming() : undefined;
-        if (timing && timing.iterations === Infinity) animation.cancel();
-        else animation.finish();
+    async settle() {
+      // Hover and focus take effect on the next frame, and may start transitions then. So:
+      // wait two frames, jump every running transition and animation to its end (an endless
+      // one is cancelled), as the screenshot's animations: 'disabled' does, and repeat until
+      // nothing is running. Styles are then read at rest, never part-way through a transition.
+      await document.fonts.ready;
+      const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+      for (let round = 0; round < 10; round += 1) {
+        await frame();
+        await frame();
+        const running = document.getAnimations().filter((a) => a.playState !== 'finished');
+        if (running.length === 0) return null;
+        for (const animation of running) {
+          const timing = animation.effect ? animation.effect.getComputedTiming() : undefined;
+          if (timing && timing.iterations === Infinity) animation.cancel();
+          else animation.finish();
+        }
       }
-      return document.fonts.ready.then(
-        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))),
-      );
+      throw new Error('Animations kept starting for 10 rounds of settling.');
     },
   };
 })()`;
