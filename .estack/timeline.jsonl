@@ -105,3 +105,6 @@
 {"t": "2026-12-11T20:31:21Z", "id": "css-01", "event": "merged", "commit": "3c24210", "pr": 41}
 {"t": "2026-12-11T20:31:21Z", "id": "css-02", "event": "go"}
 {"t": "2026-12-11T20:38:51Z", "id": "bug-027", "event": "review_started", "round": 3, "head": "0ad15fe"}
+{"t": "2026-12-11T20:52:29Z", "id": "grind", "event": "paused", "by": "owner"}
+{"t": "2026-12-11T20:52:29Z", "id": "bug-027", "event": "review_stopped", "reason": "owner paused all PRs"}
+{"t": "2026-12-11T20:52:29Z", "id": "css-02", "event": "paused", "note": "4 local commits on feat/css-02, not pushed; visual check cut off"}
