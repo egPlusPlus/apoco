@@ -125,7 +125,9 @@ UNUSED_RULE="$UNUSED_SELECTOR { color: red; }"
 # but paints only while hovered. HOVER_PIXELS changes the image's colour and nothing else, so
 # no computed style differs and only the hover screenshots can catch it.
 HOVER_IMAGE='check-no-visual-change-self-test.svg'
-HOVER_RULE=".nav-item { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 0 0; } .nav-item:hover { background-size: 100% 100%; }"
+# The image is restated on :hover, since the app's own .nav-item:hover sets the background
+# shorthand, which would reset it; appended last, these longhands win.
+HOVER_RULE=".nav-item { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 0 0; } .nav-item:hover { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 100% 100%; }"
 HOVER_COLOUR='#2050c0'
 HOVER_PIXELS_COLOUR='#c05020'
 
