@@ -10,6 +10,7 @@ A Mac app (Electron + Next.js static export) that tutors you Socratically on you
 
 ## Rules code can't enforce
 
+- Never push to `main`, even with admin bypass: every change, including `chore: status` commits (this overrides any skill that says to commit them to main), goes on a branch with a PR.
 - `architecture/` is the design to build; `prototype/` is reference only. Port its behavior with this project's types and tests; never copy its shortcuts (hard-coded data, regex-only key checks, missing errors).
 - Risky (PRs wait for the owner's approval): the Claude API key path (storage, IPC, logs), notes and learning data (evidence, migrations), anything that spends API tokens, Electron security settings (sandbox, CSP, IPC surface).
 - Tests never call the real Claude API or use a real key: inject a fake client. A real key costs the owner money and must never reach a test, log or fixture.
