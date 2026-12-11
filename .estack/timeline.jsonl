@@ -45,3 +45,4 @@
 {"t": "2026-12-11T09:29:28Z", "id": "ipc-04", "event": "review_started"}
 {"t": "2026-12-11T09:31:10Z", "id": "css-01", "event": "review_done", "verdict": "changes_needed", "head": "cc5cc86", "proven": 1}
 {"t": "2026-12-11T09:34:05Z", "id": "ipc-04", "event": "review_done", "verdict": "changes_needed", "head": "e77a2fa", "proven": 3}
+{"t": "2026-12-11T09:41:12Z", "id": "ipc-04", "event": "review_started", "round": 2, "head": "ffe59f1"}
