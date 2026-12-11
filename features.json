@@ -469,6 +469,18 @@
     "pr": "https://github.com/egPlusPlus/apoco/pull/42"
   },
   {
+    "id": "ipc-05",
+    "kind": "refactor",
+    "behavior": "Adding a window.apoco method edits no shared test: each feature pins its own methods (channel, call kind, arguments, events) in a test inside its own feature folder, with the same strength as ipc-01's pin, and tests/unit/preloadSurface.test.ts only checks that every exposed method is pinned by exactly one feature's test. Two probe features on separate branches that each add a window.apoco method change only their own folders, and git merge-tree merges them with zero conflicts while the full unit suite passes on the merge. Every assertion ipc-01's pin makes today still holds somewhere",
+    "depends_on": ["ipc-04"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": "scripts/check-ipc-probes --methods",
+    "pr": null,
+    "notes": "Owner approved 2026-12-11 after ipc-04 showed the pin is the last shared list."
+  },
+  {
     "id": "css-01",
     "behavior": "scripts/check-no-visual-change builds origin/main and the current tree inside the e2e container, drives both through every screen and state (Home, Session with Markdown and pending attachments, Notes, Settings with key missing, ok, invalid and confirming removal, voice and usage, Agents in Builder mode, the key gate, the mic notice and hold-to-talk on, plus hover, focus-visible and disabled controls) in light, dark and reduced motion, and fails on any difference in any element's computed style or any pixel of the screenshots. It also fails if any selector in the built CSS matches no element in any captured state. Nothing is committed as a baseline",
     "depends_on": [],
