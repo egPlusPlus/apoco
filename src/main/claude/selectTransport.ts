@@ -36,6 +36,40 @@ export const SCRIPTED_MARKDOWN_REPLY = [
 ].join('\n');
 
 /**
+ * The reply APOCO_TEST_CLAUDE=fake-markdown-all streams: SCRIPTED_MARKDOWN_REPLY plus every other
+ * block a tutor reply can render (each heading level the stylesheet styles, an ordered list, a
+ * fenced code block and a GFM table), so scripts/check-no-visual-change sees every Markdown rule
+ * applied (css-01).
+ */
+export const SCRIPTED_MARKDOWN_ALL_REPLY = [
+  '# Caching',
+  '',
+  '### Reads',
+  '',
+  '#### Writes',
+  '',
+  '1. write the database',
+  '2. drop the cache entry',
+  '',
+  '```',
+  'cache.delete(key)',
+  '```',
+  '',
+  '| step | where |',
+  '| ---- | ----- |',
+  '| read | cache |',
+  '| fill | database |',
+  '',
+  SCRIPTED_MARKDOWN_REPLY,
+].join('\n');
+
+/**
+ * How long APOCO_TEST_CLAUDE=fake-stall waits before a reply's first word: longer than any run,
+ * so the app stays mid-stream (its Stop button showing) until it is stopped (css-01).
+ */
+export const SCRIPTED_STALL_MS = 60 * 60 * 1000;
+
+/**
  * What the scripted transport answers the extractor's structured request (its schema asks for
  * concepts): one concept with one claim citing the first passage, so an e2e run can watch a note
  * get extracted (notes-02c) without any network.
@@ -105,12 +139,22 @@ export function selectClaudeTransport(
     });
     return { fetch: replay.fetch, maxRetries: 0 };
   }
-  if (env.APOCO_TEST_CLAUDE !== undefined) {
-    const reply =
-      env.APOCO_TEST_CLAUDE === 'fake-markdown' ? SCRIPTED_MARKDOWN_REPLY : SCRIPTED_TUTOR_REPLY;
-    return { fetch: scriptedTutorFetch(reply), maxRetries: 0 };
+  switch (env.APOCO_TEST_CLAUDE) {
+    case undefined:
+      return { fetch: offlineFetch, maxRetries: 0 };
+    case 'fake':
+      return { fetch: scriptedTutorFetch(SCRIPTED_TUTOR_REPLY), maxRetries: 0 };
+    case 'fake-markdown':
+      return { fetch: scriptedTutorFetch(SCRIPTED_MARKDOWN_REPLY), maxRetries: 0 };
+    case 'fake-markdown-all':
+      return { fetch: scriptedTutorFetch(SCRIPTED_MARKDOWN_ALL_REPLY), maxRetries: 0 };
+    case 'fake-stall':
+      return { fetch: scriptedTutorFetch(SCRIPTED_TUTOR_REPLY, SCRIPTED_STALL_MS), maxRetries: 0 };
+    default: {
+      const unhandled: never = env.APOCO_TEST_CLAUDE;
+      return unhandled;
+    }
   }
-  return { fetch: offlineFetch, maxRetries: 0 };
 }
 
 /** Fails every request as a network error would (the SDK reports APIConnectionError). */

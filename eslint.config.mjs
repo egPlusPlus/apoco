@@ -177,7 +177,11 @@ const E2E_SANDBOX_SYNTAX = [
   "MemberExpression[property.value='_electron']",
   "Identifier[name='electron']:not(ImportSpecifier > .local, MemberExpression[computed=false][property.name='launch'] > .object)",
 ].map((selector) => ({ selector, message: E2E_SANDBOX_MESSAGE }));
-const E2E_FILES = ['tests/e2e/**/*.ts', 'tests/lint-fixtures/e2e-sandbox/**/*.ts'];
+const E2E_FILES = [
+  'tests/e2e/**/*.ts',
+  'tests/visual/**/*.ts',
+  'tests/lint-fixtures/e2e-sandbox/**/*.ts',
+];
 
 export default tseslint.config(
   {

@@ -7,6 +7,7 @@ A Mac app (Electron + Next.js static export) that tutors you Socratically on you
 - Start: `scripts/start` Restart: `scripts/restart [--all]`
 - New worktree: `scripts/setup-worktree` (installs from the local npm cache)
 - All checks: `scripts/check` (before a PR; CI runs it) While working: `scripts/check --changed` (only what changed since origin/main) Trace check: `scripts/check-trace` E2E: `scripts/e2e-linux [playwright args]` (builds inside a Linux container; never run `npx playwright test` on the host, its windows take the owner's focus)
+- CSS-only change: `scripts/check-no-visual-change [--base REF]` (in the same container: fails on any computed-style or pixel difference from origin/main, or any unused selector; `--self-test` proves it still catches both)
 
 ## Rules code can't enforce
 
