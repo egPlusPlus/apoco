@@ -21,6 +21,7 @@ const VIEW: NotesView = {
   skipped: 0,
   extracted: 0,
   queued: 1,
+  failed: 0,
 };
 
 function setup(

@@ -280,6 +280,7 @@ describe('choosing a notes folder', () => {
       skipped: 0,
       extracted: 0,
       queued: 0,
+      failed: 0,
     });
   });
 
@@ -716,7 +717,7 @@ describe('extraction counts (notes-02c)', () => {
     const watcher = manualWatch();
     const lib = await chosen(library({ watch: watcher.watch, recorded }));
     expect(recorded).toHaveBeenCalledTimes(1);
-    expect(lib.view()).toMatchObject({ total: 3, extracted: 0, queued: 3 });
+    expect(lib.view()).toMatchObject({ total: 3, extracted: 0, queued: 3, failed: 0 });
 
     const a = sourceAt('a.md');
     if (a === undefined) throw new Error('expected a.md recorded');
@@ -730,16 +731,45 @@ describe('extraction counts (notes-02c)', () => {
     expect(lib.view()).toMatchObject({ total: 3, extracted: 0, queued: 3 });
   });
 
+  it('a note given up on is counted apart, with its reason and no note text', async () => {
+    put('a.md', 'a');
+    put('b.md', 'b');
+    put('c.md', 'c');
+    const lib = await chosen();
+    const b = sourceAt('b.md');
+    const c = sourceAt('c.md');
+    if (b === undefined || c === undefined) throw new Error('expected b.md and c.md recorded');
+    f.db
+      .prepare("UPDATE extraction_queue SET tries = 2, failure = 'too-large' WHERE source_id = ?")
+      .run(b.id);
+    f.db.prepare('DELETE FROM extraction_queue WHERE source_id = ?').run(c.id);
+    const view = lib.view();
+    expect(NotesViewSchema.parse(view)).toEqual(view);
+    expect(view).toMatchObject({ total: 3, extracted: 1, queued: 1, failed: 1 });
+    expect(view.files).toEqual([
+      { id: expect.any(String) as string, path: 'a.md', kind: 'note', state: 'queued' },
+      {
+        id: b.id,
+        path: 'b.md',
+        kind: 'note',
+        state: 'failed',
+        reason: 'too-large',
+      },
+      { id: c.id, path: 'c.md', kind: 'note', state: 'current' },
+    ]);
+  });
+
   it('a new hash starts its tries again', async () => {
     put('a.md', 'a');
     const watcher = manualWatch();
     const lib = await chosen(library({ watch: watcher.watch }));
-    f.db.prepare('UPDATE extraction_queue SET tries = 2, retry_at = 5').run();
+    f.db.prepare("UPDATE extraction_queue SET tries = 2, retry_at = 5, failure = 'cut-off'").run();
     put('a.md', 'a, changed');
     watcher.event('a.md');
     await lib.idle();
-    expect(f.db.prepare('SELECT sha256, tries, retry_at FROM extraction_queue').all()).toEqual([
-      { sha256: sha('a, changed'), tries: 0, retry_at: null },
-    ]);
+    expect(
+      f.db.prepare('SELECT sha256, tries, retry_at, failure FROM extraction_queue').all(),
+    ).toEqual([{ sha256: sha('a, changed'), tries: 0, retry_at: null, failure: null }]);
+    expect(lib.view()).toMatchObject({ extracted: 0, queued: 1, failed: 0 });
   });
 });

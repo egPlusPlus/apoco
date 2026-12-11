@@ -232,13 +232,16 @@ test('a chosen folder’s notes are recorded by hash, watched, and re-queued onl
 
 // notes-02c: with a key, queued notes are extracted one at a time (the scripted transport
 // answers every extraction with one concept and one claim citing the first passage), written
-// with their queue-row delete; PDFs stay queued; the screen counts extracted and queued.
+// with their queue-row delete; PDFs stay queued; a note too big is given up on with its reason;
+// the screen counts extracted, queued and couldn't-be-read.
 test('queued notes are extracted while a key exists, and the screen counts extracted and queued', async () => {
   const dataDir = tempDir('apoco-e2e-data-');
   const notes = tempDir('apoco-e2e-notes-');
   put(notes, '01-caching.md', '# Caching\nLRU evicts the least recently used.\n');
   put(notes, '02-queues.md', '# Queues\nA queue decouples producers from consumers.\n');
   put(notes, 'papers/dynamo.pdf', '%PDF-1.4 fake');
+  // More text than one note may send (16 requests of 48K characters): given up on, no call.
+  put(notes, 'big.md', `# Big\n${'word '.repeat(240_000)}\n`);
   const { app, win } = await launch(dataDir, { APOCO_TEST_CLAUDE: 'fake' });
   await nextPick(app, notes);
   await win.getByRole('button', { name: 'Choose notes folder…' }).click();
@@ -248,9 +251,15 @@ test('queued notes are extracted while a key exists, and the screen counts extra
     .toEqual([
       ['01-caching.md', 'current'],
       ['02-queues.md', 'current'],
+      ['big.md', 'failed'],
       ['papers/dynamo.pdf', 'queued'],
     ]);
-  await expect(win.getByTestId('notes-extraction')).toHaveText('2 extracted · 1 queued');
+  await expect(win.getByTestId('notes-extraction')).toHaveText(
+    '2 extracted · 1 queued · 1 couldn’t be read',
+  );
+  await expect(win.locator('[data-testid="note-file"][data-state="failed"]')).toContainText(
+    'Couldn’t be read: Too long to extract.',
+  );
 
   const store = db(dataDir);
   try {
@@ -269,9 +278,15 @@ test('queued notes are extracted while a key exists, and the screen counts extra
     ]);
     expect(
       store
-        .prepare(`SELECT s.title FROM extraction_queue q JOIN sources s ON s.id = q.source_id`)
+        .prepare(
+          `SELECT s.title, q.tries, q.failure FROM extraction_queue q
+           JOIN sources s ON s.id = q.source_id ORDER BY s.title`,
+        )
         .all(),
-    ).toEqual([{ title: 'dynamo.pdf' }]);
+    ).toEqual([
+      { title: 'big.md', tries: 2, failure: 'too-large' },
+      { title: 'dynamo.pdf', tries: 0, failure: null },
+    ]);
 
     // Changed bytes: queued again, then extracted again; the old claim (no evidence) is gone.
     put(notes, '01-caching.md', '# Caching\nLRU evicts the least recently used entry.\n');
@@ -281,8 +296,12 @@ test('queued notes are extracted while a key exists, and the screen counts extra
     await expect
       .poll(() => listed(win), { timeout: 30_000 })
       .toContainEqual(['01-caching.md', 'current']);
-    await expect(win.getByTestId('notes-extraction')).toHaveText('2 extracted · 1 queued');
+    await expect(win.getByTestId('notes-extraction')).toHaveText(
+      '2 extracted · 1 queued · 1 couldn’t be read',
+    );
     expect(store.prepare('SELECT count(*) AS n FROM claims').get()).toEqual({ n: 2 });
+    // The big note was never sent: only the two extractions and the re-extraction ran.
+    expect(store.prepare('SELECT count(*) AS n FROM agent_runs').get()).toEqual({ n: 3 });
   } finally {
     store.close();
   }

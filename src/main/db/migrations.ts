@@ -511,14 +511,17 @@ export const migrations: readonly Migration[] = [
   },
   {
     id: 8,
-    name: 'extraction_queue: tries and when the next may start',
+    name: 'extraction_queue: tries, when the next may start, and why it was given up on',
     // notes-02c. Extraction spends tokens, so a queued hash is tried at most twice
     // (src/main/notes/extractionRunner.ts, MAX_TRIES), the second after a backoff. Kept in the
-    // database so quitting and relaunching doesn't start the count again. A new hash for the
-    // source (applyScan) starts at 0 again.
+    // database so quitting and relaunching doesn't start the count again. failure is set when
+    // the hash is given up on, one of NOTE_FAILURES (src/shared/notesIpc.ts), never text. A new
+    // hash for the source (applyScan) starts again with neither.
     sql: `
       ALTER TABLE extraction_queue ADD COLUMN tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0);
       ALTER TABLE extraction_queue ADD COLUMN retry_at INTEGER;
+      ALTER TABLE extraction_queue ADD COLUMN failure TEXT CHECK (failure IN
+        ('too-large', 'cut-off', 'refused', 'unusable-reply', 'rejected', 'not-saved'));
     `,
   },
 ];

@@ -6,6 +6,7 @@ import type { ClaudeClient } from '../claude/claudeClient.js';
 import type { ClaudeError } from '../claude/errors.js';
 import type { Db } from '../db/db.js';
 import type { Logger } from '../log/logger.js';
+import type { NoteFailure } from '../../shared/notesIpc.js';
 import { inSpan } from '../telemetry/tracing.js';
 import { storeExtraction } from './extractionStore.js';
 import {
@@ -20,8 +21,17 @@ import { splitNote } from './passageSplit.js';
 /** Extraction spends tokens: a queued hash is sent at most this many times. */
 export const MAX_TRIES = 2;
 
-/** How long after a failed try the next may start (or longer, if a 429 says so). */
+/** How long after a failed try the next may start. */
 export const RETRY_MS = 10 * 60_000;
+
+/**
+ * When Anthropic can't be reached, is busy, rate-limits or refuses the key the model, the pass
+ * pauses without using a try (owner decision): first for PAUSE_MS (or as long as a 429's
+ * retry-after asks), then twice as long each time in a row, up to MAX_PAUSE_MS. So while that
+ * lasts at most one request goes out per pause, and any reply from the model ends the run.
+ */
+export const PAUSE_MS = 60_000;
+export const MAX_PAUSE_MS = 30 * 60_000;
 
 /**
  * Bigger notes aren't read: well past what EXTRACTION_BUDGET lets one note send (16 batches of
@@ -40,6 +50,8 @@ export interface ExtractionRunnerDeps {
   readonly now?: () => number;
   readonly newId?: () => string;
   readonly retryMs?: number;
+  readonly pauseMs?: number;
+  readonly maxPauseMs?: number;
   readonly maxNoteBytes?: number;
   readonly budget?: Partial<ExtractionBudget>;
 }
@@ -58,16 +70,20 @@ type Due = z.infer<typeof Due>;
  * - failed: a try counted; the row waits for its retry (or is given up on)
  * - skipped: nothing sent and nothing counted (unreadable, changed since queued, stale result)
  * - stop: the pass ends here, nothing counted (aborted, or the key was rejected)
- * - halt: a try counted, and the pass ends (Anthropic is unreachable, busy or rate-limiting)
+ * - pause: the pass ends and the next waits, nothing counted (Anthropic unreachable, busy,
+ *   rate-limiting, or refusing the key the model)
  */
-type Outcome = 'extracted' | 'failed' | 'skipped' | 'stop' | 'halt';
+type Outcome = 'extracted' | 'failed' | 'skipped' | 'stop' | 'pause';
 
 /**
  * Extracts the notes waiting in extraction_queue, one at a time, oldest first, while a key
  * exists. Each note is read (and checked to still have the queued hash), split into passages,
  * sent to the extractor with the prompt current at that moment, and written in one transaction
- * with its queue-row delete (extractionStore.ts). A failure never loses the queue row: it
- * counts a try, and a hash is tried at most MAX_TRIES times, RETRY_MS apart. PDFs stay queued.
+ * with its queue-row delete (extractionStore.ts). A failure never loses the queue row. A failure
+ * of the note's own (a reply that is cut off, refused, not the JSON asked for; a note too large)
+ * counts a try: a hash is tried at most MAX_TRIES times, RETRY_MS apart, then given up on with
+ * its reason until its bytes change. Being offline, busy or rate-limited pauses the pass instead
+ * (PAUSE_MS…MAX_PAUSE_MS) without using a try. PDFs stay queued.
  *
  * kick() starts a pass (or one more after the running one); stop() aborts the call in flight
  * and ends the pass without counting a try (the key was removed); close() also refuses any
@@ -79,16 +95,24 @@ export class ExtractionRunner {
   private closed = false;
   private controller: AbortController | undefined;
   private timer: NodeJS.Timeout | undefined;
+  /** No pass sends anything before this (unix ms). */
+  private pausedUntil = 0;
+  /** The last pause; 0 once a reply came back. */
+  private lastPause = 0;
 
   private readonly now: () => number;
   private readonly newId: () => string;
   private readonly retryMs: number;
+  private readonly pauseMs: number;
+  private readonly maxPauseMs: number;
   private readonly maxNoteBytes: number;
 
   constructor(private readonly deps: ExtractionRunnerDeps) {
     this.now = deps.now ?? Date.now;
     this.newId = deps.newId ?? (() => ulid());
     this.retryMs = deps.retryMs ?? RETRY_MS;
+    this.pauseMs = deps.pauseMs ?? PAUSE_MS;
+    this.maxPauseMs = deps.maxPauseMs ?? MAX_PAUSE_MS;
     this.maxNoteBytes = deps.maxNoteBytes ?? MAX_NOTE_BYTES;
   }
 
@@ -144,6 +168,10 @@ export class ExtractionRunner {
   private async pass(): Promise<void> {
     const folder = this.deps.folder();
     if (folder === undefined || this.closed) return;
+    if (this.now() < this.pausedUntil) {
+      this.scheduleWake();
+      return;
+    }
     const client = await this.deps.client();
     // close() may have come while the client loaded.
     if (client === undefined || this.isClosed()) return;
@@ -160,9 +188,8 @@ export class ExtractionRunner {
             break;
           }
           const result = await this.extractOne(client, folder, row, controller.signal);
-          if (result === 'stop' || result === 'halt') {
-            if (result === 'halt') counts.failed++;
-            outcome = result === 'stop' ? 'stopped' : 'halted';
+          if (result === 'stop' || result === 'pause') {
+            outcome = result === 'stop' ? 'stopped' : 'paused';
             break;
           }
           // eslint-disable-next-line security/detect-object-injection -- a closed union
@@ -179,7 +206,7 @@ export class ExtractionRunner {
     } finally {
       if (this.controller === controller) this.controller = undefined;
     }
-    this.scheduleRetry();
+    this.scheduleWake();
   }
 
   /** Queued notes (not PDFs) in the folder, not given up on, whose backoff is over. */
@@ -200,8 +227,8 @@ export class ExtractionRunner {
       .filter((row) => row.path.startsWith(folder + sep));
   }
 
-  /** Wakes a pass when the earliest backoff is up. */
-  private scheduleRetry(): void {
+  /** Wakes a pass when the pause, or else the earliest retry backoff, is up. */
+  private scheduleWake(): void {
     if (this.closed) return;
     const next = z.object({ at: z.number().nullable() }).parse(
       this.deps.db
@@ -213,13 +240,15 @@ export class ExtractionRunner {
     ).at;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
-    if (next === null) return;
+    const paused = this.pausedUntil > this.now() ? this.pausedUntil : undefined;
+    const at = paused ?? next;
+    if (at === null) return;
     this.timer = setTimeout(
       () => {
         this.timer = undefined;
         this.kick();
       },
-      Math.max(0, next - this.now()),
+      Math.max(0, at - this.now()),
     );
     this.timer.unref();
   }
@@ -240,7 +269,7 @@ export class ExtractionRunner {
           span.setAttribute('note.outcome', `read_${read.reason}`);
           // Too big to ever be extracted: given up on for this hash without a call.
           if (read.reason === 'too-large') {
-            this.giveUp(row);
+            this.giveUp(row, 'too-large');
             return 'failed';
           }
           return 'skipped';
@@ -281,7 +310,7 @@ export class ExtractionRunner {
             error: error instanceof Error ? error.name : 'unknown',
           });
           span.setAttribute('note.outcome', 'store_failed');
-          this.countTry(row, undefined);
+          this.countTry(row, 'not-saved');
           return 'failed';
         }
         if (stored === 'stale') {
@@ -296,6 +325,7 @@ export class ExtractionRunner {
           'concepts.added': stored.conceptsAdded,
           'concepts.deleted': stored.conceptsDeleted,
         });
+        this.replied();
         return 'extracted';
       },
       { 'source.id': row.source_id, 'note.try': attempt },
@@ -305,12 +335,12 @@ export class ExtractionRunner {
   private failed(row: Due, failure: ExtractionFailure, span: Span): Outcome {
     if (failure.kind === 'too_large') {
       span.setAttribute('note.outcome', `too_large_${failure.reason}`);
-      this.giveUp(row);
+      this.giveUp(row, 'too-large');
       return 'failed';
     }
     if (failure.kind === 'unrecorded') {
       span.setAttribute('note.outcome', 'unrecorded');
-      this.countTry(row, undefined);
+      this.countTry(row, 'not-saved');
       return 'failed';
     }
     const error: ClaudeError = failure.error;
@@ -321,40 +351,72 @@ export class ExtractionRunner {
         return 'stop';
       case 'connection':
       case 'overloaded':
-        this.countTry(row, undefined);
-        return 'halt';
-      case 'rate_limit':
-        this.countTry(row, error.retryAfterSeconds);
-        return 'halt';
       case 'permission':
-      case 'refusal':
+        this.pause(undefined);
+        return 'pause';
+      case 'rate_limit':
+        this.pause(error.retryAfterSeconds);
+        return 'pause';
       case 'max_tokens':
       case 'context_window':
-      case 'unexpected_stop':
+        return this.noteFailed(row, 'cut-off');
+      case 'refusal':
+        return this.noteFailed(row, 'refused');
       case 'parse':
-      case 'invalid_request':
+      case 'unexpected_stop':
       case 'unknown':
-        this.countTry(row, undefined);
-        return 'failed';
+        return this.noteFailed(row, 'unusable-reply');
+      case 'invalid_request':
+        return this.noteFailed(row, 'rejected');
     }
   }
 
-  /** One more try spent on this hash; the next waits for the backoff, if there is a next. */
-  private countTry(row: Due, retryAfterSeconds: number | undefined): void {
-    const tries = row.tries + 1;
-    const wait = Math.max(this.retryMs, (retryAfterSeconds ?? 0) * 1000);
-    this.deps.db
-      .prepare(
-        'UPDATE extraction_queue SET tries = ?, retry_at = ? WHERE source_id = ? AND sha256 = ?',
-      )
-      .run(tries, tries >= MAX_TRIES ? null : this.now() + wait, row.source_id, row.sha256);
+  /** A failure of this note's: Anthropic answered, so any pause run ends, and a try is used. */
+  private noteFailed(row: Due, reason: NoteFailure): Outcome {
+    this.replied();
+    this.countTry(row, reason);
+    return 'failed';
   }
 
-  private giveUp(row: Due): void {
+  private replied(): void {
+    this.lastPause = 0;
+  }
+
+  /** Nothing is sent before the pause is up; each pause in a row doubles, up to the cap. */
+  private pause(retryAfterSeconds: number | undefined): void {
+    const next =
+      this.lastPause === 0 ? this.pauseMs : Math.min(this.lastPause * 2, this.maxPauseMs);
+    this.lastPause = next;
+    this.pausedUntil = this.now() + Math.max(next, (retryAfterSeconds ?? 0) * 1000);
+  }
+
+  /**
+   * One more try spent on this hash: the next waits RETRY_MS, or, if that was the last, the
+   * hash is given up on with this reason.
+   */
+  private countTry(row: Due, reason: NoteFailure): void {
+    const tries = row.tries + 1;
+    const last = tries >= MAX_TRIES;
     this.deps.db
       .prepare(
-        'UPDATE extraction_queue SET tries = ?, retry_at = NULL WHERE source_id = ? AND sha256 = ?',
+        `UPDATE extraction_queue SET tries = ?, retry_at = ?, failure = ?
+         WHERE source_id = ? AND sha256 = ?`,
       )
-      .run(MAX_TRIES, row.source_id, row.sha256);
+      .run(
+        tries,
+        last ? null : this.now() + this.retryMs,
+        last ? reason : null,
+        row.source_id,
+        row.sha256,
+      );
+  }
+
+  private giveUp(row: Due, reason: NoteFailure): void {
+    this.deps.db
+      .prepare(
+        `UPDATE extraction_queue SET tries = ?, retry_at = NULL, failure = ?
+         WHERE source_id = ? AND sha256 = ?`,
+      )
+      .run(MAX_TRIES, reason, row.source_id, row.sha256);
   }
 }

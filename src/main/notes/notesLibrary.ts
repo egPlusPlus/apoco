@@ -182,27 +182,36 @@ export class NotesLibrary implements NotesStore {
 
   view(): NotesView {
     if (this.folder === undefined)
-      return { folder: null, files: [], total: 0, skipped: 0, extracted: 0, queued: 0 };
+      return {
+        folder: null,
+        files: [],
+        total: 0,
+        skipped: 0,
+        extracted: 0,
+        queued: 0,
+        failed: 0,
+      };
     const files: NoteFile[] = [];
     for (const row of fileSources(this.deps.db)) {
       const rel = this.recorded.get(row.path);
       if (rel === undefined) continue;
-      files.push({
-        id: row.id,
-        path: rel,
-        kind: row.kind,
-        state: row.queued ? 'queued' : 'current',
-      });
+      files.push(
+        row.failure !== null
+          ? { id: row.id, path: rel, kind: row.kind, state: 'failed', reason: row.failure }
+          : { id: row.id, path: rel, kind: row.kind, state: row.queued ? 'queued' : 'current' },
+      );
     }
     files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     const queued = files.filter((f) => f.state === 'queued').length;
+    const failed = files.filter((f) => f.state === 'failed').length;
     return {
       folder: { name: basename(this.folder), state: this.state },
       files: files.slice(0, MAX_LISTED_NOTES),
       total: files.length,
       skipped: this.skipped,
-      extracted: files.length - queued,
+      extracted: files.length - queued - failed,
       queued,
+      failed,
     };
   }
 

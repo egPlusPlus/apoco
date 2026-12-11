@@ -11,7 +11,9 @@ import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import { ApiKey } from '../../src/main/key/apiKey.js';
 import {
   ExtractionRunner,
+  MAX_PAUSE_MS,
   MAX_TRIES,
+  PAUSE_MS,
   type ExtractionRunnerDeps,
 } from '../../src/main/notes/extractionRunner.js';
 import { extractorPrompt } from '../../src/main/notes/extractor.js';
@@ -146,13 +148,16 @@ const QueueRow = z.object({
   sha256: z.string(),
   tries: z.number(),
   retry_at: z.number().nullable(),
+  failure: z.string().nullable(),
 });
 const queue = (db: Db) =>
   z
     .array(QueueRow)
     .parse(
       db
-        .prepare('SELECT source_id, sha256, tries, retry_at FROM extraction_queue ORDER BY 1')
+        .prepare(
+          'SELECT source_id, sha256, tries, retry_at, failure FROM extraction_queue ORDER BY 1',
+        )
         .all(),
     );
 const count = (db: Db, table: string) =>
@@ -310,7 +315,7 @@ describe('ExtractionRunner', () => {
     await f.pass();
     expect(f.seen).toHaveLength(0);
     expect(queue(f.db)).toEqual([
-      { source_id: sourceId, sha256: sha('a note\n'), tries: 0, retry_at: null },
+      { source_id: sourceId, sha256: sha('a note\n'), tries: 0, retry_at: null, failure: null },
     ]);
     f.state.hasKey = true;
     await f.pass();
@@ -323,7 +328,13 @@ describe('ExtractionRunner', () => {
     await f.pass();
     expect(f.seen).toHaveLength(0);
     expect(queue(f.db)).toEqual([
-      { source_id: sourceId, sha256: sha('%PDF-1.7 fake'), tries: 0, retry_at: null },
+      {
+        source_id: sourceId,
+        sha256: sha('%PDF-1.7 fake'),
+        tries: 0,
+        retry_at: null,
+        failure: null,
+      },
     ]);
   });
 
@@ -337,20 +348,25 @@ describe('ExtractionRunner', () => {
   });
 
   it.each([
-    ['a reply that is not JSON', streamed(['{"concepts": [']), 'parse'],
-    ['a reply cut off at max_tokens', stopped(['{"concepts": [{"na'], 'max_tokens'), 'max_tokens'],
-    ['a 500', apiError(500, 'api_error'), 'overloaded'],
-    ['a 400', apiError(400, 'invalid_request_error'), 'invalid_request'],
+    ['a reply that is not JSON', streamed(['{"concepts": [']), 'parse', 'unusable-reply'],
+    [
+      'a reply cut off at max_tokens',
+      stopped(['{"concepts": [{"na'], 'max_tokens'),
+      'max_tokens',
+      'cut-off',
+    ],
+    ['a refusal', stopped([''], 'refusal'), 'refusal', 'refused'],
+    ['a 400', apiError(400, 'invalid_request_error'), 'invalid_request', 'rejected'],
   ])(
     'on %s keeps the queue row, writes nothing, and tries the hash at most twice with backoff',
-    async (_name, respond, outcome) => {
+    async (_name, respond, outcome, reason) => {
       const f = setup([respond, respond]);
       const { sourceId } = f.add('a.md', `a note ${SECRET}\n`);
       const hash = sha(`a note ${SECRET}\n`);
       await f.pass();
       expect(f.seen).toHaveLength(1);
       expect(queue(f.db)).toEqual([
-        { source_id: sourceId, sha256: hash, tries: 1, retry_at: T0 + RETRY_MS },
+        { source_id: sourceId, sha256: hash, tries: 1, retry_at: T0 + RETRY_MS, failure: null },
       ]);
       expect(count(f.db, 'passages') + count(f.db, 'claims') + count(f.db, 'concepts')).toBe(0);
 
@@ -363,7 +379,7 @@ describe('ExtractionRunner', () => {
       await f.pass();
       expect(f.seen).toHaveLength(2);
       expect(queue(f.db)).toEqual([
-        { source_id: sourceId, sha256: hash, tries: MAX_TRIES, retry_at: null },
+        { source_id: sourceId, sha256: hash, tries: MAX_TRIES, retry_at: null, failure: reason },
       ]);
 
       // Given up on for this hash: never sent again, however long it waits.
@@ -402,15 +418,6 @@ describe('ExtractionRunner', () => {
     expect(queue(f.db)).toEqual([]);
   });
 
-  it('waits at least as long as a 429 asks', async () => {
-    const f = setup([apiError(429, 'rate_limit_error', { 'retry-after': '600' })]);
-    const { sourceId } = f.add('a.md', 'a note\n');
-    await f.pass();
-    expect(queue(f.db)).toEqual([
-      { source_id: sourceId, sha256: sha('a note\n'), tries: 1, retry_at: T0 + 600_000 },
-    ]);
-  });
-
   it('a note too big to extract is refused before any call and kept queued, never tried', async () => {
     const f = setup([], { budget: { batchChars: 60 } });
     const text = `# Big\n\n${'word '.repeat(40)}\n`;
@@ -418,7 +425,13 @@ describe('ExtractionRunner', () => {
     await f.pass();
     expect(f.seen).toHaveLength(0);
     expect(queue(f.db)).toEqual([
-      { source_id: sourceId, sha256: sha(text), tries: MAX_TRIES, retry_at: null },
+      {
+        source_id: sourceId,
+        sha256: sha(text),
+        tries: MAX_TRIES,
+        retry_at: null,
+        failure: 'too-large',
+      },
     ]);
     f.state.now += 1_000 * RETRY_MS;
     await f.pass();
@@ -430,7 +443,11 @@ describe('ExtractionRunner', () => {
     const { sourceId } = f.add('big.md', 'more than sixteen bytes\n');
     await f.pass();
     expect(f.seen).toHaveLength(0);
-    expect(queue(f.db)[0]).toMatchObject({ source_id: sourceId, tries: MAX_TRIES });
+    expect(queue(f.db)[0]).toMatchObject({
+      source_id: sourceId,
+      tries: MAX_TRIES,
+      failure: 'too-large',
+    });
   });
 
   it('a parse failure on one note moves on to the next', async () => {
@@ -443,20 +460,116 @@ describe('ExtractionRunner', () => {
     await f.pass();
     expect(f.seen).toHaveLength(2);
     expect(queue(f.db)).toEqual([
-      { source_id: a.sourceId, sha256: sha('a note\n'), tries: 1, retry_at: T0 + RETRY_MS },
+      {
+        source_id: a.sourceId,
+        sha256: sha('a note\n'),
+        tries: 1,
+        retry_at: T0 + RETRY_MS,
+        failure: null,
+      },
     ]);
   });
 
-  it('offline: counts the try on the note it was sending and stops the pass', async () => {
-    const f = setup([offline, offline]);
-    const a = f.add('a.md', 'a note\n');
-    const b = f.add('b.md', 'b note\n');
+  it.each([
+    ['offline', offline, 'connection', undefined],
+    ['overloaded (500)', apiError(500, 'api_error'), 'overloaded', undefined],
+    ['overloaded (529)', apiError(529, 'overloaded_error'), 'overloaded', undefined],
+    ['rate-limited', apiError(429, 'rate_limit_error'), 'rate_limit', undefined],
+    [
+      'rate-limited for 10 min',
+      apiError(429, 'rate_limit_error', { 'retry-after': '600' }),
+      'rate_limit',
+      600_000,
+    ],
+    ['refused the key the model (403)', apiError(403, 'permission_error'), 'permission', undefined],
+  ])(
+    '%s: pauses the pass without using a try, then sends again after the pause',
+    async (_name, respond, outcome, retryAfterMs) => {
+      const pause = retryAfterMs ?? PAUSE_MS;
+      const ok = reply({ concepts: [concept('A', [claim('a', ['p1'])])] });
+      const f = setup([respond, ok, ok]);
+      const a = f.add('a.md', 'a note\n');
+      const b = f.add('b.md', 'b note\n');
+      await f.pass();
+      expect(f.seen).toHaveLength(1);
+      expect(queue(f.db)).toEqual([
+        { source_id: a.sourceId, sha256: sha('a note\n'), tries: 0, retry_at: null, failure: null },
+        { source_id: b.sourceId, sha256: sha('b note\n'), tries: 0, retry_at: null, failure: null },
+      ]);
+      // Paused: a scan or a saved key doesn't send anything until the pause is up.
+      f.state.now = T0 + pause - 1;
+      await f.pass();
+      expect(f.seen).toHaveLength(1);
+      f.state.now = T0 + pause;
+      await f.pass();
+      expect(f.seen.map((x) => sentTexts(x.body))).toEqual([['a note'], ['a note'], ['b note']]);
+      expect(queue(f.db)).toEqual([]);
+      const span = z
+        .object({ attributes: z.string() })
+        .parse(db1(f.db, "SELECT attributes FROM spans WHERE name = 'notes.extraction_pass'"));
+      expect(JSON.parse(span.attributes)).toMatchObject({ 'notes.outcome': 'paused' });
+      expect(
+        z
+          .array(z.object({ attributes: z.string() }))
+          .parse(
+            f.db.prepare("SELECT attributes FROM spans WHERE name = 'notes.extract_note'").all(),
+          )
+          .map(
+            (s) =>
+              z.record(z.string(), z.unknown()).parse(JSON.parse(s.attributes))['note.outcome'],
+          ),
+      ).toEqual([outcome, 'ok', 'ok']);
+    },
+  );
+
+  it('each pause in a row is twice the last, up to MAX_PAUSE_MS, and a reply resets it', async () => {
+    const ok = reply({ concepts: [concept('A', [claim('a', ['p1'])])] });
+    const f = setup([
+      offline,
+      offline,
+      offline,
+      offline,
+      offline,
+      offline,
+      offline,
+      ok,
+      offline,
+      ok,
+    ]);
+    f.add('a.md', 'a note\n');
     await f.pass();
     expect(f.seen).toHaveLength(1);
-    expect(queue(f.db)).toEqual([
-      { source_id: a.sourceId, sha256: sha('a note\n'), tries: 1, retry_at: T0 + RETRY_MS },
-      { source_id: b.sourceId, sha256: sha('b note\n'), tries: 0, retry_at: null },
-    ]);
+    for (const pause of [
+      2 * PAUSE_MS,
+      4 * PAUSE_MS,
+      8 * PAUSE_MS,
+      16 * PAUSE_MS,
+      MAX_PAUSE_MS,
+      MAX_PAUSE_MS,
+    ]) {
+      const sent = f.seen.length;
+      // The pause set by the last failure is up: one more send, which fails again and pauses.
+      f.state.now += sent === 1 ? PAUSE_MS : 0;
+      await f.pass();
+      expect(f.seen).toHaveLength(sent + 1);
+      f.state.now += pause - 1;
+      await f.pass();
+      expect(f.seen).toHaveLength(sent + 1);
+      f.state.now += 1;
+    }
+    // A reply (here a success) ends the run of failures: the next pause starts again small.
+    await f.pass();
+    expect(queue(f.db)).toEqual([]);
+    f.add('b.md', 'b note\n');
+    await f.pass();
+    const sent = f.seen.length;
+    f.state.now += PAUSE_MS - 1;
+    await f.pass();
+    expect(f.seen).toHaveLength(sent);
+    f.state.now += 1;
+    await f.pass();
+    expect(f.seen).toHaveLength(sent + 1);
+    expect(queue(f.db)).toEqual([]);
   });
 
   it('a 401 stops the pass and counts no try: the key is the problem, not the note', async () => {
@@ -466,8 +579,8 @@ describe('ExtractionRunner', () => {
     await f.pass();
     expect(f.seen).toHaveLength(1);
     expect(queue(f.db)).toEqual([
-      { source_id: a.sourceId, sha256: sha('a note\n'), tries: 0, retry_at: null },
-      { source_id: b.sourceId, sha256: sha('b note\n'), tries: 0, retry_at: null },
+      { source_id: a.sourceId, sha256: sha('a note\n'), tries: 0, retry_at: null, failure: null },
+      { source_id: b.sourceId, sha256: sha('b note\n'), tries: 0, retry_at: null, failure: null },
     ]);
   });
 
@@ -519,7 +632,7 @@ describe('ExtractionRunner', () => {
     await f.pass();
     expect(f.seen).toHaveLength(0);
     expect(queue(f.db)).toEqual([
-      { source_id: sourceId, sha256: sha('a note\n'), tries: 0, retry_at: null },
+      { source_id: sourceId, sha256: sha('a note\n'), tries: 0, retry_at: null, failure: null },
     ]);
   });
 
@@ -538,7 +651,13 @@ describe('ExtractionRunner', () => {
     await f.pass();
     expect(f.seen).toHaveLength(1);
     expect(queue(f.db)).toEqual([
-      { source_id: sourceId, sha256: sha('a note, edited\n'), tries: 0, retry_at: null },
+      {
+        source_id: sourceId,
+        sha256: sha('a note, edited\n'),
+        tries: 0,
+        retry_at: null,
+        failure: null,
+      },
     ]);
     expect(count(f.db, 'passages') + count(f.db, 'claims')).toBe(0);
   });

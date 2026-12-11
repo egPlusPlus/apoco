@@ -21,16 +21,39 @@ export type NoteKind = (typeof NOTE_KINDS)[number];
 export const MAX_LISTED_NOTES = 5_000;
 
 /**
+ * Why the extractor gave up on a note's current bytes (extraction_queue.failure). A closed set
+ * of codes: never note text or an error message.
+ * - too-large: more text than one note may send, or over the read limit
+ * - cut-off: the reply hit its token cap or the context window, twice
+ * - refused: Claude declined, twice
+ * - unusable-reply: the reply wasn't the JSON asked for, twice
+ * - rejected: the API refused the request as malformed, twice
+ * - not-saved: the result couldn't be written, twice
+ */
+export const NOTE_FAILURES = [
+  'too-large',
+  'cut-off',
+  'refused',
+  'unusable-reply',
+  'rejected',
+  'not-saved',
+] as const;
+export type NoteFailure = (typeof NOTE_FAILURES)[number];
+
+/**
  * One recorded file as the window sees it: its path inside the notes folder ('/'-separated),
  * never the folder's own location (paths hold the user's name).
  * - queued: waiting for extraction, because it is new or its SHA-256 changed
  * - current: its bytes are the ones last queued, so nothing is waiting
+ * - failed: the extractor gave up on these bytes (reason says why); it waits for them to change
  */
 export const NoteFileSchema = z.strictObject({
   id: NoteIdSchema,
   path: z.string().min(1),
   kind: z.enum(NOTE_KINDS),
-  state: z.enum(['queued', 'current']),
+  state: z.enum(['queued', 'current', 'failed']),
+  /** Only for state 'failed'. */
+  reason: z.enum(NOTE_FAILURES).optional(),
 });
 export type NoteFile = z.infer<typeof NoteFileSchema>;
 
@@ -60,6 +83,8 @@ export const NotesViewSchema = z.strictObject({
   extracted: z.number().int().nonnegative(),
   /** Recorded files waiting for the extractor (PDFs stay here: they aren't extracted yet). */
   queued: z.number().int().nonnegative(),
+  /** Recorded files the extractor gave up on until their bytes change. */
+  failed: z.number().int().nonnegative(),
 });
 export type NotesView = z.infer<typeof NotesViewSchema>;
 
