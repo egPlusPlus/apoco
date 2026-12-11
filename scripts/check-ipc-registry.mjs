@@ -5,7 +5,8 @@
 //   name, and none of its channel names appears in a shared IPC file (HOTSPOTS);
 // - no shared IPC file imports a feature module (one exporting ipcContract, ipcFeature or
 //   ipcPreload): they reach the window and main only through the generated registries;
-// - no two features claim a name or a channel;
+// - no two features claim a name, a channel or a window.apoco method (a later slice would
+//   silently replace an earlier one, or the preload's own method);
 // - the bundled preload requires nothing but electron (the sandbox allows nothing else) and
 //   bundles only the app's own files, no package.
 // --all also requires that no channel of the whole contract appears in a shared IPC file, which
@@ -67,6 +68,79 @@ async function loadRegistry() {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** An ipcRenderer, or electron itself, whose every property is a function that does nothing. */
+const INERT = 'new Proxy({}, { get: () => () => undefined })';
+
+/**
+ * Bundles CommonJS from stdin and loads it in this process.
+ * @param {string} contents
+ * @param {import('esbuild').Plugin[]} plugins
+ * @returns {Promise<unknown>} its exports
+ */
+async function loadBundle(contents, plugins = []) {
+  const dir = mkdtempSync(join(tmpdir(), 'apoco-ipc-bridge-'));
+  try {
+    const outfile = join(dir, 'bundle.cjs');
+    await build({
+      stdin: { contents, resolveDir: ROOT, loader: 'ts' },
+      outfile,
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      external: ['electron'],
+      plugins,
+      logLevel: 'error',
+    });
+    /** @type {unknown} */
+    const loaded = createRequire(import.meta.url)(outfile);
+    return loaded;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const Methods = z.record(z.string(), z.array(z.string()));
+
+/**
+ * The window.apoco methods each preload slice adds, by file, and the ones the preload defines
+ * itself (loaded with a stand-in electron and no slices).
+ * @param {string[]} slices root-relative preload slice files
+ */
+async function bridgeMethods(slices) {
+  const perSlice = Methods.parse(
+    await loadBundle(
+      [
+        ...slices.map((f, i) => `import { ipcPreload as p${String(i)} } from './${f}';`),
+        `const ipc = ${INERT};`,
+        `export const methods = { ${slices.map((f, i) => `${JSON.stringify(f)}: Object.keys(p${String(i)}(ipc))`).join(', ')} };`,
+      ].join('\n'),
+    ).then((m) => z.object({ methods: z.unknown() }).parse(m).methods),
+  );
+  /** @type {import('esbuild').Plugin} */
+  const standIns = {
+    name: 'stand-ins',
+    setup(b) {
+      b.onResolve({ filter: /^electron$|generated\/ipcPreloads\.js$/ }, (a) => ({
+        path: a.path,
+        namespace: 'stand-in',
+      }));
+      b.onLoad({ filter: /.*/, namespace: 'stand-in' }, (a) => ({
+        contents:
+          a.path === 'electron'
+            ? `export const ipcRenderer = ${INERT};
+               export const contextBridge = { exposeInMainWorld: (_n, api) => { globalThis.apocoBridge = api; } };`
+            : 'export const ipcPreloads = () => ({});',
+        loader: 'js',
+      }));
+    },
+  };
+  const own = await loadBundle(
+    "import './src/main/preload.ts'; export const methods = Object.keys(globalThis.apocoBridge);",
+    [standIns],
+  );
+  return { perSlice, own: z.object({ methods: z.array(z.string()) }).parse(own).methods };
 }
 
 /** @param {string} text */
@@ -146,6 +220,18 @@ async function main() {
   for (const [file, source] of sources) {
     for (const imported of importedFiles(file, source))
       if (modules.has(imported)) problems.push(`${file} imports the feature module ${imported}`);
+  }
+
+  const { perSlice, own } = await bridgeMethods(found.preloads);
+  /** @type {Map<string, string>} */
+  const owner = new Map(own.map((m) => [m, 'src/main/preload.ts']));
+  for (const [file, methods] of Object.entries(perSlice)) {
+    for (const m of methods) {
+      const earlier = owner.get(m);
+      if (earlier !== undefined)
+        problems.push(`window.apoco.${m} is defined by ${earlier} and ${file}`);
+      else owner.set(m, file);
+    }
   }
 
   const preload = await buildPreload({ write: false });

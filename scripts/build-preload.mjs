@@ -1,6 +1,6 @@
 // Bundles the preload into one file. A sandboxed preload may require only 'electron' (and a few
 // Node builtins), not the app's own modules, so the feature slices it spreads into window.apoco
-// (src/main/generated/ipcPreloads.ts) are bundled in. Run by `npm run build:main` after tsc, over
+// (src/generated/ipcPreloads.ts) are bundled in. Run by `npm run build:main` after tsc, over
 // tsc's own dist/main/preload.js.
 import { build } from 'esbuild';
 import { join } from 'node:path';

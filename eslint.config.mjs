@@ -84,18 +84,29 @@ const LOGGED_FILES = [
 // import between those files (tsc and vitest can, so only `npm run build` used to catch it). In
 // src/shared, a relative import must be `import type` / `export type`, which leaves the build.
 // tests/unit/sharedImportLint.test.ts lints samples in tests/lint-fixtures/shared-imports.
-// One exception: src/shared/ipc.ts imports the generated feature contracts
-// (scripts/ipc-registry.mjs) without an extension, which Turbopack does resolve. (esquery's
-// regex can't hold a '/', hence \x2F.)
+// One exception, in src/shared/ipc.ts only (IPC_CONTRACT_IMPORTS): it imports the generated
+// feature contracts (scripts/ipc-registry.mjs) without an extension, which Turbopack does
+// resolve. Anywhere else that import would be a cycle with the generated file. (esquery's regex
+// can't hold a '/', hence \x2F.)
 const SHARED_IMPORT_MESSAGE =
   'In src/shared, import from another relative file with `import type` only: the renderer build (Next/Turbopack) cannot resolve relative value imports here.';
+const SHARED_VALUE_IMPORT = "ImportDeclaration[importKind!='type'][source.value=/^\\./]";
 const NO_SHARED_VALUE_IMPORTS = [
-  "ImportDeclaration[importKind!='type'][source.value=/^\\.(?!\\.\\x2Fgenerated\\x2FipcContracts$)/]",
+  SHARED_VALUE_IMPORT,
   "ExportNamedDeclaration[exportKind!='type'][source.value=/^\\./]",
   "ExportAllDeclaration[exportKind!='type'][source.value=/^\\./]",
   'ImportExpression[source.value=/^\\./]',
 ].map((selector) => ({ selector, message: SHARED_IMPORT_MESSAGE }));
 const SHARED_FILES = ['src/shared/**/*.ts', 'tests/lint-fixtures/shared-imports/**/*.ts'];
+const IPC_CONTRACT_IMPORTS = NO_SHARED_VALUE_IMPORTS.map((rule) =>
+  rule.selector === SHARED_VALUE_IMPORT
+    ? {
+        ...rule,
+        selector:
+          "ImportDeclaration[importKind!='type'][source.value=/^\\.(?!\\.\\x2Fgenerated\\x2FipcContracts$)/]",
+      }
+    : rule,
+);
 
 // The notes folder is read-only to the app (architecture "On disk"). In src/main/notes only
 // readOnlyFs.ts may import node:fs, and only read-only names; every file there may open only
@@ -317,6 +328,20 @@ export default tseslint.config(
         ...NO_RAW_IPC,
         ...NO_RAW_OUTPUT_SYNTAX,
         ...NO_SHARED_VALUE_IMPORTS,
+      ],
+    },
+  },
+  {
+    // The one file that may value-import the generated feature contracts (see above).
+    files: ['src/shared/ipc.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        NO_PROCESS_ENV,
+        NO_KEY_REVEAL,
+        ...NO_RAW_IPC,
+        ...NO_RAW_OUTPUT_SYNTAX,
+        ...IPC_CONTRACT_IMPORTS,
       ],
     },
   },
