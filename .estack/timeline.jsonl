@@ -29,3 +29,4 @@
 {"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "first_green", "at": "2026-12-11T07:52:01Z"}
 {"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "pr_opened", "pr": 39}
 {"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "review_started"}
+{"t": "2026-12-11T08:33:51Z", "id": "ipc-03", "event": "review_done", "verdict": "changes_needed", "head": "53713f2", "proven": 2}

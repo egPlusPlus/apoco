@@ -148,10 +148,15 @@
           "t": "2026-12-11T07:27:00Z",
           "test": "tests/unit/notesLibrary.test.ts switching folders mid-pass records only the new folder",
           "by": "ipc-02 builder (e2e container build running alongside)"
+        },
+        {
+          "t": "2026-12-11T08:30:00Z",
+          "test": "tests/unit/notesLibrary.test.ts switching folders mid-pass records only the new folder",
+          "by": "ipc-03 reviewer (~5 timeouts, always with Docker e2e running alongside)"
         }
       ],
       "runs": 5,
-      "fails": 1
+      "fails": 6
     }
   },
   {
