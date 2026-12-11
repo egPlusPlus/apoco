@@ -46,6 +46,7 @@ const FAILURE_TEXT: Record<NoteFailure, string> = {
   'cut-off': 'The extraction was cut off twice. Shorter notes extract more reliably.',
   refused: 'Claude declined to extract it, twice.',
   'unusable-reply': 'The extraction came back unusable, twice.',
+  rejected: 'The request for this note was refused, twice.',
   'not-saved': 'The extraction couldn’t be saved, twice.',
 };
 

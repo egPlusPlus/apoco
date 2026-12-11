@@ -169,8 +169,9 @@ function wireIpc(c: Core): void {
     keys,
     resetClient: () => {
       claude.reset();
-      // A key was saved (or found invalid): queued notes wait for a working one.
-      extraction?.kick();
+      // A key was saved (or found invalid): a pause the account caused ends, and queued notes
+      // are tried with the new key.
+      extraction?.keySaved();
     },
     events,
     log,

@@ -34,6 +34,9 @@ export const RETRY_MS = 10 * 60_000;
 export const PAUSE_MS = 60_000;
 export const MAX_PAUSE_MS = 30 * 60_000;
 
+/** The longest a 429's retry-after is honoured: a longer one would stall extraction for days. */
+export const MAX_RETRY_AFTER_MS = 60 * 60_000;
+
 /**
  * Bigger notes aren't read: well past what EXTRACTION_BUDGET lets one note send (16 batches of
  * 48K characters), so such a note would be refused as too_large anyway.
@@ -72,9 +75,11 @@ type Due = z.infer<typeof Due>;
  * - skipped: nothing sent and nothing counted (unreadable, changed since queued, stale result)
  * - stop: the pass ends here, nothing counted (aborted, or the key was rejected)
  * - pause: the pass ends and the next waits, nothing counted (Anthropic unreachable, busy or
- *   rate-limiting, or the account can't make the request: 403, or a 400 such as billing_error)
+ *   rate-limiting, or the account can't make the request: a 403)
+ * - suspect: a 400, nothing counted yet. It may be the account's (billing_error) or this note's;
+ *   the pass tries the next note to tell which
  */
-type Outcome = 'extracted' | 'failed' | 'skipped' | 'stop' | 'pause';
+type Outcome = 'extracted' | 'failed' | 'skipped' | 'stop' | 'pause' | 'suspect';
 
 /**
  * Extracts the notes waiting in extraction_queue, one at a time, oldest first, while a key
@@ -101,6 +106,12 @@ export class ExtractionRunner {
   private pausedUntil = 0;
   /** The last pause; 0 once a reply came back. */
   private lastPause = 0;
+  /** What caused the pause: only the account's ends when a key is saved. */
+  private pauseKind: 'service' | 'account' = 'service';
+  /** Replies from the model so far: tells whether a later note's request got through. */
+  private replies = 0;
+  /** source:hash pairs whose 400 was shown to be the note's own (another note got through). */
+  private readonly rejectedNotes = new Set<string>();
 
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -143,6 +154,19 @@ export class ExtractionRunner {
     while (this.running !== undefined) await this.running;
   }
 
+  /**
+   * A key was saved (or found invalid). A pause the account caused (403, 400) ends, since the
+   * account may be fixed now; one for being offline, busy or rate-limited stays.
+   */
+  keySaved(): void {
+    if (this.pauseKind === 'account') {
+      this.pausedUntil = 0;
+      this.lastPause = 0;
+      this.pauseKind = 'service';
+    }
+    this.kick();
+  }
+
   /** Aborts the call in flight and ends the pass; the note stays queued with no try counted. */
   stop(): void {
     this.again = false;
@@ -183,6 +207,8 @@ export class ExtractionRunner {
         const due = this.due(folder);
         const counts = { extracted: 0, failed: 0, skipped: 0 };
         let outcome = 'done';
+        /** A note that got a 400: the account's problem unless another note gets through. */
+        let suspect: Due | undefined;
         for (const row of due) {
           if (controller.signal.aborted) {
             outcome = 'stopped';
@@ -201,13 +227,37 @@ export class ExtractionRunner {
             outcome = 'stopped';
             break;
           }
+          const replies = this.replies;
           const result = await this.extractOne(client, folder, row, controller.signal);
+          if (suspect !== undefined && this.replies > replies) {
+            // This note's request got through, so the earlier 400 was that note's own.
+            this.rejectedNotes.add(noteKey(suspect));
+            this.countTry(suspect, 'rejected');
+            counts.failed++;
+            suspect = undefined;
+          }
+          if (result === 'suspect') {
+            if (suspect === undefined) {
+              suspect = row;
+              continue;
+            }
+            // Two notes in a row: the account's problem. Neither uses a try.
+            this.pause(undefined, 'account');
+            suspect = undefined;
+            outcome = 'paused';
+            break;
+          }
           if (result === 'stop' || result === 'pause') {
             outcome = result === 'stop' ? 'stopped' : 'paused';
             break;
           }
           // eslint-disable-next-line security/detect-object-injection -- a closed union
           counts[result]++;
+        }
+        // A 400 and no other note to compare: assume the account, and use no try.
+        if (suspect !== undefined && outcome === 'done') {
+          this.pause(undefined, 'account');
+          outcome = 'paused';
         }
         span.setAttributes({
           'notes.due': due.length,
@@ -339,7 +389,7 @@ export class ExtractionRunner {
           'concepts.added': stored.conceptsAdded,
           'concepts.deleted': stored.conceptsDeleted,
         });
-        this.replied();
+        if (passages.length > 0) this.replied();
         return 'extracted';
       },
       { 'source.id': row.source_id, 'note.try': attempt },
@@ -367,13 +417,18 @@ export class ExtractionRunner {
       // request (403; a 400 such as billing_error). Every note would fail the same way.
       case 'connection':
       case 'overloaded':
+        this.pause(undefined, 'service');
+        return 'pause';
       case 'permission':
-      case 'invalid_request':
-        this.pause(undefined);
+        this.pause(undefined, 'account');
         return 'pause';
       case 'rate_limit':
-        this.pause(error.retryAfterSeconds);
+        this.pause(error.retryAfterSeconds, 'service');
         return 'pause';
+      case 'invalid_request':
+        // Shown before to be this note's own: a try, without asking another note again.
+        if (this.rejectedNotes.has(noteKey(row))) return this.noteFailed(row, 'rejected');
+        return 'suspect';
       case 'max_tokens':
       case 'context_window':
         return this.noteFailed(row, 'cut-off');
@@ -395,14 +450,20 @@ export class ExtractionRunner {
 
   private replied(): void {
     this.lastPause = 0;
+    this.replies++;
   }
 
-  /** Nothing is sent before the pause is up; each pause in a row doubles, up to the cap. */
-  private pause(retryAfterSeconds: number | undefined): void {
+  /**
+   * Nothing is sent before the pause is up; each pause in a row doubles, up to the cap, and a
+   * retry-after is honoured up to MAX_RETRY_AFTER_MS.
+   */
+  private pause(retryAfterSeconds: number | undefined, kind: 'service' | 'account'): void {
     const next =
       this.lastPause === 0 ? this.pauseMs : Math.min(this.lastPause * 2, this.maxPauseMs);
     this.lastPause = next;
-    this.pausedUntil = this.now() + Math.max(next, (retryAfterSeconds ?? 0) * 1000);
+    this.pauseKind = kind;
+    const retryAfter = Math.min((retryAfterSeconds ?? 0) * 1000, MAX_RETRY_AFTER_MS);
+    this.pausedUntil = this.now() + Math.max(next, retryAfter);
   }
 
   /**
@@ -434,4 +495,9 @@ export class ExtractionRunner {
       )
       .run(MAX_TRIES, reason, row.source_id, row.sha256);
   }
+}
+
+/** A note's current bytes, as the 400 probe remembers them. */
+function noteKey(row: Due): string {
+  return `${row.source_id}:${row.sha256}`;
 }

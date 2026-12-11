@@ -13,6 +13,7 @@ import { ApiKey } from '../../src/main/key/apiKey.js';
 import {
   ExtractionRunner,
   MAX_PAUSE_MS,
+  MAX_RETRY_AFTER_MS,
   MAX_TRIES,
   PAUSE_MS,
   type ExtractionRunnerDeps,
@@ -602,19 +603,20 @@ describe('ExtractionRunner', () => {
   });
 
   it.each([
-    ['a 403', apiError(403, 'permission_error'), 'permission'],
-    ['a 400 (malformed request)', apiError(400, 'invalid_request_error'), 'invalid_request'],
-    ['a 400 billing error', apiError(400, 'billing_error'), 'invalid_request'],
+    ['a 403', apiError(403, 'permission_error'), 'permission', 1],
+    // A 400 is tried on the next note once, to tell the account from the note.
+    ['a 400 (malformed request)', apiError(400, 'invalid_request_error'), 'invalid_request', 2],
+    ['a 400 billing error', apiError(400, 'billing_error'), 'invalid_request', 2],
   ])(
-    '%s is about the account, not the note: one request, then nothing, and no note uses a try',
-    async (_name, respond, outcome) => {
-      const f = setup([respond]);
+    '%s is about the account, not the note: then nothing, and no note uses a try',
+    async (_name, respond, outcome, requests) => {
+      const f = setup([respond, respond]);
       for (let i = 1; i <= 5; i++) f.add(`n${String(i)}.md`, `note ${String(i)}\n`);
       await f.pass();
       await f.pass();
       f.state.now += 1_000;
       await f.pass();
-      expect(f.seen).toHaveLength(1);
+      expect(f.seen).toHaveLength(requests);
       const rows = queue(f.db);
       expect(rows).toHaveLength(5);
       expect(rows.every((r) => r.tries === 0 && r.retry_at === null && r.failure === null)).toBe(
@@ -628,6 +630,86 @@ describe('ExtractionRunner', () => {
       });
     },
   );
+
+  it('a 400 only one note gets: the notes behind it are extracted, and it is given up on', async () => {
+    const bad = apiError(400, 'invalid_request_error');
+    const ok = reply({ concepts: [concept('B', [claim('b', ['p1'])])] });
+    const f = setup([bad, ok, bad]);
+    const a = f.add('a.md', 'a note\n');
+    f.add('b.md', 'b note\n');
+    await f.pass();
+    expect(f.seen.map((x) => sentTexts(x.body))).toEqual([['a note'], ['b note']]);
+    expect(queue(f.db)).toEqual([
+      {
+        source_id: a.sourceId,
+        sha256: sha('a note\n'),
+        tries: 1,
+        retry_at: T0 + RETRY_MS,
+        failure: null,
+      },
+    ]);
+    // Its second 400, with nothing else queued to compare: known to be the note's, so it counts.
+    f.state.now += RETRY_MS;
+    await f.pass();
+    expect(f.seen).toHaveLength(3);
+    expect(queue(f.db)).toEqual([
+      {
+        source_id: a.sourceId,
+        sha256: sha('a note\n'),
+        tries: MAX_TRIES,
+        retry_at: null,
+        failure: 'rejected',
+      },
+    ]);
+  });
+
+  it('a 400 with no other note to compare pauses, using no try', async () => {
+    const f = setup([apiError(400, 'invalid_request_error')]);
+    const a = f.add('a.md', 'a note\n');
+    await f.pass();
+    await f.pass();
+    expect(f.seen).toHaveLength(1);
+    expect(queue(f.db)).toEqual([
+      { source_id: a.sourceId, sha256: sha('a note\n'), tries: 0, retry_at: null, failure: null },
+    ]);
+  });
+
+  it('saving a key ends a pause the account caused (403, 400), so a fixed account resumes at once', async () => {
+    const ok = reply({ concepts: [concept('A', [claim('a', ['p1'])])] });
+    const f = setup([apiError(403, 'permission_error'), ok]);
+    f.add('a.md', 'a note\n');
+    await f.pass();
+    await f.pass();
+    expect(f.seen).toHaveLength(1);
+    f.runner.keySaved();
+    await f.runner.idle();
+    expect(f.seen).toHaveLength(2);
+    expect(queue(f.db)).toEqual([]);
+  });
+
+  it('saving a key doesn’t end a pause for being offline', async () => {
+    const f = setup([offline]);
+    f.add('a.md', 'a note\n');
+    await f.pass();
+    f.runner.keySaved();
+    await f.runner.idle();
+    expect(f.seen).toHaveLength(1);
+  });
+
+  it('caps a retry-after at MAX_RETRY_AFTER_MS', async () => {
+    const ok = reply({ concepts: [concept('A', [claim('a', ['p1'])])] });
+    const thirtyDays = String(30 * 24 * 3600);
+    const f = setup([apiError(429, 'rate_limit_error', { 'retry-after': thirtyDays }), ok]);
+    f.add('a.md', 'a note\n');
+    await f.pass();
+    f.state.now = T0 + MAX_RETRY_AFTER_MS - 1;
+    await f.pass();
+    expect(f.seen).toHaveLength(1);
+    f.state.now = T0 + MAX_RETRY_AFTER_MS;
+    await f.pass();
+    expect(f.seen).toHaveLength(2);
+    expect(MAX_RETRY_AFTER_MS).toBe(60 * 60_000);
+  });
 
   it('a 429 holds every pass, not just its note: nothing goes out before retry-after', async () => {
     const f = setup([apiError(429, 'rate_limit_error', { 'retry-after': '600' })]);

@@ -27,6 +27,7 @@ export const MAX_LISTED_NOTES = 5_000;
  * - cut-off: the reply hit its token cap or the context window, twice
  * - refused: Claude declined, twice
  * - unusable-reply: the reply wasn't the JSON asked for, twice
+ * - rejected: the API refused this note's request (a 400 other notes didn't get), twice
  * - not-saved: the result couldn't be written, twice
  */
 export const NOTE_FAILURES = [
@@ -34,6 +35,7 @@ export const NOTE_FAILURES = [
   'cut-off',
   'refused',
   'unusable-reply',
+  'rejected',
   'not-saved',
 ] as const;
 export type NoteFailure = (typeof NOTE_FAILURES)[number];
