@@ -1,14 +1,27 @@
 import type { Tracer } from '@opentelemetry/api';
+import type { AppEnv } from '../shared/env.js';
 import type { ClientHolder } from './claude/clientHolder.js';
 import type { Db } from './db/db.js';
 import type { EventSink } from './ipcEvents.js';
+import type { KeyService } from './key/keyService.js';
 import type { Logger } from './log/logger.js';
+
+/** The Electron app as a feature sees it: its version, and where its own files are. */
+export interface AppHost {
+  readonly version: string;
+  readonly isPackaged: boolean;
+  getAppPath(): string;
+  /** Where a packaged app's extra resources are (process.resourcesPath). */
+  readonly resourcesPath: string;
+}
 
 /**
  * What main hands every feature module's factory (ipcFeature.open): the app's shared pieces.
  * A feature builds its own services from these; main builds none of them.
  */
 export interface FeatureContext {
+  readonly env: AppEnv;
+  readonly host: AppHost;
   readonly db: Db;
   readonly tracer: Tracer;
   readonly log: Logger;
@@ -18,6 +31,11 @@ export interface FeatureContext {
   readonly events: EventSink;
   /** main's one Claude client, made from the saved key; undefined while there is none. */
   readonly claude: Pick<ClientHolder, 'get' | 'rejection'>;
+  /**
+   * The saved Claude API key (main's keyService, which the Claude client also reports 401s to).
+   * Each status change is pushed to every app window.
+   */
+  readonly key: Pick<KeyService, 'status' | 'save' | 'test' | 'remove'>;
   /** Calls `run` each time a key is saved or found invalid, after the old client is dropped. */
   onKeyReset(run: () => void): void;
   /** Calls `run` when the key is removed: whatever is calling Claude must stop. */

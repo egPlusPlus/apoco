@@ -2,9 +2,12 @@ import { z } from 'zod';
 // The one relative value import a shared file has: the generated list of feature contracts
 // (scripts/ipc-registry.mjs). No extension, which Turbopack resolves and tsc allows here.
 import { ipcContracts } from '../generated/ipcContracts';
-import type { ListenBridge, listenChannels, voicePrefsChannels } from './listenIpc.js';
 
-/** Every channel the window may use. main validates each payload with these schemas. */
+/**
+ * The payload schemas the health, key and voice features share with the window (their channels
+ * are in healthIpc.ts, keyIpc.ts and voiceIpc.ts), and the IPC contract every feature module's
+ * channels make up. main validates each payload with these schemas.
+ */
 export const HealthReportSchema = z.object({
   db: z.enum(['ok', 'error']),
   schemaVersion: z.number().int().nonnegative(),
@@ -22,10 +25,10 @@ export const KeyStatusSchema = z.discriminatedUnion('state', [
 ]);
 export type KeyStatus = z.infer<typeof KeyStatusSchema>;
 
-/** The longest text key:set accepts. Real keys are about 108 characters. */
+/** The longest text setKey's channel accepts. Real keys are about 108 characters. */
 export const MAX_KEY_INPUT = 512;
 
-/** key:set's payload: the pasted text, sent once. main trims and checks it. */
+/** setKey's payload: the pasted text, sent once. main trims and checks it. */
 export const KeySetRequestSchema = z.string().max(MAX_KEY_INPUT);
 
 /** Why a save did not happen. In every case nothing was written. */
@@ -75,7 +78,7 @@ export function voiceReady(status: VoiceStatus): boolean {
   return status.whisper?.state === 'ok' && status.piper?.state === 'ok';
 }
 
-/** voice:model:pick's payload. main opens the file dialog itself; the window never sends a path. */
+/** pickVoiceModel's payload. main opens the file dialog itself; the window never sends a path. */
 export const VoicePickRequestSchema = z.strictObject({ kind: VoiceKindSchema });
 
 /** Why a model was not added. In every case the earlier model of that kind is kept. */
@@ -98,7 +101,7 @@ export const VoicePickResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), error: VoiceModelErrorSchema }),
 ]);
 export type VoicePickResult = z.infer<typeof VoicePickResultSchema>;
-/** key:test and key:remove carry nothing; anything else is refused. */
+/** The key status, test and remove channels carry nothing; anything else is refused. */
 export const NoPayloadSchema = z.undefined();
 
 /** Why a test of the saved key did not pass. 'rejected' and 'unreadable' make the state invalid. */
@@ -133,27 +136,6 @@ export const KeyRemoveResultSchema = z.discriminatedUnion('ok', [
 ]);
 export type KeyRemoveResult = z.infer<typeof KeyRemoveResultSchema>;
 
-export const channels = {
-  health: 'app:health',
-  keyStatus: 'key:status',
-  keySet: 'key:set',
-  voiceStatus: 'voice:status',
-  voicePick: 'voice:model:pick',
-  keyTest: 'key:test',
-  keyRemove: 'key:remove',
-} as const;
-
-/**
- * main → window key events. status carries a KeyStatus, sent to every app window when it
- * changes without the window asking: a 401 mid-session made the key invalid (key-04).
- */
-export const keyEvents = {
-  status: 'key:changed',
-} as const;
-
-type Listen = typeof listenChannels;
-type VoicePrefs = typeof voicePrefsChannels;
-
 /**
  * A feature module's channels (src/shared/<feature>Ipc.ts exports one as ipcContract), found by
  * scripts/ipc-registry.mjs. Its main module exports ipcFeature, which registers them, and its
@@ -170,55 +152,27 @@ export interface IpcContract {
 
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
- * these, and main's runtime check refuses to run with anything else. The channels listed here
- * are the features not yet in their own module; the rest come from ipcContracts. Listen names
- * are typed literals because Turbopack can't resolve a './x.js' value import between shared files.
+ * these, and main's runtime check refuses to run with anything else. Every channel comes from a
+ * feature module's ipcContract (the generated ipcContracts); this file lists none.
  */
 export const contract = {
   /** ipcRenderer.invoke channels: ipcMain.handle. */
-  invoke: [
-    channels.health,
-    channels.keyStatus,
-    channels.keySet,
-    channels.keyTest,
-    channels.keyRemove,
-    channels.voiceStatus,
-    channels.voicePick,
-    'voice:listen:start' satisfies Listen['start'],
-    'voice:pcm' satisfies Listen['pcm'],
-    'voice:listen:stop' satisfies Listen['stop'],
-    'voice:prefs' satisfies VoicePrefs['get'],
-    'voice:prefs:set' satisfies VoicePrefs['set'],
-    ...ipcContracts.flatMap((c) => c.invoke),
-  ],
+  invoke: ipcContracts.flatMap((c) => c.invoke),
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
   sync: ipcContracts.flatMap((c) => c.sync),
   /**
-   * main → window events (webContents.send to the asking window only). Nothing is registered
-   * for these in main; they are listed so every name crossing IPC is in one place.
+   * main → window events (webContents.send). Nothing is registered for these in main; they are
+   * listed so every name crossing IPC is in one place.
    */
-  events: [keyEvents.status, ...ipcContracts.flatMap((c) => c.events)],
+  events: ipcContracts.flatMap((c) => c.events),
 } as const;
 export type InvokeChannel = (typeof contract.invoke)[number];
 export type SyncChannel = (typeof contract.sync)[number];
 export type EventChannel = (typeof contract.events)[number];
 
 /**
- * The API the preload script exposes as window.apoco. A feature module adds its methods by
- * augmenting this interface (`declare module './ipc.js'`).
+ * The API the preload script exposes as window.apoco. Each feature module adds its methods by
+ * augmenting this interface (`declare module './ipc.js'`); the preload's bridge must have them all.
  */
-export interface ApocoBridge extends ListenBridge {
-  health(): Promise<HealthReport>;
-  keyStatus(): Promise<KeyStatus>;
-  /** Sends the pasted key to main: the only time it crosses IPC. */
-  setKey(key: string): Promise<KeySetResult>;
-  voiceStatus(): Promise<VoiceStatus>;
-  /** Asks main to open a file dialog for this kind of model, then check and save the choice. */
-  pickVoiceModel(kind: VoiceKind): Promise<VoicePickResult>;
-  /** Asks Anthropic, from main, whether the saved key still works. */
-  testKey(): Promise<KeyTestResult>;
-  /** Deletes the saved key. The window confirms with the learner first. */
-  removeKey(): Promise<KeyRemoveResult>;
-  /** Calls listener with each key status main pushes, unparsed; returns unsubscribe. */
-  onKeyStatus(listener: (status: unknown) => void): () => void;
-}
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- filled by feature modules' augmentations
+export interface ApocoBridge {}

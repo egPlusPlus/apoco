@@ -5,6 +5,7 @@ import { ulid } from 'ulid';
 import { z } from 'zod';
 import type { VoiceKind, VoiceModel, VoicePickResult, VoiceStatus } from '../../shared/ipc.js';
 import type { Db } from '../db/db.js';
+import { perApp } from '../features.js';
 import { inSpan } from '../telemetry/tracing.js';
 import { checkModel, piperConfigPath, type CheckedModel, type Hasher } from './modelFiles.js';
 import type { VoiceModelStore } from './voiceIpc.js';
@@ -172,3 +173,6 @@ export class VoiceModels implements VoiceModelStore {
     return { ok: true, status: this.status() };
   }
 }
+
+/** The app's one VoiceModels, shared by the voice feature (status, pick) and listen (whisperPath). */
+export const appVoiceModels = perApp((app) => new VoiceModels({ db: app.db, tracer: app.tracer }));
