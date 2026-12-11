@@ -239,7 +239,7 @@ function wireIpc(c: Core): void {
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.
   void voiceModels.verify();
-  // Watch the folder chosen on an earlier run, if any; query:notes says 'scanning' meanwhile.
+  // Watch the folder chosen on an earlier run, if any; the notes view says 'scanning' meanwhile.
   void notes.resume();
 }
 
