@@ -15,9 +15,15 @@
 # Nothing is saved as a baseline: both sides are rendered fresh, on the same machine, each run.
 # The report and the screenshots that differ land in test-results/visual/.
 #
-# --self-test runs the check three times against the current tree as its own base: unchanged
-# (must pass), with one CSS property changed (must fail, naming it), and with one rule whose
-# selector matches nothing (must fail, naming it). It exits 0 only if all three do.
+# --self-test runs the check four times against the current tree (plus a hover fixture: an image
+# the nav items paint only while hovered) as its own base: unchanged (must pass), with one CSS
+# property changed (must fail, naming it), with one rule whose selector matches nothing (must
+# fail, naming it), and with only the hover image's colour changed (must fail on hover
+# screenshots alone, no computed style differing). It exits 0 only if all four do.
+#
+# Known limit: a running endless animation (animation-iteration-count: infinite) is cancelled
+# before each moment is read, so an edit inside its @keyframes changes nothing the check sees.
+# The app has no @keyframes today.
 #
 # The two trees must share package-lock.json: this compares how the app looks, not dependencies.
 set -euo pipefail
@@ -95,12 +101,17 @@ root_css() {
   echo "renderer/app/$css"
 }
 
-# A copy of the current tree with one rule appended to the root CSS file, as tar.
-pack_with_rule() {
-  local tar=$1 rule=$2 dir
+# A self-test tree, as tar: the current tree plus the hover fixture (HOVER_RULE and its image
+# in HOVER_COLOUR), with an optional extra rule appended to the root CSS file.
+pack_self_test() {
+  local tar=$1 colour=$2 rule=${3:-} dir
   dir=$(mktemp -d "$WORK/tree.XXXXXX")
   tar -xf "$WORK/tool.tar" -C "$dir"
-  printf '\n%s\n' "$rule" >>"$dir/$(root_css)"
+  printf '\n%s\n' "$HOVER_RULE" >>"$dir/$(root_css)"
+  [ -z "$rule" ] || printf '\n%s\n' "$rule" >>"$dir/$(root_css)"
+  mkdir -p "$dir/renderer/public"
+  printf '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="%s"/></svg>\n' \
+    "$colour" >"$dir/renderer/public/$HOVER_IMAGE"
   COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf "$tar" -C "$dir" .
 }
 
@@ -110,6 +121,13 @@ ONE_PROPERTY_RULE='.sidebar { letter-spacing: 0.5px; }'
 ONE_PROPERTY_NAME='letter-spacing'
 UNUSED_SELECTOR='.check-no-visual-change-self-test'
 UNUSED_RULE="$UNUSED_SELECTOR { color: red; }"
+# Every self-test tree carries the hover fixture: an image that every nav item loads at start
+# but paints only while hovered. HOVER_PIXELS changes the image's colour and nothing else, so
+# no computed style differs and only the hover screenshots can catch it.
+HOVER_IMAGE='check-no-visual-change-self-test.svg'
+HOVER_RULE=".nav-item { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 0 0; } .nav-item:hover { background-size: 100% 100%; }"
+HOVER_COLOUR='#2050c0'
+HOVER_PIXELS_COLOUR='#c05020'
 
 pack_current "$WORK/tool.tar"
 case "$MODE" in
@@ -132,11 +150,12 @@ case "$MODE" in
     BUILDS=(head)
     ;;
   self-test)
-    cp "$WORK/tool.tar" "$WORK/base.tar"
-    cp "$WORK/tool.tar" "$WORK/unchanged.tar"
-    pack_with_rule "$WORK/one-property.tar" "$ONE_PROPERTY_RULE"
-    pack_with_rule "$WORK/unused-selector.tar" "$UNUSED_RULE"
-    BUILDS=(base unchanged one-property unused-selector)
+    pack_self_test "$WORK/base.tar" "$HOVER_COLOUR"
+    cp "$WORK/base.tar" "$WORK/unchanged.tar"
+    pack_self_test "$WORK/one-property.tar" "$HOVER_COLOUR" "$ONE_PROPERTY_RULE"
+    pack_self_test "$WORK/unused-selector.tar" "$HOVER_COLOUR" "$UNUSED_RULE"
+    pack_self_test "$WORK/hover-pixels.tar" "$HOVER_PIXELS_COLOUR"
+    BUILDS=(base unchanged one-property unused-selector hover-pixels)
     ;;
 esac
 
@@ -177,13 +196,15 @@ if [ "$MODE" != self-test ]; then
 fi
 
 failed=0
+# expect BUILD pass|fail MENTION [ABSENT]: the report must name MENTION, and not contain ABSENT.
 expect() {
-  local build=$1 want=$2 mention=$3 got
+  local build=$1 want=$2 mention=$3 absent=${4:-} got
   got=$(result "$build")
   if [ "$want" = pass ] && [ "$got" = 0 ]; then
     echo "  $build: passed, as it must"
   elif [ "$want" = fail ] && [ "$got" != 0 ] && [ "$got" != none ] && [ "$got" != 3 ] &&
-    report "$build" | grep -qF -- "$mention"; then
+    report "$build" | grep -qF -- "$mention" &&
+    { [ -z "$absent" ] || ! report "$build" | grep -qF -- "$absent"; }; then
     echo "  $build: failed, naming $mention, as it must"
   else
     echo "  $build: WRONG (wanted $want${mention:+ naming $mention}, compare exit: $got)" >&2
@@ -195,5 +216,6 @@ echo "check-no-visual-change --self-test ($took):"
 expect unchanged pass ''
 expect one-property fail "$ONE_PROPERTY_NAME"
 expect unused-selector fail "$UNUSED_SELECTOR"
+expect hover-pixels fail '/hover-' 'computed-style difference'
 [ "$failed" = 0 ] || { echo "check-no-visual-change: self-test FAILED" >&2; exit 1; }
 echo "check-no-visual-change: self-test passed"

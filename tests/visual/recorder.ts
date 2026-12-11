@@ -2,6 +2,7 @@
 import type { Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import sharp from 'sharp';
 import { z } from 'zod';
 import {
   matchableSelector,
@@ -173,6 +174,10 @@ const PROBE = String.raw`(() => {
       }
       throw new Error('The element under the pointer never matched :hover.');
     },
+    stillHovering(x, y) {
+      const el = document.elementFromPoint(x, y);
+      return el !== null && el.matches(':hover');
+    },
     targets() {
       const CONTROLS =
         'button, a[href], input:not([type="hidden"]), textarea, select, label, summary, ' +
@@ -298,6 +303,7 @@ export class Recorder {
         id: `${args.prefix}/hover-${String(i)}`,
         delta: { of: args.stateId, state: args.state },
         target,
+        pointer: { x, y },
       });
     }
   }
@@ -307,6 +313,8 @@ export class Recorder {
     id: string;
     delta?: { of: string; state: StyleTable };
     target?: Target;
+    /** For a hover moment: where the pointer is, so every shot can prove :hover still holds. */
+    pointer?: { x: number; y: number };
   }): Promise<StyleTable> {
     if (this.ids.has(args.id)) throw new VisualCaptureError(`Two moments named ${args.id}.`);
     this.ids.add(args.id);
@@ -318,7 +326,7 @@ export class Recorder {
     const shot = `shots/${n}.png`;
     writeFileSync(join(this.dir, styles), JSON.stringify(stored));
     const clip = args.target === undefined ? undefined : clipAround(args.target.box);
-    const png = await this.stableScreenshot(clip);
+    const png = await this.stableScreenshot({ clip, pointer: args.pointer, id: args.id });
     writeFileSync(join(this.dir, shot), png);
     await this.recordMatches();
     this.moments.push({
@@ -334,19 +342,39 @@ export class Recorder {
   /**
    * A screenshot that two shots, a settle apart, agree on. The painted frame can lag the
    * settled style (a hover transition just finished, say), so one shot alone isn't trusted.
+   * The whole viewport is always shot, then cropped here: a clipped shot ends :hover in this
+   * Electron (Playwright's clip and CDP's alike), so a hover moment would show the control at
+   * rest. After each shot of a hover moment, :hover must still hold, or the capture fails.
    */
-  private async stableScreenshot(clip: Box | undefined): Promise<Buffer> {
-    const shoot = () =>
-      this.page.screenshot({
-        animations: 'disabled',
-        caret: 'hide',
-        ...(clip === undefined ? {} : { clip }),
-      });
+  private async stableScreenshot(args: {
+    clip: Box | undefined;
+    pointer: { x: number; y: number } | undefined;
+    id: string;
+  }): Promise<Buffer> {
+    const { clip, pointer } = args;
+    const shoot = async () => {
+      const png = await this.page.screenshot({ animations: 'disabled', caret: 'hide' });
+      if (pointer !== undefined) {
+        const held = await probe(
+          this.page,
+          `stillHovering(${JSON.stringify(pointer.x)}, ${JSON.stringify(pointer.y)})`,
+          z.boolean(),
+        );
+        if (!held) throw new VisualCaptureError(`Taking ${args.id}'s screenshot ended :hover.`);
+      }
+      return png;
+    };
     let previous = await shoot();
     for (let attempt = 0; attempt < MAX_SHOTS; attempt += 1) {
       await probe(this.page, 'settle()', z.unknown());
       const next = await shoot();
-      if (next.equals(previous)) return next;
+      if (next.equals(previous)) {
+        if (clip === undefined) return next;
+        return sharp(next)
+          .extract({ left: clip.x, top: clip.y, width: clip.width, height: clip.height })
+          .png()
+          .toBuffer();
+      }
       previous = next;
     }
     throw new VisualCaptureError(`The screen kept changing over ${String(MAX_SHOTS)} shots.`);
