@@ -15,3 +15,6 @@
 {"t": "2026-12-11T07:12:46Z", "id": "ipc-01", "event": "ci_done", "result": "pass", "head": "4997f1d"}
 {"t": "2026-12-11T07:12:46Z", "id": "ipc-01", "event": "merged", "pr": 37}
 {"t": "2026-12-11T07:13:11Z", "id": "ipc-02", "event": "builder_started", "kind": "subagent"}
+{"t": "2026-12-11T07:31:14Z", "id": "ipc-02", "event": "first_green", "at": "2026-12-11T07:27:15Z"}
+{"t": "2026-12-11T07:31:14Z", "id": "ipc-02", "event": "pr_opened", "pr": 38}
+{"t": "2026-12-11T07:31:14Z", "id": "ipc-02", "event": "review_started"}

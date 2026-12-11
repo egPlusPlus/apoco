@@ -141,7 +141,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null,
-    "notes": " Raised to high 2026-12-10: flaky tests cost every builder a rerun."
+    "notes": " Raised to high 2026-12-10: flaky tests cost every builder a rerun.",
+    "flake": {
+      "hits": [
+        {
+          "t": "2026-12-11T07:27:00Z",
+          "test": "tests/unit/notesLibrary.test.ts switching folders mid-pass records only the new folder",
+          "by": "ipc-02 builder (e2e container build running alongside)"
+        }
+      ],
+      "runs": 5,
+      "fails": 1
+    }
   },
   {
     "id": "bug-012",
