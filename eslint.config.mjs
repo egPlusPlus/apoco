@@ -191,6 +191,23 @@ const E2E_SANDBOX_SYNTAX = [
   "MemberExpression[property.value='_electron']",
   "Identifier[name='electron']:not(ImportSpecifier > .local, MemberExpression[computed=false][property.name='launch'] > .object)",
 ].map((selector) => ({ selector, message: E2E_SANDBOX_MESSAGE }));
+
+// window.apoco's pins (ipc-05) all run from tests/unit/preloadSurface.test.ts, so a .only in a pin,
+// the pin harness or that file would quietly drop every other feature's pin in a local run (vitest
+// refuses .only only when CI is set). tests/unit/pinOnlyLint.test.ts lints samples in
+// tests/lint-fixtures/pin-only.
+const PIN_FILES = [
+  'tests/unit/*.pin.ts',
+  'tests/unit/helpers/preloadPin.ts',
+  'tests/unit/preloadSurface.test.ts',
+  'tests/lint-fixtures/pin-only/**/*.ts',
+];
+const NO_ONLY = ['describe', 'it', 'test', 'suite'].map((object) => ({
+  object,
+  property: 'only',
+  message: 'No .only where window.apoco is pinned: it would skip every other pin outside CI.',
+}));
+
 const E2E_FILES = ['tests/e2e/**/*.ts', 'tests/lint-fixtures/e2e-sandbox/**/*.ts'];
 
 export default tseslint.config(
@@ -374,6 +391,10 @@ export default tseslint.config(
         ...NOTES_SYNTAX,
       ],
     },
+  },
+  {
+    files: PIN_FILES,
+    rules: { 'no-restricted-properties': ['error', ...NO_ONLY] },
   },
   {
     // env.ts is the one reader of process.env (see above); the import rule still holds there.
