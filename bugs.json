@@ -167,6 +167,13 @@
           "runs": 1,
           "fails": 1,
           "conditions": "local FORCE_COLOR probe run under load"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "test-02 reviewer round 3",
+          "runs": 8,
+          "fails": 2,
+          "conditions": "full unit suite, machine loaded (2,000-note test on main)"
         }
       ],
       "runs": 5,

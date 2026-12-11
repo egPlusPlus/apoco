@@ -534,7 +534,7 @@
     "behavior": "tests/unit/turns.test.ts is split by what it tests into files of at most 400 lines each: the shared setup goes to tests/unit/helpers/turnSetup.ts; the completed-turn, edited-prompt, one-at-a-time and privacy blocks go to turns.test.ts; the Stop blocks and 'review findings' go to turnsStop.test.ts; the failure, 401 and returnToDraft blocks go to turnsFailure.test.ts; the image blocks go to turnsImages.test.ts; and the fake API's image and size rules go to fakeAnthropic.test.ts. A codemod moves each describe block verbatim. Measured against origin/main: the same set of full test names (describe path plus title, it.each cases expanded), each with the same result and the same body text, and every new file also passes on its own and with --sequence.shuffle. scripts/check-test-split is added here and can be reused for later splits",
     "depends_on": [],
     "risky": false,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/test-02",
     "verify": "scripts/check-test-split tests/unit/turns.test.ts 'tests/unit/turns*.test.ts' tests/unit/fakeAnthropic.test.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/45"
