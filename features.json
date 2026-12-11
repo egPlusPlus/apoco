@@ -141,10 +141,10 @@
     "behavior": "Running the app with APOCO_RECORD=<dir> saves every Claude request and streamed reply (never the key) for the owner to commit, and tests replay a recording through a replay transport that fails on a stale request",
     "depends_on": ["chat-03"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/test-01",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/28",
     "notes": "Owner-approved 2026-12-10: record mode is run by the owner only, with their real key, on a made-up sample note; agents and CI never run it; recordings never contain the key."
   },
   {
@@ -225,9 +225,9 @@
     "behavior": "Queued notes are extracted one at a time while a key exists, written in one transaction with the queue-row delete, and the Notes screen shows extracted and queued counts",
     "depends_on": ["notes-02b"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/notes-02c",
-    "verify": null,
+    "verify": "scripts/e2e-linux tests/e2e/notes.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/27",
     "notes": "Approved defaults: re-extraction deletes claims without evidence and dismisses ones with evidence, keeping the passages they cite; PDFs stay queued; at most 2 tries per hash with backoff."
   },

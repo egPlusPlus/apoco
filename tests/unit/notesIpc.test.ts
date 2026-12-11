@@ -19,6 +19,9 @@ const VIEW: NotesView = {
   files: [{ id: '01J0000000000000000000ABCD', path: 'a.md', kind: 'note', state: 'queued' }],
   total: 1,
   skipped: 0,
+  extracted: 0,
+  queued: 1,
+  failed: 0,
 };
 
 function setup(
