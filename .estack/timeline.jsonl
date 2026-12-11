@@ -24,3 +24,5 @@
 {"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "ci_done", "result": "pass", "head": "b6e60dd"}
 {"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "merged", "pr": 38}
 {"t": "2026-12-11T07:44:25Z", "id": "ipc-03", "event": "builder_started", "kind": "subagent"}
+{"t": "2026-12-11T08:10:59Z", "id": "ipc-04", "event": "builder_started", "kind": "session", "standby": true, "session": "local_cd930579-b61d-461c-b3f5-7b43ca54db6e"}
+{"t": "2026-12-11T08:10:59Z", "id": "css-02", "event": "builder_started", "kind": "session", "standby": true, "session": "local_6386c128-cde5-44d9-a36a-1eee19c467cf"}
