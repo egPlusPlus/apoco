@@ -8,7 +8,8 @@ import {
 } from '../../shared/attachmentIpc.js';
 import { UlidSchema } from '../../shared/sessionIpc.js';
 import { guarded, type IpcLike } from '../ipcGuard.js';
-import type { AttachmentStore } from './attachmentStore.js';
+import type { IpcFeature } from '../ipcHandlers.js';
+import { appAttachments, type AttachmentStore } from './attachmentStore.js';
 
 export interface AttachmentIpcDeps {
   readonly store: Pick<AttachmentStore, 'add' | 'dataUrl'>;
@@ -58,3 +59,17 @@ export function registerAttachmentIpc(ipc: IpcLike, deps: AttachmentIpcDeps): vo
     },
   });
 }
+
+declare module '../ipcHandlers.js' {
+  interface IpcDeps {
+    readonly attachments: AttachmentIpcDeps;
+  }
+}
+
+/** The attachments feature: the app's attachments folder (shared with turns) and its handlers. */
+export const ipcFeature: IpcFeature<'attachments'> = {
+  open: (app) => ({ deps: { attachments: { store: appAttachments(app), tracer: app.tracer } } }),
+  register: (ipc, deps) => {
+    registerAttachmentIpc(ipc, deps.attachments);
+  },
+};

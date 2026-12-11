@@ -5,7 +5,8 @@
 //
 // A feature module is found by what it exports, at the start of a line:
 //   src/shared/*.ts     export const ipcContract   its channels and name (renderer-safe)
-//   src/main/**/*.ts    export const ipcFeature    registers its guarded handlers
+//   src/main/**/*.ts    export const ipcFeature    builds its services (open) and registers its
+//                                                  guarded handlers (register)
 //   src/main/**/*.ts    export const ipcPreload    its part of window.apoco
 // Adding a feature adds files that export these; it edits nothing shared.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -94,11 +95,20 @@ export function render(found) {
     `\n/** Every feature's channels; src/shared/ipc.ts builds the contract from them. */\n`,
     `export const ipcContracts = [${list(found.contracts)}] as const;\n`,
   ];
+  const opens = found.features.map((_, i) => `  const o${String(i)} = f${String(i)}.open(app);\n`);
+  const depsSpread = found.features.map((_, i) => `...o${String(i)}.deps`).join(', ');
+  const opened = found.features.map((_, i) => `o${String(i)}`).join(', ');
   const features = [
     HEADER,
+    `import type { FeatureContext } from '../main/features.js';\n`,
     ...imports(OUTPUTS.features, found.features, 'ipcFeature', '.js'),
     `\n/** Every feature's handlers; registerIpc registers each. */\n`,
     `export const ipcFeatures = [${list(found.features)}] as const;\n`,
+    `\n/**\n * Runs every feature's factory, once, at startup: the deps registerIpc hands each feature,\n`,
+    ` * and each feature's close hook (closeFeatures, when the app quits).\n */\n`,
+    found.features.length === 0
+      ? `export function openIpcFeatures(_app: FeatureContext) {\n  return { deps: {}, opened: [] };\n}\n`
+      : `export function openIpcFeatures(app: FeatureContext) {\n${opens.join('')}  return { deps: { ${depsSpread} }, opened: [${opened}] };\n}\n`,
   ];
   const spreads = found.preloads.map((_, i) => `...f${String(i)}(ipc)`).join(', ');
   const preloads = [

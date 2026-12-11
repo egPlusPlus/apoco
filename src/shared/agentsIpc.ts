@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { IpcContract } from './ipc.js';
 
 /**
  * Builder mode channels (architecture "Agents": prompts live in prompt_versions, Builder mode
@@ -11,6 +12,22 @@ export const agentsChannels = {
   builderMode: 'query:builder-mode',
   setBuilderMode: 'settings:builder-mode',
 } as const;
+
+/**
+ * The agents feature's part of the IPC contract (src/shared/ipc.ts). Main's half is
+ * src/main/claude/agentsIpc.ts, the window's src/main/claude/agentsPreload.ts.
+ */
+export const ipcContract = {
+  feature: 'agents',
+  invoke: [
+    agentsChannels.list,
+    agentsChannels.save,
+    agentsChannels.builderMode,
+    agentsChannels.setBuilderMode,
+  ],
+  sync: [],
+  events: [],
+} as const satisfies IpcContract;
 
 /** The ten agents (architecture "Ten agents, one model"); main's AGENT_EFFORT has exactly these. */
 export const AGENT_IDS = [
@@ -108,11 +125,13 @@ export type PromptSaveResult = z.infer<typeof PromptSaveResultSchema>;
 export const BuilderModeSchema = z.strictObject({ on: z.boolean() });
 export type BuilderMode = z.infer<typeof BuilderModeSchema>;
 
-/** The Builder mode half of window.apoco. */
-export interface AgentsBridge {
-  agents(): Promise<AgentView[]>;
-  /** Saves text as the agent's next prompt version; old versions are never changed. */
-  savePrompt(request: PromptSaveRequest): Promise<PromptSaveResult>;
-  builderMode(): Promise<BuilderMode>;
-  setBuilderMode(mode: BuilderMode): Promise<BuilderMode>;
+/** The Builder mode part of window.apoco (src/main/claude/agentsPreload.ts). */
+declare module './ipc.js' {
+  interface ApocoBridge {
+    agents(): Promise<AgentView[]>;
+    /** Saves text as the agent's next prompt version; old versions are never changed. */
+    savePrompt(request: PromptSaveRequest): Promise<PromptSaveResult>;
+    builderMode(): Promise<BuilderMode>;
+    setBuilderMode(mode: BuilderMode): Promise<BuilderMode>;
+  }
 }
