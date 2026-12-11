@@ -51,6 +51,11 @@ export const DRAFT_TRUNCATED = `Only the first ${fmt(MAX_TURN_TEXT)} characters 
  * The reply composer's text. rev is the draft revision its saves are typed against (main bumps
  * it when a 401 restores the draft: key-04). sending holds the text being sent and how many
  * restores had happened when it went, so a send that answers after a restore keeps it.
+ *
+ * version counts the changes made to the text by anything but the box itself (a send's answer,
+ * a restore, a transcript). Until the box re-renders it still shows the text from before them,
+ * and a key typed then reports that old text (bug-013). unseen holds those changes, so they are
+ * replayed onto what the key reported instead of being lost.
  */
 export interface ComposerState {
   readonly text: string;
@@ -58,17 +63,21 @@ export interface ComposerState {
   readonly rev: number;
   readonly restores: number;
   readonly sending: { readonly value: string; readonly restores: number } | null;
-  /** The message the last restore put back, so a key typed against the old box can keep it. */
-  readonly restored: { readonly text: string; readonly draft: string } | null;
+  readonly version: number;
+  readonly unseen: readonly ComposerEdit[];
+}
+
+/** A change to the text from outside the box, at the version it made. */
+interface ComposerEdit {
+  readonly version: number;
+  readonly apply: (text: string) => string;
 }
 
 export type ComposerAction =
-  /**
-   * The box's whole text, as it reported it. restores is the count the box was showing when the
-   * key went in: a key typed after a restore but before the box re-rendered reports the old text
-   * (bug-013), so it is merged under the restored message instead of replacing it.
-   */
-  | { readonly type: 'typed'; readonly text: string; readonly restores: number }
+  /** The box's whole text, typed against the version it was showing (state.version at render). */
+  | { readonly type: 'typed'; readonly text: string; readonly version: number }
+  /** Text added from outside the box (a transcript), as a change to whatever the box holds. */
+  | { readonly type: 'added'; readonly add: (text: string) => string }
   | { readonly type: 'sending'; readonly value: string }
   /** sent: main stored the message. */
   | { readonly type: 'sendDone'; readonly sent: boolean }
@@ -79,52 +88,71 @@ export type ComposerAction =
     };
 
 export function composerStart(draft: string, rev = 0): ComposerState {
-  return { text: draft, truncated: false, rev, restores: 0, sending: null, restored: null };
+  return { text: draft, truncated: false, rev, restores: 0, sending: null, version: 0, unseen: [] };
 }
 
-/** What was typed after the text being sent (all of it when nothing is being sent). */
-function typedBeyond(state: ComposerState): string {
-  const value = state.sending?.value;
-  if (value === undefined) return state.text;
-  return state.text.startsWith(value) ? state.text.slice(value.length) : state.text;
+/** What follows `sent` in text (all of it when nothing is being sent, or it was edited away). */
+function beyond(text: string, sent: string | undefined): string {
+  if (sent === undefined) return text;
+  return text.startsWith(sent) ? text.slice(sent.length) : text;
 }
 
-/** The message a 401 put back, then what the box held beyond it (main's draft when nothing). */
-function withRestored(unsent: { readonly text: string; readonly draft: string }, beyond: string) {
-  const typed = beyond.trim();
-  return fitDraft(typed === '' ? unsent.draft : `${unsent.text}\n\n${typed}`);
+/** The text after a change from outside the box, kept for replay onto a key typed before it. */
+function edited(state: ComposerState, apply: (text: string) => string): ComposerState {
+  const fit = fitDraft(apply(state.text));
+  const version = state.version + 1;
+  return {
+    ...state,
+    text: fit.draft,
+    truncated: fit.truncated,
+    version,
+    unseen: [...state.unseen, { version, apply }],
+  };
 }
 
 export function composerReducer(state: ComposerState, action: ComposerAction): ComposerState {
   switch (action.type) {
     case 'typed': {
-      const stale = action.restores !== state.restores && state.restored !== null;
-      const fit = stale
-        ? withRestored(state.restored, typedBeyond({ ...state, text: action.text }))
-        : fitDraft(action.text);
+      // Typed against the latest text: the box shows every change, so none need replaying.
+      if (action.version >= state.version) {
+        const fit = fitDraft(action.text);
+        return { ...state, text: fit.draft, truncated: fit.truncated, unseen: [] };
+      }
+      const text = state.unseen
+        .filter((edit) => edit.version > action.version)
+        .reduce((t, edit) => edit.apply(t), action.text);
+      const fit = fitDraft(text);
       return { ...state, text: fit.draft, truncated: fit.truncated };
     }
+    case 'added':
+      return edited(state, action.add);
     case 'sending':
       return { ...state, sending: { value: action.value, restores: state.restores } };
     case 'sendDone': {
-      const restoredSince = state.sending !== null && state.sending.restores !== state.restores;
+      const sending = state.sending;
+      const restoredSince = sending !== null && sending.restores !== state.restores;
       // A 401 put the message back before the send answered: the box holds it, keep it.
-      if (!action.sent || restoredSince) return { ...state, sending: null };
+      if (!action.sent || restoredSince || sending === null) return { ...state, sending: null };
       // Only what was sent leaves the box: text added while it was sending (a second spoken
       // utterance, more typing) stays.
-      return { ...state, sending: null, text: typedBeyond(state).trimStart(), truncated: false };
+      return {
+        ...edited(state, (t) => beyond(t, sending.value).trimStart()),
+        sending: null,
+      };
     }
     case 'restored': {
       // The message first, then whatever this box holds that main may not have saved yet.
-      // When the box holds nothing new, main's draft is the whole story.
-      const fit = withRestored(action.unsent, typedBeyond(state));
+      // When the box holds nothing new, main's draft is the whole story. The text being sent
+      // then is not repeated: it is the message.
+      const { unsent } = action;
+      const sent = state.sending?.value;
       return {
-        ...state,
-        text: fit.draft,
-        truncated: fit.truncated,
-        rev: action.unsent.rev,
+        ...edited(state, (t) => {
+          const typed = beyond(t, sent).trim();
+          return typed === '' ? unsent.draft : `${unsent.text}\n\n${typed}`;
+        }),
+        rev: unsent.rev,
         restores: state.restores + 1,
-        restored: { text: action.unsent.text, draft: action.unsent.draft },
       };
     }
   }

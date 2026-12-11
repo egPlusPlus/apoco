@@ -202,10 +202,8 @@ function ReplyComposer({
         value={state.text}
         aria-describedby="reply-hint"
         onChange={(e) => {
-          // state is what the box was rendered from: the restore count its text belongs to.
-          schedule(
-            dispatch({ type: 'typed', text: e.target.value, restores: state.restores }).text,
-          );
+          // state is what the box was rendered from: the version its text belongs to.
+          schedule(dispatch({ type: 'typed', text: e.target.value, version: state.version }).text);
         }}
         onKeyDown={(e) => {
           const action = composerKeyAction(
@@ -237,11 +235,7 @@ function ReplyComposer({
           onOpenSettings={onOpenSettings}
           onTranscript={(said, sendNow) => {
             // A spoken reply sends after the pause, unless review-first is on or one can't go now.
-            const next = dispatch({
-              type: 'typed',
-              text: withTranscript(current.current.text, said),
-              restores: current.current.restores,
-            });
+            const next = dispatch({ type: 'added', add: (text) => withTranscript(text, said) });
             if (sendNow && !busy && next.sending === null) void send(next.text, 'voice');
             else schedule(next.text);
           }}
