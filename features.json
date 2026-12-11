@@ -469,6 +469,40 @@
     "pr": null
   },
   {
+    "id": "css-01",
+    "behavior": "scripts/check-no-visual-change builds origin/main and the current tree inside the e2e container, drives both through every screen and state (Home, Session with Markdown and pending attachments, Notes, Settings with key missing, ok, invalid and confirming removal, voice and usage, Agents in Builder mode, the key gate, the mic notice and hold-to-talk on, plus hover, focus-visible and disabled controls) in light, dark and reduced motion, and fails on any difference in any element's computed style or any pixel of the screenshots. It also fails if any selector in the built CSS matches no element in any captured state. Nothing is committed as a baseline",
+    "depends_on": [],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null
+  },
+  {
+    "id": "css-02",
+    "kind": "refactor",
+    "effort": "high",
+    "behavior": "renderer/app/globals.css holds only tokens (custom properties, including the dark-mode overrides), the element reset and the reduced-motion rule. The shared classes (primary, secondary, quiet, card, muted, small, mono, dot, link, status, visually-hidden) and the shared element styles (main, h1) move to renderer/app/primitives.css, and the three selectors defined twice (.secondary, .agent-editor textarea, .markdown table) each become one rule. Component rules stay where they are for now. scripts/check-css-split (structure check plus css-01's check) is added here. css-01's check shows no visual change, and the existing tests pass unchanged",
+    "depends_on": ["css-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": "scripts/check-css-split primitives",
+    "pr": null
+  },
+  {
+    "id": "css-03",
+    "kind": "refactor",
+    "effort": "low",
+    "behavior": "Every component rule lives in a stylesheet beside a component that uses it (Sidebar.css beside Sidebar.tsx, and so on), imported by that component and moved there by a codemod that copies rules without rewriting them. Each class is defined in exactly one stylesheet, and globals.css and primitives.css hold no component class. css-01's check shows no visual change, and the existing tests pass unchanged",
+    "depends_on": ["css-02"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": "scripts/check-css-split all",
+    "pr": null
+  },
+  {
     "id": "test-02",
     "kind": "refactor",
     "effort": "low",
