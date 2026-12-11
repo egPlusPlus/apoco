@@ -96,7 +96,7 @@ export function recordingFetch(deps: RecorderDeps): Fetch {
         'record.reply_bytes': text.length,
         'record.complete': complete,
       });
-      if (holdsKey(content, meta.keys)) {
+      if (holdsKey(content, call, meta.keys)) {
         stopped = true;
         writeFileSync(
           join(dir, ABORTED_FILE),
@@ -132,7 +132,7 @@ export function recordingFetch(deps: RecorderDeps): Fetch {
 
   return async (input, init) => {
     const agent = callAgent();
-    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null;
+    const body = bodyOf(init);
     const response = await deps.upstream(input, init);
     if (stopped || response.body === null) return response;
     const index = next;
@@ -199,8 +199,95 @@ function keysOf(input: string | URL | Request, init: RequestInit | undefined): s
   );
 }
 
-function holdsKey(content: string, keys: readonly string[]): boolean {
-  return content.includes('sk-ant-') || keys.some((key) => content.includes(key));
+/** The request body as recorded: parsed JSON, the text itself if it isn't JSON, or null. */
+function bodyOf(init: RequestInit | undefined): unknown {
+  if (typeof init?.body !== 'string') return null;
+  try {
+    return JSON.parse(init.body) as unknown;
+  } catch {
+    return init.body;
+  }
+}
+
+/**
+ * Whether the file, or anything it decodes to, holds `sk-ant-` or one of these keys. A key can
+ * hide from the raw bytes: written with \u escapes (every JSON string is checked decoded), split
+ * across streamed deltas (each block's deltas are joined, and all blocks together), or inside
+ * base64, such as an image's data (every base64-looking string is checked decoded).
+ */
+function holdsKey(content: string, call: RecordedCall, keys: readonly string[]): boolean {
+  const texts = [content, ...decodedTexts(call.request), ...replyTexts(call.reply)];
+  const found = (text: string) =>
+    text.includes('sk-ant-') || keys.some((key) => text.includes(key));
+  return texts.some((text) => {
+    const unescaped = unescapeU(text);
+    return found(unescaped) || found(fromBase64(text)) || found(fromBase64(unescaped));
+  });
+}
+
+/** Text with its literal \\uXXXX escapes decoded, as JSON or a JS string would read them. */
+function unescapeU(text: string): string {
+  return text.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+}
+
+/** Every string in a JSON value, decoded; a string that is itself JSON is walked too. */
+function decodedTexts(value: unknown): string[] {
+  if (typeof value === 'string') {
+    try {
+      const inner: unknown = JSON.parse(value);
+      if (typeof inner === 'object' && inner !== null) return [value, ...decodedTexts(inner)];
+    } catch {
+      // Not JSON: the string alone.
+    }
+    return [value];
+  }
+  if (Array.isArray(value)) return value.flatMap(decodedTexts);
+  if (typeof value === 'object' && value !== null)
+    return Object.values(value).flatMap(decodedTexts);
+  return [];
+}
+
+const DeltaEvent = z.object({
+  index: z.number().optional(),
+  delta: z.record(z.string(), z.unknown()),
+});
+
+/** The reply's strings decoded, plus each block's streamed deltas joined, and all of them joined. */
+function replyTexts(reply: string): string[] {
+  const events = reply
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice('data:'.length).trim());
+  if (events.length === 0) return decodedTexts(reply);
+  const blocks = new Map<number, string>();
+  const texts: string[] = [];
+  for (const data of events) {
+    texts.push(...decodedTexts(data));
+    let event: unknown;
+    try {
+      event = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    const delta = DeltaEvent.safeParse(event);
+    if (!delta.success) continue;
+    const part = Object.entries(delta.data.delta)
+      .filter(([k, v]) => k !== 'type' && typeof v === 'string')
+      .map(([, v]) => String(v))
+      .join('');
+    const index = delta.data.index ?? -1;
+    blocks.set(index, (blocks.get(index) ?? '') + part);
+  }
+  return [...texts, ...blocks.values(), [...blocks.values()].join('')];
+}
+
+/** The text a base64-looking string decodes to (bytes as latin1), or '' when it isn't base64. */
+function fromBase64(text: string): string {
+  const compact = text.replace(/\s+/g, '');
+  if (compact.length < 16 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) return '';
+  return Buffer.from(compact, 'base64').toString('latin1');
 }
 
 /** A recording's calls in the order they were saved. Throws if it was aborted or is empty. */
@@ -239,7 +326,11 @@ export interface Replay {
  */
 export function replayTransport(
   calls: readonly RecordedCall[],
-  options: { readonly onProblem?: (message: string, agent: AgentName | undefined) => void } = {},
+  options: {
+    readonly onProblem?: (message: string, agent: AgentName | undefined) => void;
+    /** Called as each recorded call is served, with how many are left in all. */
+    readonly onServe?: (agent: AgentName, remaining: number) => void;
+  } = {},
 ): Replay {
   const queues = new Map<AgentName, RecordedCall[]>();
   const held = new Map<AgentName, number>();
@@ -254,6 +345,7 @@ export function replayTransport(
     throw new Error(message);
   };
 
+  const remaining = () => [...queues.values()].reduce((n, q) => n + q.length, 0);
   const fetch: Fetch = (input, init) => {
     try {
       const agent = callAgent();
@@ -265,13 +357,14 @@ export function replayTransport(
           `recording has no more ${agent} calls (it held ${String(held.get(agent) ?? 0)})`,
           agent,
         );
-      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null;
+      const body = bodyOf(init);
       const differs =
         pathOf(input) === call.path
           ? firstDifference(withoutIgnored(call.request), withoutIgnored(body))
           : 'url';
       if (differs !== undefined)
         return fail(`recording is stale: ${agent} request differs at ${differs}`, agent);
+      options.onServe?.(agent, remaining());
       return Promise.resolve(replyOf(call, init?.signal ?? undefined));
     } catch (error: unknown) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
@@ -280,7 +373,7 @@ export function replayTransport(
   return {
     fetch,
     problems: () => [...problems],
-    remaining: () => [...queues.values()].reduce((n, q) => n + q.length, 0),
+    remaining,
   };
 }
 

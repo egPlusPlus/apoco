@@ -10,9 +10,9 @@ never run record mode, and a recording never contains the key.
 scripts/record-session tests/fixtures/recordings/<name>
 ```
 
-This builds the app and opens it with `APOCO_ENV=dev`, a fresh empty data folder and
+This builds the app and opens it with `APOCO_ENV=dev`, a fresh temporary data folder (deleted when the script exits) and
 `APOCO_RECORD=<that folder>` (absolute; it must be empty or not exist). Record mode is honoured
-only in an unpackaged app with `APOCO_ENV=dev`, and writes nowhere but that folder.
+only in an unpackaged app with `APOCO_ENV=dev` set explicitly (the default doesn't count), and writes nowhere but that folder.
 
 1. Enter your key in the new profile (it is a fresh one, so none of your notes are there).
 2. Use a **made-up sample note** and made-up answers: everything you send is saved.
@@ -20,7 +20,8 @@ only in an unpackaged app with `APOCO_ENV=dev`, and writes nowhere but that fold
 
 Each Claude call becomes one file, `NNNN-<agent>.json`: the agent, the request body, the reply's
 status and content type, and the raw reply (SSE events for a stream). Request headers are never
-written. A call whose file would contain `sk-ant-` or your key is not written; `ABORTED.txt`
+written. A call whose file would contain `sk-ant-` or your key is not written, including a key
+written with `\u` escapes, split across streamed deltas, or inside base64 such as an image; `ABORTED.txt`
 appears instead and nothing after it is recorded. Record again in a new folder. SDK retries are off
 while recording, so a failed call is recorded as the failure.
 
@@ -37,7 +38,8 @@ while recording, so a failed call is recorded as the failure.
   `tests/e2e/replay.spec.ts`).
 
 Each request takes the next recorded call for its agent and must match it, path and body, or it
-fails with `recording is stale: <agent> request differs at <path>` (in the e2e, in main.log). No
+fails with `recording is stale: <agent> request differs at <path>` (in the e2e, in main.log, which
+also logs each served call with the calls left). No
 request field is ignored today: requests carry no ids or times (see `IGNORED_REQUEST_FIELDS`).
 A stale recording means a prompt or request shape changed: record again. The hand-made
 `ask-cache-aside` recording was made with record mode against a fake upstream; remake it the same

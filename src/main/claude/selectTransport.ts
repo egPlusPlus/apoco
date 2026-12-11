@@ -98,6 +98,10 @@ export function selectClaudeTransport(
       onProblem: (message, agent) => {
         deps.log.error(message, agent === undefined ? {} : { agent });
       },
+      // So an e2e run can tell every recorded call was used.
+      onServe: (agent, remaining) => {
+        deps.log.info('claude.replay served', { agent, remaining });
+      },
     });
     return { fetch: replay.fetch, maxRetries: 0 };
   }

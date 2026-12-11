@@ -195,6 +195,116 @@ describe('record mode', () => {
     expect(read(dir, ABORTED_FILE)).not.toContain(key);
   });
 
+  // Review of PR #28: a key can hide from a check of the raw file bytes.
+  it('refuses an sk-ant- key split across streamed deltas', async () => {
+    const s = setup();
+    const dir = tempDir('record');
+    const up = upstream([
+      streamed(['Your key reads sk', '-ant', '-other-key-ZZZZ', '-9999-abcdefgh']),
+    ]);
+    const fetch = recordingFetch({ dir, upstream: up.fetch, tracer: s.tracer, log: s.log });
+    const result = await s.client(fetch).streamText(tutor, user('Q'), () => undefined);
+    expect(result.ok).toBe(true);
+    await flush();
+    expect(files(dir)).toEqual([ABORTED_FILE]);
+  });
+
+  it('refuses the request’s own key split across streamed deltas', async () => {
+    const s = setup();
+    const dir = tempDir('record');
+    // Unprefixed, so only the check for the key the request carried can catch it.
+    const key = 'fake-unprefixed-key-0123456789-abcdef';
+    const up = upstream([streamed([key.slice(0, 10), key.slice(10, 22), key.slice(22)])]);
+    const fetch = recordingFetch({ dir, upstream: up.fetch, tracer: s.tracer, log: s.log });
+    const response = await withCallAgent('tutor', () =>
+      fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}` },
+        body: '{}',
+      }),
+    );
+    await response.text();
+    await flush();
+    expect(files(dir)).toEqual([ABORTED_FILE]);
+  });
+
+  it('refuses a key written with \\u escapes in the JSON', async () => {
+    const s = setup();
+    const dir = tempDir('record');
+    const escaped = KEY.replace(/-/g, '\\u002d');
+    const up = upstream([
+      () =>
+        new Response(
+          `{"type":"message","content":[{"type":"text","text":"${escaped}"}],"stop_reason":"end_turn","usage":{}}`,
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+    ]);
+    const fetch = recordingFetch({ dir, upstream: up.fetch, tracer: s.tracer, log: s.log });
+    const response = await withCallAgent('router', () =>
+      fetch('https://api.anthropic.com/v1/messages', { method: 'POST', body: '{}' }),
+    );
+    await response.text();
+    await flush();
+    expect(files(dir)).toEqual([ABORTED_FILE]);
+  });
+
+  it('refuses a request whose base64 image data decodes to a key', async () => {
+    const s = setup();
+    const dir = tempDir('record');
+    const up = upstream([streamed(['fine'])]);
+    const fetch = recordingFetch({ dir, upstream: up.fetch, tracer: s.tracer, log: s.log });
+    const data = Buffer.from(`a picture of my key ${KEY} on a note`).toString('base64');
+    const response = await withCallAgent('tutor', () =>
+      fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'image', source: { type: 'base64', media_type: 'image/png', data } },
+              ],
+            },
+          ],
+        }),
+      }),
+    );
+    await response.text();
+    await flush();
+    expect(files(dir)).toEqual([ABORTED_FILE]);
+  });
+
+  it('records a body that is not JSON as text, without breaking the request', async () => {
+    const s = setup();
+    const dir = tempDir('record');
+    const up = upstream([streamed(['fine'])]);
+    const fetch = recordingFetch({ dir, upstream: up.fetch, tracer: s.tracer, log: s.log });
+    const response = await withCallAgent('tutor', () =>
+      fetch('https://api.anthropic.com/v1/messages', { method: 'POST', body: 'not json {' }),
+    );
+    expect(response.status).toBe(200);
+    await response.text();
+    await flush();
+    expect(loadRecording(dir)[0]?.request).toBe('not json {');
+  });
+
+  it('refuses a key in a body that is not JSON', async () => {
+    const s = setup();
+    const dir = tempDir('record');
+    const up = upstream([streamed(['fine'])]);
+    const fetch = recordingFetch({ dir, upstream: up.fetch, tracer: s.tracer, log: s.log });
+    const response = await withCallAgent('tutor', () =>
+      fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        body: `raw ${KEY.replace('sk-ant-', 'sk\\u002dant-')} {`,
+        headers: { authorization: `Bearer ${KEY}` },
+      }),
+    );
+    await response.text();
+    await flush();
+    expect(files(dir)).toEqual([ABORTED_FILE]);
+  });
+
   it('refuses to start in a folder that already holds files', () => {
     const s = setup();
     const dir = tempDir('record');
@@ -294,6 +404,31 @@ describe('replay', () => {
     ]);
   });
 
+  it('fails as stale when the request path differs', async () => {
+    const dir = await recorded();
+    const replay = replayTransport(loadRecording(dir));
+    const call = loadRecording(dir)[0];
+    await expect(
+      withCallAgent('tutor', () =>
+        replay.fetch('https://api.anthropic.com/v1/other', {
+          method: 'POST',
+          body: JSON.stringify(call?.request),
+        }),
+      ),
+    ).rejects.toThrow('recording is stale: tutor request differs at url');
+  });
+
+  it('reports each served call with the calls left', async () => {
+    const dir = await recorded();
+    const s = setup();
+    const served: [string, number][] = [];
+    const replay = replayTransport(loadRecording(dir), {
+      onServe: (agent, remaining) => served.push([agent, remaining]),
+    });
+    await s.client(replay.fetch).structured(router, user('ROUTE'), Route);
+    expect(served).toEqual([['router', 2]]);
+  });
+
   it('fails when an agent asks for more calls than were recorded', async () => {
     const dir = await recorded();
     const s = setup();
@@ -384,8 +519,19 @@ describe('selecting record and replay', () => {
     ).toEqual({ fetch: offlineFetch, maxRetries: 0 });
   });
 
+  // Review of PR #28: APOCO_ENV defaults to dev, so an unset one must not turn recording on.
+  it('records only when APOCO_ENV is set to exactly dev, never by its default', () => {
+    const dir = tempDir('select');
+    const env = parseEnv({ APOCO_RECORD: dir });
+    expect(env.APOCO_ENV).toBe('dev');
+    expect(env.APOCO_RECORD).toBeUndefined();
+    expect(selectClaudeTransport(env, app, deps())).toEqual({});
+    expect(parseEnv({ APOCO_ENV: '', APOCO_RECORD: dir }).APOCO_RECORD).toBeUndefined();
+    expect(parseEnv({ APOCO_ENV: 'dev', APOCO_RECORD: dir }).APOCO_RECORD).toBe(dir);
+  });
+
   it('needs APOCO_RECORD to be an absolute path', () => {
-    expect(() => parseEnv({ APOCO_RECORD: 'relative/dir' })).toThrow(/absolute/);
+    expect(() => parseEnv({ APOCO_ENV: 'dev', APOCO_RECORD: 'relative/dir' })).toThrow(/absolute/);
   });
 
   it('replays APOCO_TEST_REPLAY only in ci, in an unpackaged app', async () => {
@@ -435,6 +581,30 @@ describe('selecting record and replay', () => {
       level: 'error',
       msg: 'recording is stale: tutor request differs at messages[0].content',
       fields: { agent: 'tutor' },
+    });
+    expect(s.logs.filter((l) => l.msg === 'claude.replay served')).toEqual([]);
+  });
+
+  it('logs each served call with the calls left, so an e2e run can see none went unused', async () => {
+    const d = tempDir('select');
+    await recordFake(
+      d,
+      async (c) => {
+        await c.streamText(tutor, user('Q'), () => undefined);
+      },
+      [streamed(['replayed'])],
+    );
+    const s = setup();
+    const replay = selectClaudeTransport(parseEnv({ APOCO_ENV: 'ci', APOCO_TEST_REPLAY: d }), app, {
+      tracer: s.tracer,
+      log: s.log,
+    });
+    if (replay.fetch === undefined) throw new Error('expected the replay transport');
+    await s.client(replay.fetch).streamText(tutor, user('Q'), () => undefined);
+    expect(s.logs).toContainEqual({
+      level: 'info',
+      msg: 'claude.replay served',
+      fields: { agent: 'tutor', remaining: 0 },
     });
   });
 });

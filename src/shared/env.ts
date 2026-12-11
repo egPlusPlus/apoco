@@ -18,7 +18,7 @@ const EnvSchema = z.object({
   APOCO_TEST_WHISPER: z.enum(['fake']).optional(),
   /**
    * Owner only (test-01, docs/recording.md): save every Claude request and reply into this empty
-   * folder. Honoured only with APOCO_ENV=dev in an unpackaged app; agents and CI never set it.
+   * folder. Dropped unless APOCO_ENV is set to exactly dev (not by default); honoured only in an unpackaged app; agents and CI never set it.
    */
   APOCO_RECORD: absolutePath('APOCO_RECORD').optional(),
   /**
@@ -44,7 +44,8 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
     APOCO_TEST_KEY_VERIFIER: blank(raw['APOCO_TEST_KEY_VERIFIER']),
     APOCO_TEST_CLAUDE: blank(raw['APOCO_TEST_CLAUDE']),
     APOCO_TEST_WHISPER: blank(raw['APOCO_TEST_WHISPER']),
-    APOCO_RECORD: blank(raw['APOCO_RECORD']),
+    // Only an APOCO_ENV set to exactly dev, never the default: record mode spends tokens.
+    APOCO_RECORD: raw['APOCO_ENV'] === 'dev' ? blank(raw['APOCO_RECORD']) : undefined,
     APOCO_TEST_REPLAY: blank(raw['APOCO_TEST_REPLAY']),
   });
 }
