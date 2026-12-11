@@ -138,6 +138,11 @@ function ReplyComposer({
     return next;
   }, []);
   const rev = useCallback(() => current.current.rev, []);
+  // The box now shows this version: a key can only be typed against it or a later one, so the
+  // changes it shows needn't be kept for replay.
+  useEffect(() => {
+    dispatch({ type: 'seen', version: state.version });
+  }, [dispatch, state.version]);
   const [failed, setFailed] = useState(false);
   const onResult = useCallback((outcome: SaveOutcome) => {
     setFailed(outcome === 'failed');
@@ -202,7 +207,8 @@ function ReplyComposer({
         value={state.text}
         aria-describedby="reply-hint"
         onChange={(e) => {
-          schedule(dispatch({ type: 'typed', text: e.target.value }).text);
+          // state is what the box was rendered from: the version its text belongs to.
+          schedule(dispatch({ type: 'typed', text: e.target.value, version: state.version }).text);
         }}
         onKeyDown={(e) => {
           const action = composerKeyAction(
@@ -234,10 +240,7 @@ function ReplyComposer({
           onOpenSettings={onOpenSettings}
           onTranscript={(said, sendNow) => {
             // A spoken reply sends after the pause, unless review-first is on or one can't go now.
-            const next = dispatch({
-              type: 'typed',
-              text: withTranscript(current.current.text, said),
-            });
+            const next = dispatch({ type: 'added', add: (text) => withTranscript(text, said) });
             if (sendNow && !busy && next.sending === null) void send(next.text, 'voice');
             else schedule(next.text);
           }}
