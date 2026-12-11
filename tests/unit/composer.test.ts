@@ -212,6 +212,47 @@ describe('composerReducer', () => {
       );
       expect(s.text).toBe('SENT\n\nfrom elsewhere');
     });
+
+    it('replays only the changes after the one the box shows', () => {
+      // The box shows the first restore (version 1) but not the second.
+      const s = run(
+        composerStart(''),
+        { type: 'typed', text: 'x', version: 0 },
+        restored('A\n\nx', 1, 'A'),
+        restored('B\n\nA\n\nx', 2, 'B'),
+        { type: 'typed', text: 'A\n\nx!', version: 1 },
+      );
+      expect(s.text).toBe('B\n\nA\n\nx!');
+    });
+  });
+
+  describe('changes the box has shown', () => {
+    it('are dropped once it renders them, and a later stale key still replays the rest', () => {
+      const voice = (s: ComposerState) =>
+        run(
+          s,
+          { type: 'added', add: (t) => `${t} said`.trim() },
+          { type: 'sending', value: 'said' },
+          { type: 'sendDone', sent: true },
+        );
+      let s = composerStart('');
+      for (let i = 0; i < 1000; i++) s = run(voice(s), { type: 'seen', version: s.version + 2 });
+      expect(s.version).toBe(2000);
+      expect(s.unseen).toHaveLength(0);
+
+      // Seen up to the first of two restores: only the second is kept, and replays.
+      s = run(s, restored('A', 1, 'A'), { type: 'seen', version: 2001 }, restored('B', 2, 'B'));
+      expect(s.unseen).toHaveLength(1);
+      expect(run(s, { type: 'typed', text: 'A!', version: 2001 }).text).toBe('B\n\nA!');
+    });
+
+    it('a render of an older version drops nothing newer, and an unchanged state is kept', () => {
+      const s = run(composerStart(''), restored(), restored('B', 2, 'B'));
+      expect(run(s, { type: 'seen', version: 1 }).unseen).toHaveLength(1);
+      const none = run(s, { type: 'seen', version: 2 });
+      expect(none.unseen).toHaveLength(0);
+      expect(run(none, { type: 'seen', version: 2 })).toBe(none);
+    });
   });
 
   it('does not repeat what main already saved and merged', () => {

@@ -138,6 +138,11 @@ function ReplyComposer({
     return next;
   }, []);
   const rev = useCallback(() => current.current.rev, []);
+  // The box now shows this version: a key can only be typed against it or a later one, so the
+  // changes it shows needn't be kept for replay.
+  useEffect(() => {
+    dispatch({ type: 'seen', version: state.version });
+  }, [dispatch, state.version]);
   const [failed, setFailed] = useState(false);
   const onResult = useCallback((outcome: SaveOutcome) => {
     setFailed(outcome === 'failed');

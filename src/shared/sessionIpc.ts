@@ -55,7 +55,7 @@ export const DRAFT_TRUNCATED = `Only the first ${fmt(MAX_TURN_TEXT)} characters 
  * version counts the changes made to the text by anything but the box itself (a send's answer,
  * a restore, a transcript). Until the box re-renders it still shows the text from before them,
  * and a key typed then reports that old text (bug-013). unseen holds those changes, so they are
- * replayed onto what the key reported instead of being lost.
+ * replayed onto what the key reported instead of being lost, until the box renders them (seen).
  */
 export interface ComposerState {
   readonly text: string;
@@ -76,6 +76,8 @@ interface ComposerEdit {
 export type ComposerAction =
   /** The box's whole text, typed against the version it was showing (state.version at render). */
   | { readonly type: 'typed'; readonly text: string; readonly version: number }
+  /** The box has rendered this version: changes up to it can't be typed against any more. */
+  | { readonly type: 'seen'; readonly version: number }
   /** Text added from outside the box (a transcript), as a change to whatever the box holds. */
   | { readonly type: 'added'; readonly add: (text: string) => string }
   | { readonly type: 'sending'; readonly value: string }
@@ -123,6 +125,10 @@ export function composerReducer(state: ComposerState, action: ComposerAction): C
         .reduce((t, edit) => edit.apply(t), action.text);
       const fit = fitDraft(text);
       return { ...state, text: fit.draft, truncated: fit.truncated };
+    }
+    case 'seen': {
+      const unseen = state.unseen.filter((edit) => edit.version > action.version);
+      return unseen.length === state.unseen.length ? state : { ...state, unseen };
     }
     case 'added':
       return edited(state, action.add);
