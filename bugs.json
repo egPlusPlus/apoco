@@ -395,5 +395,29 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-029",
+    "title": "e2eSandboxLint 'applies to every e2e spec, and every spec launches sandboxed' times out at vitest's default 5 s under full-suite load",
+    "expected": "The test passes under CI load like its siblings",
+    "saw": "TestTimeoutError at 5000 ms in CI run 48758970171 (probe-beta full suite); ~0.9 s alone; siblings set timeout 120_000",
+    "repro": "Run the full unit suite several times concurrently on CI (scripts/check-ipc-probes --methods)",
+    "severity": "high",
+    "found_by": "review",
+    "status": "in_review",
+    "flake": {
+      "hits": [
+        {
+          "t": "2026-12-11T10:30:00Z",
+          "test": "tests/unit/e2eSandboxLint.test.ts applies to every e2e spec",
+          "by": "CI run 48758970171"
+        }
+      ],
+      "runs": 4,
+      "fails": 1
+    },
+    "regression_test": null,
+    "branch": "feat/ipc-05",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/43"
   }
 ]
