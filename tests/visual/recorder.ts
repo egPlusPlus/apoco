@@ -160,6 +160,17 @@ const PROBE = String.raw`(() => {
       const el = document.activeElement;
       if (el && typeof el.blur === 'function') el.blur();
     },
+    async hovering(x, y) {
+      // Chromium applies :hover on a later frame than the pointer move, sometimes several later.
+      // Wait until the element under the pointer matches it, so nothing is read before then.
+      const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+      for (let round = 0; round < 120; round += 1) {
+        const el = document.elementFromPoint(x, y);
+        if (el === null || el.matches(':hover')) return null;
+        await frame();
+      }
+      throw new Error('The element under the pointer never matched :hover.');
+    },
     targets() {
       const CONTROLS =
         'button, a[href], input:not([type="hidden"]), textarea, select, label, summary, ' +
@@ -277,10 +288,10 @@ export class Recorder {
   private async hoverEach(args: { prefix: string; stateId: string; state: StyleTable }) {
     const targets = await probe(this.page, 'targets()', z.array(Target));
     for (const [i, target] of targets.entries()) {
-      await this.page.mouse.move(
-        target.box.x + target.box.width / 2,
-        target.box.y + target.box.height / 2,
-      );
+      const x = target.box.x + target.box.width / 2;
+      const y = target.box.y + target.box.height / 2;
+      await this.page.mouse.move(x, y);
+      await probe(this.page, `hovering(${JSON.stringify(x)}, ${JSON.stringify(y)})`, z.unknown());
       await this.moment({
         id: `${args.prefix}/hover-${String(i)}`,
         delta: { of: args.stateId, state: args.state },
