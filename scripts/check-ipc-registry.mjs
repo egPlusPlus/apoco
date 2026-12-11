@@ -5,6 +5,9 @@
 //   name, and none of its channel names appears in a shared IPC file (HOTSPOTS);
 // - no shared IPC file imports a feature module (one exporting ipcContract, ipcFeature or
 //   ipcPreload): they reach the window and main only through the generated registries;
+// - no shared IPC source file value-imports what a feature's main module (ipcFeature)
+//   value-imports from its own folder: a feature's services are built by its factory
+//   (ipcFeature.open), not by main.ts;
 // - no two features claim a name, a channel or a window.apoco method (a later slice would
 //   silently replace an earlier one, or the preload's own method);
 // - the bundled preload requires nothing but electron (the sandbox allows nothing else) and
@@ -174,6 +177,19 @@ function importedFiles(file, source) {
   );
 }
 
+/**
+ * The repository files a source file value-imports (not `import type`), as importedFiles gives
+ * them.
+ * @param {string} file root-relative
+ * @param {string} source
+ */
+function valueImportedFiles(file, source) {
+  const values = [...source.matchAll(/^import\s+(?!type\b)[^;]*?\bfrom\s+['"]([^'"]+)['"]/gms)]
+    .map((m) => `import x from '${m[1] ?? ''}'`)
+    .join('\n');
+  return importedFiles(file, values);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const all = args.includes('--all');
@@ -220,6 +236,25 @@ async function main() {
   for (const [file, source] of sources) {
     for (const imported of importedFiles(file, source))
       if (modules.has(imported)) problems.push(`${file} imports the feature module ${imported}`);
+  }
+
+  // What each feature's factory builds: the files its main module value-imports from its own
+  // folder (its stores, runners, dialogs). No shared IPC file may import them.
+  /** @type {Map<string, string>} */
+  const services = new Map();
+  for (const feature of found.features) {
+    const folder = dirname(feature) + '/';
+    const source = readFileSync(join(ROOT, feature), 'utf8');
+    for (const imported of valueImportedFiles(feature, source))
+      if (imported.startsWith(folder)) services.set(imported, feature);
+  }
+  // Tests may build a feature's services themselves (ipcHandlers.test.ts makes its deps).
+  for (const [file, source] of [...sources].filter(([f]) => f.startsWith('src/'))) {
+    for (const imported of valueImportedFiles(file, source)) {
+      const feature = services.get(imported);
+      if (feature !== undefined)
+        problems.push(`${file} imports ${imported}, which ${feature}'s factory builds`);
+    }
   }
 
   const { perSlice, own } = await bridgeMethods(found.preloads);
