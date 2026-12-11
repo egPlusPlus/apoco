@@ -920,6 +920,77 @@ describe('Stop racing the end of the reply', () => {
   });
 });
 
+describe('Stop between routing and the tutor (chat-03 review)', () => {
+  it('a stop that lands after the router replies ends the turn without asking the tutor', async () => {
+    let tutorCalls = 0;
+    let stopAll: () => void = () => undefined;
+    const client: TutorClient = {
+      // The router answers, and Stop is pressed before its reply is acted on.
+      structured: <S extends z.ZodType>(_meta: unknown, _input: unknown, schema: S) => {
+        stopAll();
+        return Promise.resolve({
+          ok: true as const,
+          value: schema.parse({ route: 'answer' }),
+          runId: 'router-run',
+        });
+      },
+      streamText: () => {
+        tutorCalls += 1;
+        return Promise.resolve({ ok: false, error: { kind: 'aborted' }, runId: 'tutor-run' });
+      },
+    };
+    const db: Db = openDb(':memory:');
+    migrate(db);
+    telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
+    const events: Event[] = [];
+    const turns = new TurnRunner({
+      db,
+      tracer: telemetry.tracer,
+      client: () => Promise.resolve(client),
+      attachments: { imageBlock: () => null },
+      rejectedCurrentKey: () => Promise.resolve(true),
+      drafts: new DraftRevisions(),
+      events: {
+        send: (channel, payload) => {
+          events.push({ channel, payload: z.record(z.string(), z.unknown()).parse(payload) });
+        },
+      },
+      log: { error: () => undefined },
+    });
+    stopAll = () => {
+      turns.abortAll();
+    };
+    const session = createAskSession(db, QuestionTextSchema.parse(QUESTION));
+    expect(await turns.respond(session.id)).toMatchObject({ ok: true });
+    await turns.settled();
+
+    expect(tutorCalls).toBe(0);
+    expect(
+      db
+        .prepare(
+          `SELECT role, text, content_json, interrupted, agent_run_id FROM messages
+                  ORDER BY rowid`,
+        )
+        .all(),
+    ).toEqual([
+      {
+        role: 'user',
+        text: QUESTION,
+        content_json: JSON.stringify([{ type: 'text', text: QUESTION }]),
+        interrupted: 0,
+        agent_run_id: null,
+      },
+      { role: 'tutor', text: '', content_json: null, interrupted: 1, agent_run_id: null },
+    ]);
+    expect(events.map((e) => e.channel)).toEqual(['turn:done']);
+    expect(events[0]?.payload['message']).toMatchObject({
+      role: 'tutor',
+      text: '',
+      interrupted: true,
+    });
+  });
+});
+
 describe('images (chat-05)', () => {
   const Image = z.object({
     type: z.literal('image'),

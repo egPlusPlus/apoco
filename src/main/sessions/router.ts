@@ -22,13 +22,30 @@ export type Route = (typeof ROUTES)[number];
 const LaterReply = z.object({ route: z.enum(ROUTES) });
 const FirstReply = z.object({ route: z.enum(['answer', 'probe']) });
 
-/** A route is one short word; this leaves room for low-effort adaptive thinking. */
-export const ROUTER_MAX_TOKENS = 4_000;
+/*
+ * What one routing call may cost. The router only needs the gist of the exchange: the end of
+ * the tutor's last message (where its question is) and the end of what the learner sent. Worst
+ * case, 6,000 characters of input: about 1,500 tokens of English, about 6,000 if every
+ * character is its own token (CJK, emoji), plus a ~250-token prompt; and at most 1,024 output
+ * tokens. A route is a few tokens, so 1,024 leaves room for low-effort thinking; a reply cut
+ * off there falls back like any unusable reply.
+ */
+export const ROUTER_MAX_TOKENS = 1_024;
+/** The most of the tutor's last message sent, in UTF-16 code units: its end. */
+export const MAX_TUTOR_CHARS = 2_000;
+/** The most of the learner's text sent, in UTF-16 code units: its end, the newest. */
+export const MAX_MESSAGE_CHARS = 4_000;
 
-/** The most of the tutor's last message sent: its end, where its question is. */
-export const MAX_TUTOR_CHARS = 4_000;
-/** The most of the learner's message sent: its end, the newest text. */
-export const MAX_MESSAGE_CHARS = 20_000;
+/**
+ * The last `max` UTF-16 code units of text, never starting on the second half of a surrogate
+ * pair (an emoji cut in two): such a cut drops that half, so the result is one unit shorter.
+ */
+export function tail(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(-max);
+  const first = cut.charCodeAt(0);
+  return first >= 0xdc00 && first <= 0xdfff ? cut.slice(1) : cut;
+}
 
 const NOTE_PREFIX = '[From the app, not the learner]';
 
@@ -77,11 +94,8 @@ export function routerInput(db: Db, sessionId: string): RouterInput {
   const after = rows.slice(lastTutor + 1).filter((r) => r.role === 'user');
   const tutor = lastTutor === -1 ? null : (rows.at(lastTutor)?.text ?? null);
   return {
-    tutor_last: tutor === null ? null : tutor.slice(-MAX_TUTOR_CHARS),
-    message: after
-      .map((r) => r.text)
-      .join('\n\n')
-      .slice(-MAX_MESSAGE_CHARS),
+    tutor_last: tutor === null ? null : tail(tutor, MAX_TUTOR_CHARS),
+    message: tail(after.map((r) => r.text).join('\n\n'), MAX_MESSAGE_CHARS),
     image: after.some((r) => r.attachment_id !== null),
   };
 }

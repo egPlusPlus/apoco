@@ -516,6 +516,58 @@ describe('when the router fails', () => {
   });
 });
 
+// Review of #26: the router needs only the gist of the exchange, so what it is sent and what it
+// may spend are bounded (worst case in the PR). Pinned as literals, so a change is deliberate.
+describe('what one routing call may cost', () => {
+  it('asks for at most 1,024 output tokens', async () => {
+    const s = setup([streamed([FIRST_REPLY])], [routed('probe')]);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    expect(s.transport.seenStructured[0]?.body['max_tokens']).toBe(1_024);
+  });
+
+  it('sends only the last 2,000 characters of the tutor’s message', async () => {
+    const long = `${'t'.repeat(3_000)}TUTOR-END`;
+    const s = setup([streamed([long]), streamed(['second'])], [routed('probe'), routed('answer')]);
+    await twoTurns(s);
+    const sent = routerRequest(s.transport.seenStructured[1]?.body).tutor_last ?? '';
+    expect(sent).toHaveLength(2_000);
+    expect(sent).toBe(long.slice(-2_000));
+  });
+
+  it('sends only the last 4,000 characters of what the learner sent', async () => {
+    const long = `${'m'.repeat(6_000)}LEARNER-END`;
+    const s = setup(
+      [streamed([FIRST_REPLY]), streamed(['second'])],
+      [routed('probe'), routed('answer')],
+    );
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    await send(s, long);
+    await s.turns.settled();
+    const sent = routerRequest(s.transport.seenStructured[1]?.body).message;
+    expect(sent).toHaveLength(4_000);
+    expect(sent).toBe(long.slice(-4_000));
+  });
+
+  it('a cut never leaves half of an emoji: it starts on a whole character', async () => {
+    // 3,001 UTF-16 units: cutting at the last 2,000 (or 4,000) would start on a low surrogate.
+    const tutor = `${'😀'.repeat(1_500)}x`;
+    const learner = `${'😀'.repeat(3_000)}y`;
+    const s = setup([streamed([tutor]), streamed(['second'])], [routed('probe'), routed('answer')]);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    await send(s, learner);
+    await s.turns.settled();
+    const req = routerRequest(s.transport.seenStructured[1]?.body);
+    expect(req.tutor_last).toBe(`${'😀'.repeat(999)}x`);
+    expect(req.message).toBe(`${'😀'.repeat(1_999)}y`);
+    // No lone surrogate (a whole emoji matches as one code point, not \p{Cs}).
+    expect(/\p{Cs}/u.test(req.tutor_last ?? '')).toBe(false);
+    expect(/\p{Cs}/u.test(req.message)).toBe(false);
+  });
+});
+
 describe('privacy', () => {
   it('spans hold the route, sizes and versions, never the message, the reply or the note', async () => {
     const s = setup(
