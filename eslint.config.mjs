@@ -188,6 +188,8 @@ export default tseslint.config(
       'renderer/out/',
       'renderer/next-env.d.ts',
       'prototype/',
+      // Agent worktrees live here (git-ignored); each one is linted from its own root.
+      '.claude/',
       // Linted on purpose by tests/unit/logLint.test.ts and tests/unit/ipcLint.test.ts, where
       // every one must fail.
       'tests/lint-fixtures/',
