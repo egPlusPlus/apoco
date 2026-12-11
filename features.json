@@ -430,9 +430,9 @@
     "depends_on": [],
     "risky": true,
     "kind": "feature",
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/ipc-01",
-    "verify": null,
+    "verify": "npx vitest run tests/unit/preloadSurface.test.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/37"
   },
   {

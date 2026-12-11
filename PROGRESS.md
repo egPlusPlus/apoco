@@ -8,7 +8,7 @@
 
 Grind 2026-12-11 (eStack 2.4.0, --figure-it-out): ipc-01→04 and css-01→03 first, then the normal order. Owner approved merging the ipc PRs after a clean review and green CI for this run.
 
-- ipc-01: builder session [build ipc-01](local_4d290cc0-7ea2-4899-b338-447640019a4f)
+- ipc-01 merged (#37); ipc-02: builder subagent (a session start was refused on an automated turn)
 - css-01: builder session [build css-01](local_11a30d48-d95f-4665-afb6-d91a477c2c57)
 - bug-025 fixed (#35); AGENTS.md skills+models and docker deny merged (#34)
 
