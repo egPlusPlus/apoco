@@ -463,7 +463,7 @@
     "behavior": "Every IPC feature, key, health, voice and listen included, is a feature module and the shared files hold no feature list: two probe features added on separate branches from main each change only files under their own feature folder, both pass typecheck and their own test, and git merge-tree merges the two branches with zero conflicts. ipc-01's pin, the IPC lint, the runtime surface check and the existing tests pass unchanged",
     "depends_on": ["ipc-03"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/ipc-04",
     "verify": "scripts/check-ipc-registry --all",
     "pr": "https://github.com/egPlusPlus/apoco/pull/42"
