@@ -381,7 +381,7 @@ export function SessionScreen({
   const messages = visibleMessages(state.messages, session.originText);
 
   return (
-    <>
+    <div className="session">
       <button type="button" className="back" onClick={onBack}>
         ← Home
       </button>
@@ -438,6 +438,6 @@ export function SessionScreen({
         onStop={state.streaming === null ? undefined : stop}
         onRestorer={onRestorer}
       />
-    </>
+    </div>
   );
 }

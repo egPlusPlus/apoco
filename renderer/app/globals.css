@@ -430,6 +430,33 @@ h1 {
   gap: 0.375rem;
   margin-top: 1.5rem;
 }
+/*
+ * The session screen is at least a window tall and its composer sits at the bottom, sticky:
+ * streamed lines grow the thread above it, never move it, so Hold to talk stays where the
+ * pointer aimed (bug-027). main drops its bottom padding here; the composer pads itself.
+ */
+main:has(> .session) {
+  padding-bottom: 0;
+}
+/* Nor does a scrollbar appearing mid-reply shift it sideways. */
+html:has(.session) {
+  scrollbar-gutter: stable;
+}
+.session {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 4rem);
+}
+.session > button {
+  align-self: flex-start;
+}
+.session > .composer {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  padding: 1.5rem 0;
+  background: var(--surface);
+}
 .composer textarea,
 .agent-editor textarea {
   box-sizing: border-box;

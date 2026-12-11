@@ -4,6 +4,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from '@playwright/test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -344,6 +345,48 @@ test('a transcript that lands while the tutor is still replying waits in the com
   const sends = db.prepare("SELECT count(*) AS n FROM spans WHERE name = 'session.send'").get();
   db.close();
   expect(sends).toEqual({ n: 0 });
+});
+
+/**
+ * Where Hold to talk sits, sampled until the tutor's reply finishes streaming: a press aimed at
+ * the button while text streams in must land on it (bug-027).
+ */
+async function holdPositionsWhileStreaming(win: Page, hold: Locator) {
+  await expect(win.getByTestId('streaming')).toHaveCount(1);
+  const seen = new Set<string>();
+  while ((await win.getByTestId('streaming').count()) > 0) {
+    const box = await hold.boundingBox();
+    if (box !== null) seen.add(`${String(box.x)},${String(box.y)}`);
+    await win.waitForTimeout(50);
+  }
+  return seen;
+}
+
+// bug-027: each streamed line used to push the composer down, so a press aimed at the button
+// could land beside it.
+test('Hold to talk stays put while the tutor’s reply streams in', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, false);
+  const hold = await openSession(win, false);
+  const seen = await holdPositionsWhileStreaming(win, hold);
+  expect(seen.size).toBe(1);
+});
+
+test('in a window too short for the thread, Hold to talk stays in view and put while it streams', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'apoco-e2e-'));
+  const { app, win } = await launch(dataDir);
+  await setUpVoice(app, win, false);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 420);
+  });
+  await expect.poll(() => win.evaluate('innerHeight')).toBe(420);
+  const hold = await openSession(win, false);
+  const seen = await holdPositionsWhileStreaming(win, hold);
+  expect(seen.size).toBe(1);
+  const box = await hold.boundingBox();
+  expect(box).not.toBeNull();
+  expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(420);
 });
 
 /** Pastes a small PNG into the reply box, as Cmd+V with an image on the clipboard would. */
