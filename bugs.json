@@ -133,7 +133,7 @@
     "id": "bug-011",
     "title": "notesLibrary 'switching folders mid-pass' unit test times out under heavy load",
     "expected": "Passes reliably regardless of machine load",
-    "saw": "Hit the 5 s vitest timeout in 2 of 4 scripts/check runs at load average 33-53; passes alone; on 2026-12-10 it timed out at 5 s in 2 of 3 plain vitest runs on main while the e2e container was busy",
+    "saw": "Hit the 5 s vitest timeout in 2 of 4 scripts/check runs at load average 33-53; passes alone; on 2026-12-10 it timed out at 5 s in 2 of 3 plain vitest runs on main while the e2e container was busy; 2026-12-10: failed 3 of ~7 full test runs on the dev-01 branch under load (passes alone 31/31)",
     "repro": "Run scripts/check while several other test suites run in parallel",
     "severity": "high",
     "found_by": "grind",

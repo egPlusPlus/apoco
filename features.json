@@ -152,10 +152,10 @@
     "behavior": "scripts/check runs format, lint and typecheck in parallel with caches and has a --changed mode that checks and tests only what changed since origin/main; scripts/setup-worktree installs dependencies from the local cache",
     "depends_on": [],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "merged",
+    "branch": "feat/dev-01",
     "verify": "scripts/check --changed",
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/29",
     "notes": "eStack 1.4.0 templates (shared/templates.md). Full mode stays what CI runs."
   },
   {
