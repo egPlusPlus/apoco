@@ -11,7 +11,7 @@ import type { CaptureIndex } from '../visual/recorder.js';
 // Written from the css-01 entry and its review: the check fails on any computed-style or pixel
 // difference, on any moment only one walk has (a control appeared, vanished or changed Tab
 // order), and on any selector in head's CSS that matched nothing. These captures are written
-// here in the shape capture.spec.ts writes, so compareCaptures runs on its real input.
+// here in the shape the walk (tests/visual/walk) writes, so compareCaptures runs on its real input.
 
 const made: string[] = [];
 afterEach(() => {
@@ -43,15 +43,18 @@ const moments: Moment[] = [stateMoment, hoverMoment];
 async function capture(
   walk: readonly Moment[],
   selectors = { all: ['.a', '.b:hover'], matched: ['.a', '.b:hover'] },
+  /** To write one part of a capture made in parts: the folder so far (none yet for the first). */
+  into?: { dir?: string; part: string },
 ): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), 'apoco-visual-test-'));
-  made.push(dir);
-  mkdirSync(join(dir, 'styles'));
-  mkdirSync(join(dir, 'shots'));
+  const dir = into?.dir ?? mkdtempSync(join(tmpdir(), 'apoco-visual-test-'));
+  if (into?.dir === undefined) made.push(dir);
+  const prefix = into === undefined ? '' : `${into.part}-`;
+  mkdirSync(join(dir, 'styles'), { recursive: true });
+  mkdirSync(join(dir, 'shots'), { recursive: true });
   const index: CaptureIndex = { moments: [], selectors: selectors.all, matched: selectors.matched };
   for (const [i, m] of walk.entries()) {
-    const styles = `styles/${String(i)}.json`;
-    const shot = `shots/${String(i)}.png`;
+    const styles = `styles/${prefix}${String(i)}.json`;
+    const shot = `shots/${prefix}${String(i)}.png`;
     writeFileSync(join(dir, styles), JSON.stringify(m.styles));
     const png = await sharp({
       create: { width: 4, height: 3, channels: 4, background: m.colour },
@@ -66,7 +69,8 @@ async function capture(
       shot,
     });
   }
-  writeFileSync(join(dir, 'index.json'), JSON.stringify(index));
+  const name = into === undefined ? 'index.json' : `index.${into.part}.json`;
+  writeFileSync(join(dir, name), JSON.stringify(index));
   return dir;
 }
 
@@ -157,6 +161,84 @@ describe('compareCaptures', () => {
       expect(verdict.ok).toBe(false);
       expect(verdict.unused).toEqual(['.b:hover']);
     }
+  });
+
+  // The walk is captured in parts (tests/visual/walk), each writing its own index into the
+  // same folder.
+  describe('a capture made in parts', () => {
+    const other: Moment = { id: 't/light/state', styles: STATE, colour: '#dddddd' };
+
+    it("reads as one: every part's moments, and a selector any part matched is used", async () => {
+      const inParts = async () => {
+        const dir = await capture(
+          moments,
+          { all: ['.a', '.b:hover'], matched: ['.a'] },
+          { part: 'one' },
+        );
+        return capture(
+          [other],
+          { all: ['.a', '.b:hover'], matched: ['.b:hover'] },
+          { dir, part: 'two' },
+        );
+      };
+      const verdict = await compareCaptures({
+        base: await inParts(),
+        head: await inParts(),
+        reportDir: reportDir(),
+      });
+      expect(verdict).toMatchObject({ ok: true, unused: [], styleCount: 0, pixelCount: 0 });
+      expect(verdict.report).toContain('Compared 3 moments (3 in base).');
+    });
+
+    it('fails when head lacks a part base has', async () => {
+      const base = await capture(moments, undefined, { part: 'one' });
+      await capture([other], undefined, { dir: base, part: 'two' });
+      const verdict = await compareCaptures({
+        base,
+        head: await capture(moments, undefined, { part: 'one' }),
+        reportDir: reportDir(),
+      });
+      expect(verdict.ok).toBe(false);
+      expect(verdict.onlyBase).toEqual(['t/light/state']);
+    });
+
+    it('refuses two parts that captured the same moment', async () => {
+      const dir = await capture(moments, undefined, { part: 'one' });
+      await capture(moments, undefined, { dir, part: 'two' });
+      await expect(
+        compareCaptures({ base: undefined, head: dir, reportDir: reportDir() }),
+      ).rejects.toThrow('s/light/state');
+    });
+
+    it('refuses a folder with no capture in it', async () => {
+      await expect(
+        compareCaptures({ base: undefined, head: reportDir(), reportDir: reportDir() }),
+      ).rejects.toThrow('No capture index');
+    });
+  });
+
+  it('with only part of the walk captured, reports no unused selectors and says so', async () => {
+    const some = { all: ['.a', '.never'], matched: ['.a'] };
+    const verdict = await compareCaptures({
+      base: await capture(moments, some),
+      head: await capture(moments, some),
+      reportDir: reportDir(),
+      partial: true,
+    });
+    expect(verdict).toMatchObject({ ok: true, unused: [] });
+    expect(verdict.report).toContain('Selectors not checked');
+  });
+
+  it('with only part of the walk captured, still fails on a difference', async () => {
+    const changed: Moment = { ...hoverMoment, colour: '#123456' };
+    const verdict = await compareCaptures({
+      base: await capture(moments),
+      head: await capture([stateMoment, changed]),
+      reportDir: reportDir(),
+      partial: true,
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.pixelCount).toBe(1);
   });
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

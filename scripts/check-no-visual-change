@@ -3,16 +3,28 @@
 #   scripts/check-no-visual-change [--base REF]   REF defaults to origin/main
 #   scripts/check-no-visual-change --capture-only only drive the current tree; fail on unused CSS
 #   scripts/check-no-visual-change --self-test    prove the check works (see below)
+#   scripts/check-no-visual-change --part NAME    with --base or --capture-only, and repeatable:
+#                                                 walk only tests/visual/walk/NAME.spec.ts, to look
+#                                                 at one screen quickly or capture one part again.
+#                                                 Unused selectors can't be judged from part of
+#                                                 the walk, so this is never the check for a PR.
 #
 # Inside the e2e container (as scripts/e2e-linux: no window opens on this Mac, no network, the
 # sandbox on), builds REF and the current tree (the files git tracks or would track, uncommitted
-# edits included), drives each through every screen and state in tests/visual/capture.spec.ts, in
+# edits included), drives each through every screen and state in tests/visual/walk/, in
 # light, dark and reduced motion, with every focusable control focused by keyboard and every
 # control hovered, and fails on:
 #   - any difference in any element's computed style (custom properties aside: the values that
 #     use them are compared), or in any pixel of any screenshot;
 #   - any selector in the current tree's built CSS that matches no element in any captured state.
 # Nothing is saved as a baseline: both sides are rendered fresh, on the same machine, each run.
+# Each build is captured in a container of its own, all at the same time, and inside it the
+# walk's parts (one file and one launch of the app each) run side by side; one last container
+# compares the captures. APOCO_VISUAL_JOBS=N runs at most N apps at once across all the builds:
+# with fewer builds than that, each build runs several parts at a time; with more, the builds
+# take turns. The default is 2, which leaves most of the machine to other work: a compare takes
+# about 4 minutes and --self-test about 13. With Docker's 8 CPUs to itself, APOCO_VISUAL_JOBS=6
+# brings those to about 2 and 5.5.
 # The report and the screenshots that differ land in test-results/visual/.
 #
 # --self-test runs the check four times against the current tree (plus a hover fixture: an image
@@ -32,6 +44,7 @@ ROOT=$PWD
 
 BASE=origin/main
 MODE=compare
+PARTS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --base)
@@ -46,19 +59,40 @@ while [ "$#" -gt 0 ]; do
       MODE=self-test
       shift
       ;;
+    --part)
+      for part in ${PARTS[@]+"${PARTS[@]}"}; do
+        if [ "$part" = "${2:?--part needs a name}" ]; then
+          echo "check-no-visual-change: --part $2 is given twice" >&2
+          exit 2
+        fi
+      done
+      PARTS+=("${2:?--part needs a name}")
+      shift 2
+      ;;
     *)
-      echo "usage: scripts/check-no-visual-change [--base REF | --capture-only | --self-test]" >&2
+      echo "usage: scripts/check-no-visual-change [--base REF | --capture-only | --self-test] [--part NAME]..." >&2
       exit 2
       ;;
   esac
 done
+if [ "$MODE" = self-test ] && [ "${#PARTS[@]}" -gt 0 ]; then
+  echo "check-no-visual-change: --self-test walks every part" >&2
+  exit 2
+fi
+PARTIAL=
+[ "${#PARTS[@]}" = 0 ] || PARTIAL=1
 
 NAME="apoco-visual-$(basename "$ROOT" | tr -c 'a-zA-Z0-9_.-\n' '-')-$$-$RANDOM"
 OUT=$(mktemp -d)
 WORK=$(mktemp -d)
 JOB=
+BUILDS=()
 cleanup() {
-  docker rm -f "$NAME-install" "$NAME" >/dev/null 2>&1 || true
+  local build
+  for build in install ${BUILDS[@]+"${BUILDS[@]}"}; do
+    docker rm -f "$NAME-$build" >/dev/null 2>&1 || true
+  done
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
   rm -rf "$OUT" "$WORK"
 }
 # As in scripts/e2e-linux: steps run in the background so a signal removes the container at once.
@@ -121,13 +155,18 @@ ONE_PROPERTY_RULE='.sidebar { letter-spacing: 0.5px; }'
 ONE_PROPERTY_NAME='letter-spacing'
 UNUSED_SELECTOR='.check-no-visual-change-self-test'
 UNUSED_RULE="$UNUSED_SELECTOR { color: red; }"
+# The unused-selector tree also changes one property that shows only while a nav item has
+# keyboard focus: only the styles recorded after each Tab can catch it.
+FOCUS_ONLY_RULE='.nav-item:focus-visible { cursor: help; }'
+FOCUS_ONLY_NAME='cursor: default → help'
 # Every self-test tree carries the hover fixture: an image that every nav item loads at start
 # but paints only while hovered. HOVER_PIXELS changes the image's colour and nothing else, so
 # no computed style differs and only the hover screenshots can catch it.
 HOVER_IMAGE='check-no-visual-change-self-test.svg'
 # The image is restated on :hover, since the app's own .nav-item:hover sets the background
-# shorthand, which would reset it; appended last, these longhands win.
-HOVER_RULE=".nav-item { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 0 0; } .nav-item:hover { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 100% 100%; }"
+# shorthand, which would reset it. The class is doubled so these longhands win wherever the
+# app's rule is loaded, before or after the root CSS file.
+HOVER_RULE=".nav-item.nav-item { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 0 0; } .nav-item.nav-item:hover { background-image: url('/$HOVER_IMAGE'); background-repeat: no-repeat; background-size: 100% 100%; }"
 HOVER_COLOUR='#2050c0'
 HOVER_PIXELS_COLOUR='#c05020'
 
@@ -155,7 +194,7 @@ case "$MODE" in
     pack_self_test "$WORK/base.tar" "$HOVER_COLOUR"
     cp "$WORK/base.tar" "$WORK/unchanged.tar"
     pack_self_test "$WORK/one-property.tar" "$HOVER_COLOUR" "$ONE_PROPERTY_RULE"
-    pack_self_test "$WORK/unused-selector.tar" "$HOVER_COLOUR" "$UNUSED_RULE"
+    pack_self_test "$WORK/unused-selector.tar" "$HOVER_COLOUR" "$UNUSED_RULE $FOCUS_ONLY_RULE"
     pack_self_test "$WORK/hover-pixels.tar" "$HOVER_PIXELS_COLOUR"
     BUILDS=(base unchanged one-property unused-selector hover-pixels)
     ;;
@@ -163,21 +202,58 @@ esac
 
 run_step install_deps
 
-run_visual() {
+JOBS=${APOCO_VISUAL_JOBS:-2}
+case "$JOBS" in
+  '' | *[!0-9]*)
+    echo "check-no-visual-change: APOCO_VISUAL_JOBS must be a whole number" >&2
+    exit 2
+    ;;
+esac
+[ "$JOBS" -ge 1 ] || JOBS=1
+# Apps at once inside each build's container, so that all the builds together run about JOBS.
+PART_JOBS=$((JOBS / ${#BUILDS[@]}))
+[ "$PART_JOBS" -ge 1 ] || PART_JOBS=1
+
+# Builds and captures one tree in its own container, its output prefixed with the build's name.
+# A capture that fails leaves no captures/NAME.tar, which the compare step reports.
+capture_one() {
+  local name=$1
+  (cd "$WORK" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - tool.tar "$name.tar") |
+    "${RUN[@]}" --name "$NAME-$name" --network none \
+      -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" -e "APOCO_VISUAL_PART_JOBS=$PART_JOBS" \
+      "$IMAGE" apoco-e2e-run visual-capture "$name" ${PARTS[@]+"${PARTS[@]}"} 2>&1 |
+    while IFS= read -r line; do printf '[%s] %s\n' "$name" "$line"; done ||
+    echo "[$name] the capture did not finish (its container exited $?)" >&2
+}
+
+# Every build, JOBS at a time (in rounds: this Mac's bash 3.2 can't wait for just one).
+capture_all() {
+  local name running=0
+  for name in "${BUILDS[@]}"; do
+    if [ "$running" -ge "$JOBS" ]; then
+      wait
+      running=0
+    fi
+    capture_one "$name" &
+    running=$((running + 1))
+  done
+  wait
+}
+
+# Compares the captures (ops/e2e/run.sh reads them from /out/captures); stdin is the capture code.
+# Exits with the container's code.
+run_compare() {
   set +e
-  (cd "$WORK" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - tool.tar \
-    "${BUILDS[@]/%/.tar}") |
-    "${RUN[@]}" --name "$NAME" --network none \
-      -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" \
-      "$IMAGE" apoco-e2e-run visual "${BUILDS[@]}"
-  local codes=("${PIPESTATUS[@]}")
-  [ "${codes[0]}" = 0 ] || { echo "check-no-visual-change: packing the trees failed" >&2; exit 1; }
-  exit "${codes[1]}"
+  "${RUN[@]}" --name "$NAME" --network none \
+    -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" -e "APOCO_VISUAL_PARTIAL=$PARTIAL" \
+    "$IMAGE" apoco-e2e-run visual-compare "${BUILDS[@]}" <"$WORK/tool.tar"
+  exit "$?"
 }
 
 start=$(date +%s)
 status=0
-run_step run_visual || status=$?
+run_step capture_all || status=$?
+run_step run_compare || status=$?
 rm -rf "$ROOT/test-results/visual"
 mkdir -p "$ROOT/test-results"
 [ ! -d "$OUT/visual" ] || cp -R "$OUT/visual" "$ROOT/test-results/visual"
@@ -189,7 +265,11 @@ report() { cat "$ROOT/test-results/visual/$1/report.txt" 2>/dev/null || true; }
 
 if [ "$MODE" != self-test ]; then
   if [ "$status" = 0 ] && [ "$(result head)" = 0 ]; then
-    echo "check-no-visual-change: no visual change ($took; test-results/visual/)"
+    if [ -n "$PARTIAL" ]; then
+      echo "check-no-visual-change: no visual change in ${PARTS[*]} ($took; only part of the walk, and unused selectors not checked)"
+    else
+      echo "check-no-visual-change: no visual change ($took; test-results/visual/)"
+    fi
     exit 0
   fi
   report head
@@ -218,6 +298,7 @@ echo "check-no-visual-change --self-test ($took):"
 expect unchanged pass ''
 expect one-property fail "$ONE_PROPERTY_NAME"
 expect unused-selector fail "$UNUSED_SELECTOR"
+expect unused-selector fail "$FOCUS_ONLY_NAME"
 expect hover-pixels fail '/hover-' 'computed-style difference'
 [ "$failed" = 0 ] || { echo "check-no-visual-change: self-test FAILED" >&2; exit 1; }
 echo "check-no-visual-change: self-test passed"
