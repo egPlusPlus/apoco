@@ -137,6 +137,17 @@
     "pr": "https://github.com/egPlusPlus/apoco/pull/26"
   },
   {
+    "id": "test-01",
+    "behavior": "Running the app with APOCO_RECORD=<dir> saves every Claude request and streamed reply (never the key) for the owner to commit, and tests replay a recording through a replay transport that fails on a stale request",
+    "depends_on": ["chat-03"],
+    "risky": true,
+    "status": "not_started",
+    "branch": null,
+    "verify": null,
+    "pr": null,
+    "notes": "Owner-approved 2026-12-10: record mode is run by the owner only, with their real key, on a made-up sample note; agents and CI never run it; recordings never contain the key."
+  },
+  {
     "id": "chat-04",
     "behavior": "After each completed tutor turn the grader appends evidence rows (solid, partial or miss, hinted) for the claims it touched, in the background; interrupted turns are skipped",
     "depends_on": ["chat-02", "db-02"],
