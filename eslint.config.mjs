@@ -202,11 +202,19 @@ const PIN_FILES = [
   'tests/unit/preloadSurface.test.ts',
   'tests/lint-fixtures/pin-only/**/*.ts',
 ];
-const NO_ONLY = ['describe', 'it', 'test', 'suite'].map((object) => ({
-  object,
-  property: 'only',
+// Any `.only`: on describe, it, test or suite, chained (describe.concurrent.only), aliased
+// (const t = it; t.only), computed (it['only']) or destructured (const { only } = it).
+const NO_ONLY = [
+  "MemberExpression[property.name='only']",
+  "MemberExpression[property.value='only']",
+  "ObjectPattern > Property[key.name='only']",
+].map((selector) => ({
+  selector,
   message: 'No .only where window.apoco is pinned: it would skip every other pin outside CI.',
 }));
+
+/** What every file is refused, unless a later block below replaces it for some files. */
+const DEFAULT_SYNTAX = [NO_PROCESS_ENV, NO_KEY_REVEAL, ...NO_RAW_IPC, ...NO_RAW_OUTPUT_SYNTAX];
 
 const E2E_FILES = ['tests/e2e/**/*.ts', 'tests/lint-fixtures/e2e-sandbox/**/*.ts'];
 
@@ -252,13 +260,7 @@ export default tseslint.config(
         { 'ts-expect-error': 'allow-with-description' },
       ],
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: false }],
-      'no-restricted-syntax': [
-        'error',
-        NO_PROCESS_ENV,
-        NO_KEY_REVEAL,
-        ...NO_RAW_IPC,
-        ...NO_RAW_OUTPUT_SYNTAX,
-      ],
+      'no-restricted-syntax': ['error', ...DEFAULT_SYNTAX],
       'no-restricted-imports': ['error', { paths: [NO_IPC_MAIN_IMPORT] }],
     },
   },
@@ -394,7 +396,8 @@ export default tseslint.config(
   },
   {
     files: PIN_FILES,
-    rules: { 'no-restricted-properties': ['error', ...NO_ONLY] },
+    // Replaces the default list for these files, so it carries it too.
+    rules: { 'no-restricted-syntax': ['error', ...DEFAULT_SYNTAX, ...NO_ONLY] },
   },
   {
     // env.ts is the one reader of process.env (see above); the import rule still holds there.

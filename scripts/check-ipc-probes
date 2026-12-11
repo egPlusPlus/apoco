@@ -10,8 +10,9 @@
 # pass on each probe branch and on the two merged: adding a method edits no shared test.
 # Touches nothing in this checkout: the worktrees and branches are removed on exit.
 #   scripts/check-ipc-probes [--methods]
-set -euo pipefail
-# Any command that stops the script says so; each check's own failure prints its log below.
+set -Eeuo pipefail
+# Any command that stops the script says so, inside functions too (-E); each check's own
+# failure prints its log below.
 trap 'status=$?; echo "check-ipc-probes: failed (exit $status) at line $LINENO: $BASH_COMMAND" >&2' ERR
 METHODS=
 case "${1:-}" in

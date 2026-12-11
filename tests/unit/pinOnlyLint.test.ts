@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 // Every window.apoco pin runs from tests/unit/preloadSurface.test.ts (ipc-05), so a .only there,
 // in a pin or in the pin harness would drop every other pin in a local run; vitest refuses .only
-// only under CI. Each fixture in pin-only/ is one way to write it.
+// only under CI. Each fixture in pin-only/ is one way to write it, each reported once.
 
 const ROOT = join(__dirname, '..', '..');
 const FIXTURES = join(ROOT, 'tests', 'lint-fixtures', 'pin-only');
@@ -19,7 +19,7 @@ async function onlyErrors(files: string[]): Promise<Map<string, number>> {
       r.filePath,
       r.messages.filter(
         (m) =>
-          m.ruleId === 'no-restricted-properties' &&
+          m.ruleId === 'no-restricted-syntax' &&
           m.message.includes('No .only where window.apoco is pinned'),
       ).length,
     ]),
@@ -32,7 +32,15 @@ describe('lint refuses .only where window.apoco is pinned', () => {
     .sort();
 
   it('has the samples', () => {
-    expect(samples).toEqual(['describeOnly.ts', 'itOnly.ts', 'testOnly.ts']);
+    expect(samples).toEqual([
+      'aliasedOnly.ts',
+      'chainedOnly.ts',
+      'computedOnly.ts',
+      'describeOnly.ts',
+      'destructuredOnly.ts',
+      'itOnly.ts',
+      'testOnly.ts',
+    ]);
   });
 
   it('reports each sample once', { timeout: 120_000 }, async () => {
