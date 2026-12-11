@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Checks that a test file was split into others without changing a test (see scripts/check-test-split.mjs).
+#   scripts/check-test-split tests/unit/turns.test.ts 'tests/unit/turns*.test.ts' tests/unit/fakeAnthropic.test.ts
+#     the old file (read from origin/main), then every file its tests went to (quote globs)
+#   --base <ref>       compare against another ref instead of origin/main
+#   --max-lines <n>    the most lines a new file may have (default 400)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -d node_modules ] || scripts/setup-worktree
+exec node scripts/check-test-split.mjs "$@"

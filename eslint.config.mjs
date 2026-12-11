@@ -388,4 +388,10 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // test-02 split turns.test.ts by what it tests; scripts/check-test-split checks such splits.
+    // The cap keeps any of these files from growing back into one.
+    files: ['tests/unit/turns*.test.ts', 'tests/unit/fakeAnthropic.test.ts'],
+    rules: { 'max-lines': ['error', { max: 400 }] },
+  },
 );
