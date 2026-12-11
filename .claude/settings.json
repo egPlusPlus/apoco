@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm ci)",
+      "Bash(npm ci:*)",
+      "Bash(npm run:*)",
+      "Bash(npm exec:*)",
+      "Bash(npx:*)",
+      "Bash(scripts/check)",
+      "Bash(scripts/check:*)",
+      "Bash(scripts/check-trace)",
+      "Bash(scripts/check-trace:*)",
+      "Bash(APOCO_ENV=ci scripts/check-trace)",
+      "Bash(scripts/e2e-linux)",
+      "Bash(scripts/e2e-linux:*)",
+      "Bash(docker build:*)",
+      "Bash(docker run:*)",
+      "Bash(docker rm:*)",
+      "Bash(docker volume:*)",
+      "Bash(docker ps:*)",
+      "Bash(python3 architecture/gen.py)",
+      "Bash(git:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr checks:*)"
+    ],
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push --force-with-lease:*)",
+      "Bash(git push origin +:*)"
+    ]
+  }
+}
