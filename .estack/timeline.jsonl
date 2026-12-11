@@ -60,3 +60,5 @@
 {"t": "2026-12-11T10:21:15Z", "id": "ipc-05", "event": "review_done", "verdict": "changes_needed", "head": "71ae7ca", "round": 2, "proven": 2, "note": "new: probe script ANSI grep; body numbers"}
 {"t": "2026-12-11T10:23:08Z", "id": "trim-01", "event": "planned", "by": "owner"}
 {"t": "2026-12-11T10:25:53Z", "id": "trim-01", "event": "builder_started", "session": "local_c02d86e2-6801-4a63-9d5e-c0989a2b25c1", "effort": "medium", "standby": true}
+{"t": "2026-12-11T10:26:39Z", "id": "ipc-05", "event": "review_started", "round": 3, "head": "5b6a189"}
+{"t": "2026-12-11T10:26:39Z", "id": "trim-01", "event": "model_changed", "model": "fable-5-2", "effort": "medium", "by": "owner"}
