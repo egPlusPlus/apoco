@@ -527,12 +527,34 @@ describe('when the router fails', () => {
 
 // Review of #26: the router needs only the gist of the exchange, so what it is sent and what it
 // may spend are bounded (worst case in the PR). Pinned as literals, so a change is deliberate.
+/** The limits each claude.call span recorded, as the call handed them to the client. */
+function callLimits(db: Db): { agent: unknown; maxTokens: unknown; maxInputChars: unknown }[] {
+  return z
+    .array(z.object({ attributes: z.string() }))
+    .parse(db.prepare("SELECT attributes FROM spans WHERE name = 'claude.call'").all())
+    .map((row) => z.record(z.string(), z.unknown()).parse(JSON.parse(row.attributes)))
+    .map((a) => ({
+      agent: a['claude.agent'],
+      maxTokens: a['claude.max_tokens'],
+      maxInputChars: a['claude.max_input_chars'],
+    }));
+}
+
 describe('what one routing call may cost', () => {
   it('asks for at most 1,024 output tokens', async () => {
     const s = setup([streamed([FIRST_REPLY])], [routed('probe')]);
     await s.turns.respond(s.session.id);
     await s.turns.settled();
     expect(s.transport.seenStructured[0]?.body['max_tokens']).toBe(1_024);
+  });
+
+  it('hands the client exactly these limits on its call', async () => {
+    const s = setup([streamed([FIRST_REPLY])], [routed('probe')]);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    expect(callLimits(s.db).filter((c) => c.agent === 'router')).toEqual([
+      { agent: 'router', maxTokens: 1_024, maxInputChars: 68_100 },
+    ]);
   });
 
   it('caps its input at 68,100 characters, which the worst input the bounds allow still fits', () => {

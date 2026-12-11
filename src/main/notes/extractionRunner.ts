@@ -437,6 +437,7 @@ export class ExtractionRunner {
         return this.noteFailed(row, 'refused');
       case 'parse':
       case 'unexpected_stop':
+      case 'invalid_limits':
       case 'unknown':
         return this.noteFailed(row, 'unusable-reply');
     }

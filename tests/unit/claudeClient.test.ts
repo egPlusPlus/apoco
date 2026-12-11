@@ -487,6 +487,38 @@ describe('ClaudeClient limits', () => {
     );
   });
 
+  // Review of #46: a cap that compares false (NaN) or bounds nothing (Infinity, a value cast past
+  // the type) must refuse the call, not let it through.
+  it.each([
+    ['maxInputChars', Number.NaN],
+    ['maxInputChars', Number.POSITIVE_INFINITY],
+    ['maxInputChars', 0],
+    ['maxInputChars', 1.5],
+    ['maxInputChars', undefined],
+    ['maxTokens', Number.NaN],
+    ['maxTokens', Number.POSITIVE_INFINITY],
+    ['maxTokens', 0],
+    ['maxTokens', -1],
+    ['maxTokens', undefined],
+  ] as const)('refuses %s = %s without sending anything', async (field, value) => {
+    const { client, seen, runs } = setup([json(200, message('{"answer":1}', 'end_turn'))]);
+    // Built past the type on purpose: this is what a cast or bad arithmetic could hand over.
+    const bad: unknown = { ...input, [field]: value };
+    const result = await client.structured(meta(), bad as typeof input, Answer);
+    const streamedText = await client.streamText(
+      meta('tutor'),
+      bad as typeof input,
+      () => undefined,
+    );
+    expect(result).toMatchObject({ ok: false, error: { kind: 'invalid_limits' } });
+    expect(streamedText).toMatchObject({ ok: false, error: { kind: 'invalid_limits' } });
+    expect(seen).toEqual([]);
+    expect(runs().map((r) => [r.error, r.input_tokens, r.output_tokens])).toEqual([
+      ['InvalidCallLimits', 0, 0],
+      ['InvalidCallLimits', 0, 0],
+    ]);
+  });
+
   it('sends an input exactly at its cap', async () => {
     const { client, seen } = setup([json(200, message('{"answer":1}', 'end_turn'))]);
     const result = await client.structured(
@@ -590,7 +622,7 @@ describe('ClaudeClient privacy', () => {
     }
   });
 
-  it('puts only agent, model, effort, token counts and stop_reason on the span', async () => {
+  it('puts only agent, model, effort, token counts, stop_reason and the call’s sizes and limits on the span', async () => {
     const { client, spans } = setup([json(200, message('{"answer":4}', 'end_turn'))]);
     await client.structured(meta('planner'), input, Answer);
     const rows = spans();
@@ -605,6 +637,9 @@ describe('ClaudeClient privacy', () => {
       'claude.cache_read': 900,
       'claude.cache_write': 30,
       'claude.stop_reason': 'end_turn',
+      'claude.input_chars': inputChars(input),
+      'claude.max_input_chars': 100_000,
+      'claude.max_tokens': 1_024,
     });
   });
 

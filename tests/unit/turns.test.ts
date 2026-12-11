@@ -305,6 +305,19 @@ describe('a turn that completes', () => {
   });
 });
 
+/** The limits each claude.call span recorded, as the call handed them to the client. */
+function callLimits(db: Db): { agent: unknown; maxTokens: unknown; maxInputChars: unknown }[] {
+  return z
+    .array(z.object({ attributes: z.string() }))
+    .parse(db.prepare("SELECT attributes FROM spans WHERE name = 'claude.call'").all())
+    .map((row) => z.record(z.string(), z.unknown()).parse(JSON.parse(row.attributes)))
+    .map((a) => ({
+      agent: a['claude.agent'],
+      maxTokens: a['claude.max_tokens'],
+      maxInputChars: a['claude.max_input_chars'],
+    }));
+}
+
 // bug-022: pinned as literals, so a change to what one tutor call may cost is deliberate.
 describe('what one tutor call may cost', () => {
   it('asks for at most 64,000 output tokens', async () => {
@@ -312,6 +325,9 @@ describe('what one tutor call may cost', () => {
     await s.turns.respond(s.session.id);
     await s.turns.settled();
     expect(s.seen[0]?.body['max_tokens']).toBe(64_000);
+    expect(callLimits(s.db).filter((c) => c.agent === 'tutor')).toEqual([
+      { agent: 'tutor', maxTokens: 64_000, maxInputChars: 33_554_432 },
+    ]);
   });
 
   it('caps its input at the API’s 32 MiB request limit, so it refuses nothing the API takes', () => {

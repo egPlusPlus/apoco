@@ -22,6 +22,8 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 /** agent_runs.error for a call refused before sending because its input was over its cap. */
 export const INPUT_CAP_ERROR_NAME = 'InputCapExceeded';
+/** agent_runs.error for a call refused before sending because a limit wasn't a positive integer. */
+export const INVALID_LIMITS_ERROR_NAME = 'InvalidCallLimits';
 
 /** Who is calling, for the agent_runs row. Effort follows from the agent. */
 export interface CallMeta {
@@ -56,6 +58,15 @@ export interface CallInput {
  */
 export function inputChars(input: Pick<CallInput, 'system' | 'messages'>): number {
   return stringLength(input.system) + stringLength(input.messages);
+}
+
+/**
+ * A limit the client will send or enforce: a positive safe integer. The type says number, but
+ * NaN, Infinity, 0 or a value cast past the type would make a cap that bounds nothing, so the
+ * client refuses the call instead (fails closed).
+ */
+function isLimit(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 function stringLength(value: unknown): number {
@@ -226,7 +237,21 @@ export class ClaudeClient {
           let message: BetaMessage | undefined;
           let outcome: Outcome<T>;
           let attempt: Attempt | undefined;
-          if (inputChars(input) > input.maxInputChars) {
+          const chars = inputChars(input);
+          span.setAttributes({
+            'claude.input_chars': chars,
+            ...(isLimit(input.maxInputChars)
+              ? { 'claude.max_input_chars': input.maxInputChars }
+              : {}),
+            ...(isLimit(input.maxTokens) ? { 'claude.max_tokens': input.maxTokens } : {}),
+          });
+          if (!isLimit(input.maxTokens) || !isLimit(input.maxInputChars)) {
+            outcome = {
+              ok: false,
+              error: { kind: 'invalid_limits' },
+              errorName: INVALID_LIMITS_ERROR_NAME,
+            };
+          } else if (chars > input.maxInputChars) {
             outcome = {
               ok: false,
               error: { kind: 'input_too_large' },

@@ -419,6 +419,7 @@ export function turnError(error: ClaudeError | { readonly kind: 'unrecorded' }):
     case 'aborted':
     case 'invalid_request':
     case 'input_too_large':
+    case 'invalid_limits':
     case 'unknown':
     case 'unrecorded':
       return { kind: 'failed' };

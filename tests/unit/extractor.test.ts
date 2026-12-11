@@ -109,6 +109,19 @@ const onePerBatch = (list: readonly PassageForExtraction[]) =>
 const count = (db: Db, table: string) =>
   z.object({ n: z.number() }).parse(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).n;
 
+/** The limits each claude.call span recorded, as the call handed them to the client. */
+function callLimits(db: Db): { agent: unknown; maxTokens: unknown; maxInputChars: unknown }[] {
+  return z
+    .array(z.object({ attributes: z.string() }))
+    .parse(db.prepare("SELECT attributes FROM spans WHERE name = 'claude.call'").all())
+    .map((row) => z.record(z.string(), z.unknown()).parse(JSON.parse(row.attributes)))
+    .map((a) => ({
+      agent: a['claude.agent'],
+      maxTokens: a['claude.max_tokens'],
+      maxInputChars: a['claude.max_input_chars'],
+    }));
+}
+
 describe('extractConcepts', () => {
   it('turns passages into concepts and claims citing the real passage ids', async () => {
     const { db, seen, run } = setup([
@@ -443,6 +456,14 @@ describe('extractConcepts', () => {
     const result = await s.run(PASSAGES, { batchChars: arrayChars(PASSAGES) });
     expect(result.ok).toBe(true);
     expect(s.seen).toHaveLength(1);
+  });
+
+  it('hands the client exactly these limits on a default-budget call', async () => {
+    const s = setup([reply({ concepts: [] })]);
+    await s.run(PASSAGES);
+    expect(callLimits(s.db)).toEqual([
+      { agent: 'extractor', maxTokens: 16_000, maxInputChars: 80_064 },
+    ]);
   });
 
   it('treats claims that differ only by invisible characters as one claim', async () => {
