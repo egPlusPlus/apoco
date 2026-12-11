@@ -10,3 +10,4 @@
 {"t": "2026-12-11T07:06:18Z", "id": "ipc-01", "event": "ci_done", "result": "pass", "head": "a2182a4"}
 {"t": "2026-12-11T07:06:18Z", "id": "ipc-01", "event": "review_started"}
 {"t": "2026-12-11T07:07:38Z", "id": "ipc-01", "event": "review_done", "verdict": "changes_needed", "head": "a2182a4", "proven": 3}
+{"t": "2026-12-11T07:08:44Z", "id": "ipc-01", "event": "review_started", "round": 2, "head": "4997f1d"}
