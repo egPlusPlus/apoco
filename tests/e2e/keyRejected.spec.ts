@@ -109,9 +109,14 @@ test('a 401 on a reply shows the gate at once, keeps the reply and what was type
       { role: 'user' },
       { role: 'tutor' },
     ]);
-    expect(db.prepare(`SELECT error FROM agent_runs ORDER BY created_at, rowid`).all()).toEqual([
-      { error: null },
-      { error: 'AuthenticationError' },
+    // Each turn is routed first (chat-03), so the revoked key's 401 lands on the router call
+    // and the tutor isn't asked.
+    expect(
+      db.prepare(`SELECT agent, error FROM agent_runs ORDER BY created_at, rowid`).all(),
+    ).toEqual([
+      { agent: 'router', error: null },
+      { agent: 'tutor', error: null },
+      { agent: 'router', error: 'AuthenticationError' },
     ]);
   } finally {
     db.close();

@@ -33,9 +33,9 @@ export const SCRIPTED_MARKDOWN_REPLY = [
 ].join('\n');
 
 /**
- * What the scripted transport answers a structured request (one with output_config.format): the
- * extractor's shape, one concept with one claim citing the first passage, so an e2e run can
- * watch a note get extracted (notes-02c) without any network.
+ * What the scripted transport answers the extractor's structured request (its schema asks for
+ * concepts): one concept with one claim citing the first passage, so an e2e run can watch a note
+ * get extracted (notes-02c) without any network.
  */
 export const SCRIPTED_EXTRACTION = {
   concepts: [
@@ -52,6 +52,12 @@ export const SCRIPTED_EXTRACTION = {
     },
   ],
 };
+
+/**
+ * The route the scripted transport gives every other structured (router) request. "answer" is allowed
+ * on a session's first message and later ones, so every e2e turn routes cleanly (chat-03).
+ */
+export const SCRIPTED_ROUTE = 'answer';
 
 /** Time between the scripted reply's chunks: slow enough for an e2e test to press Stop. */
 export const SCRIPTED_CHUNK_MS = 120;
@@ -127,15 +133,9 @@ export function replyEvents(chunks: readonly string[]): string[] {
   ];
 }
 
-/** Whether a request asks for a JSON reply in a schema (output_config.format). */
-function structured(body: Record<string, unknown>): boolean {
-  return z.object({ output_config: z.object({ format: z.object({}).loose() }) }).safeParse(body)
-    .success;
-}
-
 /**
  * What the scripted transport answers: a 400 for messages the real API would refuse,
- * SCRIPTED_EXTRACTION for a structured request, a line naming the type and size of the images
+ * SCRIPTED_EXTRACTION for the extractor's structured request, a line naming the type and size of the images
  * in the last message (so e2e can see what was sent), or `reply`.
  */
 async function scriptedAnswer(body: unknown, reply: string): Promise<string | Response> {
@@ -146,7 +146,7 @@ async function scriptedAnswer(body: unknown, reply: string): Promise<string | Re
     const error = { type: 'error', error: { type: 'invalid_request_error', message: 'scripted' } };
     return new Response(JSON.stringify(error), { status: 400 });
   }
-  if (structured(parsed.data)) return JSON.stringify(SCRIPTED_EXTRACTION);
+  if (structuredKind(parsed.data) === 'extraction') return JSON.stringify(SCRIPTED_EXTRACTION);
   const images = await Promise.all(
     lastImages(parsed.data).map(async ({ mime, bytes }) => {
       const meta = await sharp(bytes).metadata();
@@ -154,6 +154,50 @@ async function scriptedAnswer(body: unknown, reply: string): Promise<string | Re
     }),
   );
   return images.length === 0 ? reply : images.join(' ');
+}
+
+const StructuredBody = z.object({
+  output_config: z.object({
+    format: z
+      .object({
+        schema: z
+          .object({ properties: z.record(z.string(), z.unknown()) })
+          .loose()
+          .optional(),
+      })
+      .loose(),
+  }),
+});
+
+/**
+ * Which structured request (output_config.format) this is, by the schema it asks for: the
+ * extractor's has concepts; any other is the router's. Undefined for a plain request.
+ */
+function structuredKind(body: unknown): 'extraction' | 'route' | undefined {
+  const parsed = StructuredBody.safeParse(typeof body === 'string' ? JSON.parse(body) : body);
+  if (!parsed.success) return undefined;
+  return parsed.data.output_config.format.schema?.properties['concepts'] === undefined
+    ? 'route'
+    : 'extraction';
+}
+
+/** A complete, non-streamed reply naming SCRIPTED_ROUTE. */
+function routeReply(): Response {
+  const message = {
+    id: 'msg_scripted_route',
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-opus-5-5',
+    content: [{ type: 'text', text: JSON.stringify({ route: SCRIPTED_ROUTE }), citations: null }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    stop_details: null,
+    usage: USAGE,
+  };
+  return new Response(JSON.stringify(message), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
 }
 
 /**
@@ -197,8 +241,8 @@ function revokedAfter(ms: number, signal: AbortSignal | undefined): Promise<Resp
 }
 
 /**
- * A fetch that answers every request with SCRIPTED_TUTOR_REPLY (or see scriptedAnswer) as a
- * stream, one word each SCRIPTED_CHUNK_MS, and stops when the request is aborted; or, when the key holds
+ * A fetch that answers the router's structured request with SCRIPTED_ROUTE, and every other
+ * request with SCRIPTED_TUTOR_REPLY (or see scriptedAnswer) as a stream, one word each SCRIPTED_CHUNK_MS, and stops when the request is aborted; or, when the key holds
  * SCRIPTED_REVOKED_MARKER, with a 401 after revokedMs. It never touches the network.
  */
 export function scriptedTutorFetch(
@@ -208,6 +252,7 @@ export function scriptedTutorFetch(
 ): Fetch {
   return async (input, init) => {
     if (revoked(input, init)) return revokedAfter(revokedMs, init?.signal ?? undefined);
+    if (structuredKind(init?.body) === 'route') return routeReply();
     const answer = await scriptedAnswer(init?.body, reply);
     if (answer instanceof Response) return answer;
     const words = answer.split(/(?<= )/);

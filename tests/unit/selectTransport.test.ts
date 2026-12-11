@@ -1,10 +1,12 @@
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
 import {
   SCRIPTED_MARKDOWN_REPLY,
   offlineFetch,
   SCRIPTED_REVOKED_MARKER,
+  SCRIPTED_ROUTE,
   scriptedTutorFetch,
   SCRIPTED_EXTRACTION,
   selectClaudeTransport,
@@ -95,6 +97,16 @@ describe('the scripted transport', () => {
     );
     expect(deltas).toEqual(['one ', 'two ', 'three']);
     expect(result).toMatchObject({ ok: true, value: { text: 'one two three' } });
+  });
+
+  it('answers a structured request (the router’s) with JSON, not a stream (chat-03)', async () => {
+    const Route = z.object({ route: z.enum(['answer', 'probe']) });
+    const result = await client(scriptedTutorFetch('never streamed', 1)).structured(
+      { agent: 'router', promptVersion: 1 },
+      input,
+      Route,
+    );
+    expect(result).toMatchObject({ ok: true, value: { route: SCRIPTED_ROUTE } });
   });
 
   it('stops when the request is aborted', async () => {

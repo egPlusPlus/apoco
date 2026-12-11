@@ -8,10 +8,11 @@ import {
   type PromptSaveResult,
 } from '../../shared/agentsIpc.js';
 import type { Db } from '../db/db.js';
-import { EXTRACTOR_SYSTEM, TUTOR_SYSTEM } from './agents.js';
+import { EXTRACTOR_SYSTEM, ROUTER_SYSTEM, TUTOR_SYSTEM } from './agents.js';
 
 /** The prompts the app ships. An agent without one isn't built yet, so it has nothing to edit. */
 export const DEFAULT_PROMPTS = {
+  router: ROUTER_SYSTEM,
   tutor: TUTOR_SYSTEM,
   extractor: EXTRACTOR_SYSTEM,
 } as const satisfies Partial<Record<AgentId, string>>;
