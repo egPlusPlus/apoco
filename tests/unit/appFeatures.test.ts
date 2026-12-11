@@ -1,18 +1,13 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ipcFeatures, openIpcFeatures } from '../../src/generated/ipcFeatures.js';
-import { ClientHolder } from '../../src/main/claude/clientHolder.js';
-import { migrate, openDb } from '../../src/main/db/db.js';
-import { closeFeatures, type FeatureContext } from '../../src/main/features.js';
+import { closeFeatures } from '../../src/main/features.js';
 import { ipcFeature as health } from '../../src/main/health/healthIpc.js';
 import { ipcFeature as key } from '../../src/main/key/keyIpc.js';
 import { ipcFeature as turns } from '../../src/main/sessions/turnIpc.js';
-import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
+import type { Telemetry } from '../../src/main/telemetry/tracing.js';
 import { ipcFeature as listen } from '../../src/main/voice/listenIpc.js';
 import { Listener } from '../../src/main/voice/listener.js';
-import type { KeyStatus } from '../../src/shared/ipc.js';
+import { featureContext, KEY_OK } from './helpers/featureContext.js';
 
 // The health, key, voice and listen features' factories, which main used to build itself: health
 // reports the app's version, the key channels call main's keyService, and quitting closes the
@@ -25,55 +20,10 @@ afterEach(async () => {
   telemetry = undefined;
 });
 
-const OK: KeyStatus = { state: 'ok', last4: 'WXYZ' };
-
-function context(): { app: FeatureContext; keyCalls: string[] } {
-  const db = openDb(join(mkdtempSync(join(tmpdir(), 'apoco-app-features-')), 'tutor.db'));
-  migrate(db);
-  telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
-  const keyCalls: string[] = [];
-  const claude = new ClientHolder(
-    { loadCurrent: () => Promise.reject(new Error('no key is loaded here')) },
-    { db, tracer: telemetry.tracer, maxRetries: 0 },
-    () => undefined,
-    () => Promise.resolve(false),
-  );
-  const app: FeatureContext = {
-    env: { APOCO_ENV: 'ci' },
-    host: {
-      version: '9.8.7',
-      isPackaged: false,
-      getAppPath: () => tmpdir(),
-      resourcesPath: tmpdir(),
-    },
-    db,
-    tracer: telemetry.tracer,
-    log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-    dataDir: mkdtempSync(join(tmpdir(), 'apoco-app-features-data-')),
-    events: { send: () => undefined },
-    claude,
-    key: {
-      status: () => {
-        keyCalls.push('status');
-        return Promise.resolve(OK);
-      },
-      save: (text) => {
-        keyCalls.push(`save:${String(text.length)}`);
-        return Promise.resolve({ ok: true, status: OK });
-      },
-      test: () => {
-        keyCalls.push('test');
-        return Promise.resolve({ ok: true, status: OK });
-      },
-      remove: () => {
-        keyCalls.push('remove');
-        return Promise.resolve({ ok: true, status: { state: 'missing' } });
-      },
-    },
-    onKeyReset: () => undefined,
-    onKeyForgotten: () => undefined,
-  };
-  return { app, keyCalls };
+function context() {
+  const made = featureContext();
+  telemetry = made.telemetry;
+  return made;
 }
 
 describe('the health, key, voice and listen factories', () => {
@@ -86,7 +36,7 @@ describe('the health, key, voice and listen factories', () => {
   it('the key channels call main’s key service, and only it', async () => {
     const { app, keyCalls } = context();
     const { keys } = key.open(app).deps;
-    await expect(keys.status()).resolves.toEqual(OK);
+    await expect(keys.status()).resolves.toEqual(KEY_OK);
     await keys.save('sk-ant-fake-x');
     await keys.test();
     await keys.remove();

@@ -1,17 +1,15 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { migrate, openDb } from '../../src/main/db/db.js';
-import { DraftRevisions } from '../../src/main/sessions/draftRevisions.js';
-import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ipcGuard.js';
-import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
-import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { ipcContracts } from '../../src/generated/ipcContracts.js';
-import { contract, type KeyStatus } from '../../src/shared/ipc.js';
+import { openIpcFeatures } from '../../src/generated/ipcFeatures.js';
+import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ipcGuard.js';
+import { registerIpc } from '../../src/main/ipcHandlers.js';
+import type { Telemetry } from '../../src/main/telemetry/tracing.js';
+import { contract } from '../../src/shared/ipc.js';
+import { featureContext } from './helpers/featureContext.js';
 
 // registerIpc registers every feature module's channels, and only those; what each channel's
 // guard accepts and refuses is in that feature's own test (keyIpc.test.ts, voiceIpc.test.ts...).
+// The deps come from the features' own factories, so this file lists no feature.
 
 type Listener = (event: IpcSenderEvent, ...args: unknown[]) => Promise<unknown>;
 
@@ -20,73 +18,6 @@ afterEach(async () => {
   await telemetry?.shutdown();
   telemetry = undefined;
 });
-
-/** Session deps on a scratch database; the session channels' behavior is sessionIpc.test.ts's. */
-function sessions(): IpcDeps['sessions'] {
-  const db = openDb(join(mkdtempSync(join(tmpdir(), 'apoco-ipch-')), 'tutor.db'));
-  migrate(db);
-  telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
-  return { db, tracer: telemetry.tracer, drafts: new DraftRevisions() };
-}
-
-/** Voice deps that never touch a file; the voice channels' behavior is voiceIpc.test.ts's. */
-function voice(): IpcDeps['voice'] {
-  return {
-    models: {
-      status: () => ({ whisper: null, piper: null }),
-      add: () => Promise.resolve({ ok: false, error: 'missing' }),
-    },
-    pickFile: () => Promise.resolve(undefined),
-  };
-}
-
-/**
- * Listen deps that never hear anything, with voice prefs on the scratch database; their
- * behavior is listenIpc.test.ts's and voicePrefs.test.ts's.
- */
-function listen(scratch: {
-  db: IpcDeps['listen']['db'];
-  tracer: IpcDeps['listen']['tracer'];
-}): IpcDeps['listen'] {
-  const never = () => {
-    throw new Error('no listen should start here');
-  };
-  return { listener: { start: never, push: never, stop: never }, ...scratch };
-}
-
-/** Notes deps that never open a dialog; the notes channels' behavior is notesIpc.test.ts's. */
-function notes(): IpcDeps['notes'] {
-  return {
-    store: {
-      view: () => ({
-        folder: null,
-        files: [],
-        total: 0,
-        skipped: 0,
-        extracted: 0,
-        queued: 0,
-        failed: 0,
-      }),
-      choose: () => Promise.resolve({ ok: false, error: 'not-a-folder' }),
-    },
-    pickFolder: () => Promise.resolve(undefined),
-  };
-}
-
-/** Turn deps that start nothing; the turn channels' behavior is turnIpc.test.ts's. */
-function turns(): IpcDeps['turns'] {
-  const never = () => {
-    throw new Error('no turn should start here');
-  };
-  return { send: never, respond: never, stop: never, active: () => null };
-}
-
-const noAttachments = {
-  add: () => Promise.reject(new Error('not used')),
-  dataUrl: () => Promise.resolve(null),
-};
-
-const OK: KeyStatus = { state: 'ok', last4: 'WXYZ' };
 
 function setup() {
   const listeners = new Map<string, Listener>();
@@ -99,27 +30,9 @@ function setup() {
       syncListeners.set(channel, listener);
     },
   };
-  const scratch = sessions();
-  const registered = registerIpc(ipc, {
-    // Health and the key are never called here; their channels' behavior is healthIpc.test.ts's
-    // and keyIpc.test.ts's.
-    health: () => Promise.resolve({ db: 'ok', schemaVersion: 2, version: '0.1.0' }),
-    keys: {
-      status: () => Promise.resolve(OK),
-      save: () => Promise.resolve({ ok: true, status: OK }),
-      test: () => Promise.resolve({ ok: true, status: OK }),
-      remove: () => Promise.resolve({ ok: true, status: { state: 'missing' } }),
-    },
-    // The usage feature reads the same scratch database; its behavior is usageIpc.test.ts's.
-    sessions: scratch,
-    voice: voice(),
-    listen: listen(scratch),
-    notes: notes(),
-    turns: turns(),
-    usage: scratch,
-    attachments: { store: noAttachments, tracer: scratch.tracer },
-    agents: scratch,
-  });
+  const made = featureContext();
+  telemetry = made.telemetry;
+  const registered = registerIpc(ipc, openIpcFeatures(made.app).deps);
   return { listeners, syncListeners, registered };
 }
 
