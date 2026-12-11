@@ -1,0 +1,4 @@
+{"t": "2026-12-11T06:53:49Z", "id": "ipc-01", "event": "builder_started", "kind": "session", "session": "local_4d290cc0-7ea2-4899-b338-447640019a4f"}
+{"t": "2026-12-11T06:53:49Z", "id": "css-01", "event": "builder_started", "kind": "session", "session": "local_11a30d48-d95f-4665-afb6-d91a477c2c57"}
+{"t": "2026-12-11T06:53:49Z", "id": "bug-025", "event": "pr_opened", "pr": 35}
+{"t": "2026-12-11T06:53:49Z", "id": "bug-025", "event": "review_started"}

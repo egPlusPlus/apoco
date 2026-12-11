@@ -6,7 +6,16 @@
 
 ## In flight
 
-Grind resumed 2026-12-10 on eStack 1.4.0: dev-01 (faster checks) and the flaky-test bugs first, then bug-022, then chat-04.
+Grind 2026-12-11 (eStack 2.4.0, --figure-it-out): ipc-01→04 and css-01→03 first, then the normal order. Owner approved merging the ipc PRs after a clean review and green CI for this run.
+
+- ipc-01: builder session [build ipc-01](local_4d290cc0-7ea2-4899-b338-447640019a4f)
+- css-01: builder session [build css-01](local_11a30d48-d95f-4665-afb6-d91a477c2c57)
+- bug-025 (eslint linted agent worktrees): PR #35 in review
+- AGENTS.md builder skills + models, docker prune deny: PR #34
+
+## Hotspots
+
+src/shared/ipc.ts, src/main/preload.ts, src/main/main.ts, tests/unit/ipcHandlers.test.ts (every IPC feature appends to them; ipc-02..04 remove this). renderer/app/globals.css (css-02/03).
 
 ## Tried and failed
 

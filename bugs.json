@@ -312,5 +312,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-025",
+    "title": "scripts/check on the main checkout lints agent worktrees under .claude/worktrees and fails with ENOENT",
+    "expected": "scripts/check on main passes whatever agent worktrees exist under .claude/",
+    "saw": "lint FAIL: ENOENT .claude/worktrees/determined-ptolemy-4e3047/tests/unit/ipcPin.test.ts",
+    "repro": "Run scripts/check on the main checkout while an agent worktree under .claude/worktrees changes",
+    "severity": "medium",
+    "found_by": "grind",
+    "status": "in_review",
+    "regression_test": null,
+    "branch": "fix/bug-025",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/35"
   }
 ]
