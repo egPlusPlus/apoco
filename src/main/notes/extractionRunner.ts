@@ -25,7 +25,8 @@ export const MAX_TRIES = 2;
 export const RETRY_MS = 10 * 60_000;
 
 /**
- * When Anthropic can't be reached, is busy, rate-limits or refuses the key the model, the pass
+ * When Anthropic can't be reached, is busy, rate-limits, or refuses the account (403, or a 400
+ * such as billing_error, which every note would get alike), the pass
  * pauses without using a try (owner decision): first for PAUSE_MS (or as long as a 429's
  * retry-after asks), then twice as long each time in a row, up to MAX_PAUSE_MS. So while that
  * lasts at most one request goes out per pause, and any reply from the model ends the run.
@@ -70,8 +71,8 @@ type Due = z.infer<typeof Due>;
  * - failed: a try counted; the row waits for its retry (or is given up on)
  * - skipped: nothing sent and nothing counted (unreadable, changed since queued, stale result)
  * - stop: the pass ends here, nothing counted (aborted, or the key was rejected)
- * - pause: the pass ends and the next waits, nothing counted (Anthropic unreachable, busy,
- *   rate-limiting, or refusing the key the model)
+ * - pause: the pass ends and the next waits, nothing counted (Anthropic unreachable, busy or
+ *   rate-limiting, or the account can't make the request: 403, or a 400 such as billing_error)
  */
 type Outcome = 'extracted' | 'failed' | 'skipped' | 'stop' | 'pause';
 
@@ -80,7 +81,8 @@ type Outcome = 'extracted' | 'failed' | 'skipped' | 'stop' | 'pause';
  * exists. Each note is read (and checked to still have the queued hash), split into passages,
  * sent to the extractor with the prompt current at that moment, and written in one transaction
  * with its queue-row delete (extractionStore.ts). A failure never loses the queue row. A failure
- * of the note's own (a reply that is cut off, refused, not the JSON asked for; a note too large)
+ * of the note's own (a reply that is cut off, refused, not the JSON asked for; a note too large;
+ * a result that can't be saved)
  * counts a try: a hash is tried at most MAX_TRIES times, RETRY_MS apart, then given up on with
  * its reason until its bytes change. Being offline, busy or rate-limited pauses the pass instead
  * (PAUSE_MS…MAX_PAUSE_MS) without using a try. PDFs stay queued.
@@ -172,9 +174,8 @@ export class ExtractionRunner {
       this.scheduleWake();
       return;
     }
-    const client = await this.deps.client();
-    // close() may have come while the client loaded.
-    if (client === undefined || this.isClosed()) return;
+    // No key: nothing to do. (Each note gets the client afresh below.)
+    if ((await this.deps.client()) === undefined || this.isClosed()) return;
     const controller = new AbortController();
     this.controller = controller;
     try {
@@ -184,6 +185,19 @@ export class ExtractionRunner {
         let outcome = 'done';
         for (const row of due) {
           if (controller.signal.aborted) {
+            outcome = 'stopped';
+            break;
+          }
+          // The folder may have changed since the pass began: its notes aren't this pass's.
+          if (this.deps.folder() !== folder) {
+            outcome = 'folder_changed';
+            break;
+          }
+          // The client for the key saved now, so a key replaced mid-pass is used from the next
+          // note on (ClientHolder.reset), and a key removed sends nothing more.
+          const client = await this.deps.client();
+          // (An abort while it loaded is caught by extractConcepts before any call.)
+          if (client === undefined) {
             outcome = 'stopped';
             break;
           }
@@ -349,9 +363,12 @@ export class ExtractionRunner {
       case 'aborted':
       case 'auth':
         return 'stop';
+      // Not this note's fault: Anthropic is unreachable or busy, or the account can't make the
+      // request (403; a 400 such as billing_error). Every note would fail the same way.
       case 'connection':
       case 'overloaded':
       case 'permission':
+      case 'invalid_request':
         this.pause(undefined);
         return 'pause';
       case 'rate_limit':
@@ -366,8 +383,6 @@ export class ExtractionRunner {
       case 'unexpected_stop':
       case 'unknown':
         return this.noteFailed(row, 'unusable-reply');
-      case 'invalid_request':
-        return this.noteFailed(row, 'rejected');
     }
   }
 

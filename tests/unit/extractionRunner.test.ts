@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ulid } from 'ulid';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
@@ -65,20 +66,38 @@ function setup(responses: Respond[], options: Partial<ExtractionRunnerDeps> = {}
   const transport = fakeTransport(responses);
   const key = ApiKey.parse(KEY);
   if (key === undefined) throw new Error('fixture key should parse');
-  const client = new ClaudeClient(key, {
-    db,
-    tracer: telemetry.tracer,
-    fetch: transport.fetch,
-    maxRetries: 0,
-  });
-  const state = { now: T0, hasKey: true };
+  const tracer = telemetry.tracer;
+  /** A client for this database reaching Anthropic through this fake fetch. */
+  const makeClient = (fetch: typeof transport.fetch) =>
+    new ClaudeClient(key, { db, tracer, fetch, maxRetries: 0 });
+  const state: {
+    now: number;
+    hasKey: boolean;
+    client: ClaudeClient;
+    folder: string;
+    /** When set, the id handed out this many calls from now throws instead. */
+    failIdIn: number | undefined;
+  } = {
+    now: T0,
+    hasKey: true,
+    client: makeClient(transport.fetch),
+    folder,
+    failIdIn: undefined,
+  };
   const warn = vi.fn();
   const runner = new ExtractionRunner({
     db,
     tracer: telemetry.tracer,
     log: { warn },
-    client: () => Promise.resolve(state.hasKey ? client : undefined),
-    folder: () => folder,
+    client: () => Promise.resolve(state.hasKey ? state.client : undefined),
+    folder: () => state.folder,
+    newId: () => {
+      if (state.failIdIn !== undefined && --state.failIdIn === 0) {
+        state.failIdIn = undefined;
+        throw new Error('id source failed');
+      }
+      return ulid();
+    },
     now: () => state.now,
     retryMs: RETRY_MS,
     ...options,
@@ -117,7 +136,18 @@ function setup(responses: Respond[], options: Partial<ExtractionRunnerDeps> = {}
     runner.kick();
     await runner.idle();
   };
-  return { db, folder, seen: transport.seen, runner, state, warn, add, rewrite, pass };
+  return {
+    db,
+    folder,
+    seen: transport.seen,
+    runner,
+    state,
+    warn,
+    add,
+    rewrite,
+    pass,
+    makeClient,
+  };
 }
 
 /** A structured reply carrying this JSON, streamed in two pieces. */
@@ -356,7 +386,6 @@ describe('ExtractionRunner', () => {
       'cut-off',
     ],
     ['a refusal', stopped([''], 'refusal'), 'refusal', 'refused'],
-    ['a 400', apiError(400, 'invalid_request_error'), 'invalid_request', 'rejected'],
   ])(
     'on %s keeps the queue row, writes nothing, and tries the hash at most twice with backoff',
     async (_name, respond, outcome, reason) => {
@@ -572,6 +601,110 @@ describe('ExtractionRunner', () => {
     expect(queue(f.db)).toEqual([]);
   });
 
+  it.each([
+    ['a 403', apiError(403, 'permission_error'), 'permission'],
+    ['a 400 (malformed request)', apiError(400, 'invalid_request_error'), 'invalid_request'],
+    ['a 400 billing error', apiError(400, 'billing_error'), 'invalid_request'],
+  ])(
+    '%s is about the account, not the note: one request, then nothing, and no note uses a try',
+    async (_name, respond, outcome) => {
+      const f = setup([respond]);
+      for (let i = 1; i <= 5; i++) f.add(`n${String(i)}.md`, `note ${String(i)}\n`);
+      await f.pass();
+      await f.pass();
+      f.state.now += 1_000;
+      await f.pass();
+      expect(f.seen).toHaveLength(1);
+      const rows = queue(f.db);
+      expect(rows).toHaveLength(5);
+      expect(rows.every((r) => r.tries === 0 && r.retry_at === null && r.failure === null)).toBe(
+        true,
+      );
+      const span = z
+        .object({ attributes: z.string() })
+        .parse(db1(f.db, "SELECT attributes FROM spans WHERE name = 'notes.extract_note'"));
+      expect(z.record(z.string(), z.unknown()).parse(JSON.parse(span.attributes))).toMatchObject({
+        'note.outcome': outcome,
+      });
+    },
+  );
+
+  it('a 429 holds every pass, not just its note: nothing goes out before retry-after', async () => {
+    const f = setup([apiError(429, 'rate_limit_error', { 'retry-after': '600' })]);
+    f.add('a.md', 'a note\n');
+    f.add('b.md', 'b note\n');
+    await f.pass();
+    f.state.now += 1_000;
+    await f.pass();
+    expect(f.seen).toHaveLength(1);
+  });
+
+  it('a key replaced mid-pass: the next note goes out with the new key’s client', async () => {
+    const ok = reply({ concepts: [concept('A', [claim('a', ['p1'])])] });
+    const second = fakeTransport([ok]);
+    let swap = () => undefined as unknown;
+    const f = setup([
+      (init) => {
+        swap();
+        return ok(init);
+      },
+    ]);
+    swap = () => {
+      f.state.client = f.makeClient(second.fetch);
+    };
+    f.add('a.md', 'a note\n');
+    f.add('b.md', 'b note\n');
+    await f.pass();
+    expect(f.seen.map((x) => sentTexts(x.body))).toEqual([['a note']]);
+    expect(second.seen.map((x) => sentTexts(x.body))).toEqual([['b note']]);
+    expect(queue(f.db)).toEqual([]);
+  });
+
+  it('the key removed mid-pass: no later note is sent', async () => {
+    const ok = reply({ concepts: [concept('A', [claim('a', ['p1'])])] });
+    let remove = () => undefined as unknown;
+    const f = setup([
+      (init) => {
+        remove();
+        return ok(init);
+      },
+      ok,
+    ]);
+    remove = () => {
+      f.state.hasKey = false;
+    };
+    f.add('a.md', 'a note\n');
+    const b = f.add('b.md', 'b note\n');
+    await f.pass();
+    expect(f.seen).toHaveLength(1);
+    expect(queue(f.db)).toEqual([
+      { source_id: b.sourceId, sha256: sha('b note\n'), tries: 0, retry_at: null, failure: null },
+    ]);
+  });
+
+  it('the notes folder changed mid-pass: the old folder’s other notes are not sent', async () => {
+    const ok = reply({ concepts: [concept('A', [claim('a', ['p1'])])] });
+    const other = tempDir('apoco-other-');
+    let change = () => undefined as unknown;
+    const f = setup([
+      (init) => {
+        change();
+        return ok(init);
+      },
+      ok,
+    ]);
+    change = () => {
+      f.state.folder = other;
+    };
+    f.add('a.md', 'a note\n');
+    const b = f.add('b.md', 'b note\n');
+    await f.pass();
+    expect(f.seen).toHaveLength(1);
+    expect(queue(f.db)).toEqual([
+      { source_id: b.sourceId, sha256: sha('b note\n'), tries: 0, retry_at: null, failure: null },
+    ]);
+  });
+
   it('a 401 stops the pass and counts no try: the key is the problem, not the note', async () => {
     const f = setup([apiError(401, 'authentication_error')]);
     const a = f.add('a.md', 'a note\n');
@@ -691,6 +824,12 @@ describe('ExtractionRunner', () => {
     const lru = first.find((c) => c.concept === 'LRU eviction');
     if (lru === undefined) throw new Error('expected the LRU claim');
     addEvidence(f.db, lru.id, lru.agent_run_id);
+    for (const c of first)
+      f.db
+        .prepare(
+          "INSERT INTO review_queue (claim_id, due_at, interval_days, last_result) VALUES (?, ?, 1, 'solid')",
+        )
+        .run(c.id, T0);
 
     f.rewrite(sourceId, abs, '# Caching\n\nLRU evicts the least recently used entry.\n');
     await f.pass();
@@ -709,6 +848,64 @@ describe('ExtractionRunner', () => {
     expect(count(f.db, 'passages')).toBe(2);
     expect(f.db.prepare('SELECT name FROM concepts').all()).toEqual([{ name: 'LRU eviction' }]);
     expect(count(f.db, 'evidence')).toBe(1);
+    // Neither the deleted claim nor the dismissed one is due for review any more.
+    expect(count(f.db, 'review_queue')).toBe(0);
+  });
+
+  it('re-extraction dismisses, not deletes, a claim the verifier has a finding on', async () => {
+    const f = setup([
+      reply({ concepts: [concept('LRU', [claim('LRU drops the oldest entry', ['p1'])])] }),
+      reply({ concepts: [concept('LRU', [claim('LRU evicts least recently used', ['p1'])])] }),
+    ]);
+    const { sourceId, abs } = f.add('a.md', 'LRU drops the oldest.\n');
+    await f.pass();
+    const [old] = claims(f.db);
+    if (old === undefined) throw new Error('expected a claim');
+    f.db
+      .prepare(
+        `INSERT INTO findings (id, kind, claim_id, passage_id, detail, status, resolved_at)
+         VALUES (?, 'dispute', ?, NULL, 'contradicts the note', 'open', NULL)`,
+      )
+      .run(id(9100), old.id);
+    f.rewrite(sourceId, abs, 'LRU evicts the least recently used.\n');
+    await f.pass();
+    expect(claims(f.db).map((c) => [c.text, c.status])).toEqual([
+      ['LRU drops the oldest entry', 'dismissed'],
+      ['LRU evicts least recently used', 'active'],
+    ]);
+    expect(citations(f.db)[0]).toMatchObject({ text: 'LRU drops the oldest entry', superseded: 1 });
+  });
+
+  it('writes a note all or nothing: a failure part-way leaves the earlier extraction as it was', async () => {
+    const f = setup([
+      reply({ concepts: [concept('LRU', [claim('LRU drops the oldest entry', ['p1'])])] }),
+      reply({ concepts: [concept('New concept', [claim('a new claim', ['p1'])])] }),
+    ]);
+    const { sourceId, abs } = f.add('a.md', 'LRU drops the oldest.\n');
+    await f.pass();
+    const snapshot = () =>
+      JSON.stringify(
+        ['claims', 'claim_passages', 'passages', 'concepts'].map((t) =>
+          f.db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all(),
+        ),
+      );
+    const before = snapshot();
+    f.rewrite(sourceId, abs, 'LRU evicts the least recently used.\n');
+    // Ids: the passage's (before the call), the new concept's, then the claim's, which fails:
+    // by then the old claim was deleted, the passages replaced and the concept inserted.
+    f.state.failIdIn = 3;
+    await f.pass();
+    expect(f.seen).toHaveLength(2);
+    expect(snapshot()).toBe(before);
+    expect(queue(f.db)).toEqual([
+      {
+        source_id: sourceId,
+        sha256: sha('LRU evicts the least recently used.\n'),
+        tries: 1,
+        retry_at: T0 + RETRY_MS,
+        failure: null,
+      },
+    ]);
   });
 
   it('a concept another note also has keeps its claims from that note', async () => {

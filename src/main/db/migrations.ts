@@ -521,7 +521,7 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE extraction_queue ADD COLUMN tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0);
       ALTER TABLE extraction_queue ADD COLUMN retry_at INTEGER;
       ALTER TABLE extraction_queue ADD COLUMN failure TEXT CHECK (failure IN
-        ('too-large', 'cut-off', 'refused', 'unusable-reply', 'rejected', 'not-saved'));
+        ('too-large', 'cut-off', 'refused', 'unusable-reply', 'not-saved'));
     `,
   },
 ];

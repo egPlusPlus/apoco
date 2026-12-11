@@ -137,12 +137,13 @@ function retireClaims(
   const concepts = new Set<string>();
   for (const row of rows) {
     concepts.add(row.concept_id);
+    // Neither kind is reviewed any more; a dismissed claim keeps its evidence and citations.
+    unreview.run(row.id);
     if (row.kept === 1) {
       dismiss.run(row.id);
       dismissed++;
     } else {
       uncite.run(row.id);
-      unreview.run(row.id);
       remove.run(row.id);
       deleted++;
     }
