@@ -245,5 +245,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-020",
+    "title": "A pasted run of control characters makes the router input several times larger than its stated worst case",
+    "expected": "Router input stays near the documented ~6,000-token worst case",
+    "saw": "Unproven: TurnTextSchema accepts control characters, which JSON-escape to 6 characters each, so a 4,000-character paste sends ~36,000 characters",
+    "repro": "Send a message of 4,000 U+0001 characters with the fake transport and measure the router request; count its tokens with the token-counting endpoint to prove the cost",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]

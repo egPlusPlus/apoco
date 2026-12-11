@@ -131,10 +131,10 @@
     "behavior": "The router classifies each message as answer, probe or continue-case with a structured output, and the session follows that route",
     "depends_on": ["chat-02"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
-    "verify": null,
-    "pr": null
+    "status": "merged",
+    "branch": "feat/chat-03",
+    "verify": "npx vitest run tests/unit/router.test.ts tests/unit/turns.test.ts tests/unit/selectTransport.test.ts tests/unit/promptVersions.test.ts && npm run build && scripts/e2e-linux tests/e2e/keyRejected.spec.ts tests/e2e/chat.spec.ts",
+    "pr": "https://github.com/egPlusPlus/apoco/pull/26"
   },
   {
     "id": "chat-04",
@@ -214,10 +214,10 @@
     "behavior": "Queued notes are extracted one at a time while a key exists, written in one transaction with the queue-row delete, and the Notes screen shows extracted and queued counts",
     "depends_on": ["notes-02b"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/notes-02c",
     "verify": null,
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/27",
     "notes": "Approved defaults: re-extraction deletes claims without evidence and dismisses ones with evidence, keeping the passages they cite; PDFs stay queued; at most 2 tries per hash with backoff."
   },
   {
