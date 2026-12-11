@@ -356,5 +356,29 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-027",
+    "title": "holdToTalk e2e 'a transcript that lands while the tutor is still replying waits in the composer' fails about 6% of runs",
+    "expected": "The transcript appears in #reply while the scripted reply is still streaming",
+    "saw": "15 s timeout with #reply empty; userMessages(dataDir) empty in all 24 failures; the scripted reply had finished; no voice.*/listen.* spans besides voice.model.add (listen may never start or never get a transcript before the reply ends)",
+    "repro": "scripts/e2e-linux tests/e2e/holdToTalk.spec.ts -g \"still replying waits in the composer\" --repeat-each=100 --workers=3",
+    "severity": "high",
+    "found_by": "grind",
+    "status": "open",
+    "flake": {
+      "hits": [
+        {
+          "t": "2026-12-11T09:00:00Z",
+          "test": "tests/e2e/holdToTalk.spec.ts still replying waits in the composer",
+          "by": "ipc-03 builder and reviewer"
+        }
+      ],
+      "runs": 555,
+      "fails": 30
+    },
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
