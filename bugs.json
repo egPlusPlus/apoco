@@ -258,5 +258,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-021",
+    "title": "A note-specific 400 on the only queued note is treated as an account problem and resent indefinitely",
+    "expected": "A note the API always rejects is eventually given up",
+    "saw": "Unproven: with no other note to probe (only one queued, last due, or after relaunch), a 400 pauses the account without a try; about 48 calls a day, no tokens",
+    "repro": "Queue one note whose request always gets a 400 with the fake transport and run hourly passes for 48 h",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
