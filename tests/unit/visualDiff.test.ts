@@ -293,6 +293,10 @@ describe('unusedSelectors', () => {
     ).toEqual(['.x', '.z']);
   });
 
+  it('reports an unmatched selector with a pseudo-class', () => {
+    expect(unusedSelectors({ all: ['.x:hover'], matched: new Set() })).toEqual(['.x:hover']);
+  });
+
   it('is empty when every selector matched', () => {
     expect(unusedSelectors({ all: ['.a', '.b', '.a'], matched: new Set(['.a', '.b']) })).toEqual(
       [],

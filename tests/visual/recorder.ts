@@ -177,6 +177,14 @@ const PROBE = String.raw`(() => {
       return out;
     },
     settle() {
+      // Every running transition and animation jumps to its end (an endless one is cancelled),
+      // as the screenshot's animations: 'disabled' does, so styles are read at rest, never
+      // part-way through a hover or focus transition.
+      for (const animation of document.getAnimations()) {
+        const timing = animation.effect ? animation.effect.getComputedTiming() : undefined;
+        if (timing && timing.iterations === Infinity) animation.cancel();
+        else animation.finish();
+      }
       return document.fonts.ready.then(
         () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))),
       );
