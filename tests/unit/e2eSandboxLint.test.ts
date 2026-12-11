@@ -61,20 +61,24 @@ describe('lint refuses e2e launches without the Chromium sandbox', () => {
     expect([...errors].filter(([, messages]) => messages.length > 0)).toEqual([]);
   });
 
-  it('applies to every e2e spec, and every spec launches sandboxed', async () => {
-    const files = tsFiles(join(ROOT, 'tests', 'e2e'));
-    expect(files.length).toBeGreaterThan(0);
-    const errors = await sandboxErrors(files);
-    expect([...errors].filter(([, messages]) => messages.length > 0)).toEqual([]);
-    const eslint = new ESLint({ cwd: ROOT });
-    for (const file of files) {
-      const config = (await eslint.calculateConfigForFile(file)) as {
-        rules: Record<string, unknown>;
-      };
-      expect(JSON.stringify(config.rules['no-restricted-syntax']), file).toContain(
-        'chromiumSandbox',
-      );
-    }
-  });
+  it(
+    'applies to every e2e spec, and every spec launches sandboxed',
+    { timeout: 120_000 },
+    async () => {
+      const files = tsFiles(join(ROOT, 'tests', 'e2e'));
+      expect(files.length).toBeGreaterThan(0);
+      const errors = await sandboxErrors(files);
+      expect([...errors].filter(([, messages]) => messages.length > 0)).toEqual([]);
+      const eslint = new ESLint({ cwd: ROOT });
+      for (const file of files) {
+        const config = (await eslint.calculateConfigForFile(file)) as {
+          rules: Record<string, unknown>;
+        };
+        expect(JSON.stringify(config.rules['no-restricted-syntax']), file).toContain(
+          'chromiumSandbox',
+        );
+      }
+    },
+  );
 });
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */

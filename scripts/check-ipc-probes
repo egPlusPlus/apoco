@@ -5,9 +5,24 @@
 #     src/shared/probe<Name>Ipc.ts, src/main/probe<Name>/..., tests/unit/probe<Name>.test.ts;
 #   - each passes the typecheck, its own test and scripts/check-ipc-registry --all;
 #   - git merge-tree merges the two branches with no conflict.
+# With --methods (ipc-05), each probe also pins the window.apoco method it adds, in its own
+# tests/unit/probe<Name>Preload.pin.ts (preloadSurface runs every pin), and every unit test must
+# pass on each probe branch and on the two merged: adding a method edits no shared test.
 # Touches nothing in this checkout: the worktrees and branches are removed on exit.
-#   scripts/check-ipc-probes
-set -euo pipefail
+#   scripts/check-ipc-probes [--methods]
+set -Eeuo pipefail
+# Any command that stops the script says so, inside functions too (-E); each check's own
+# failure prints its log below.
+trap 'status=$?; echo "check-ipc-probes: failed (exit $status) at line $LINENO: $BASH_COMMAND" >&2' ERR
+METHODS=
+case "${1:-}" in
+  '') ;;
+  --methods) METHODS=1 ;;
+  *)
+    echo "usage: scripts/check-ipc-probes [--methods]" >&2
+    exit 2
+    ;;
+esac
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 [ -d node_modules ] || scripts/setup-worktree
@@ -15,7 +30,7 @@ ROOT=$(pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/apoco-ipc-probes.XXXXXX")
 TAG="ipc-probe-$$"
 cleanup() {
-  for name in alpha beta; do
+  for name in alpha beta merged; do
     git worktree remove --force "$WORK/$name" 2>/dev/null || true
     git branch -D "$TAG-$name" >/dev/null 2>&1 || true
   done
@@ -123,6 +138,33 @@ describe('probe $p', () => {
 EOF
 }
 
+# Writes probe $1's pin of the window.apoco method it adds ($2 / $3 as for write_probe).
+write_pin() {
+  local dir=$1 p=$2 P=$3
+  cat >"$dir/tests/unit/probe${P}Preload.pin.ts" <<EOF
+import { ipcPreload } from '../../src/main/probe$P/probe${P}Preload.js';
+import type { PreloadPin } from './helpers/preloadPin.js';
+
+/** Probe $p's part of window.apoco (scripts/check-ipc-probes --methods). */
+export const pin: PreloadPin = {
+  feature: 'probe-$p',
+  preload: ipcPreload,
+  asks: [
+    {
+      name: 'probe${P}Ping',
+      args: [' $p '],
+      via: 'invoke',
+      channel: 'probe-$p:ping',
+      sends: [' $p '],
+    },
+  ],
+  subscriptions: [],
+  channels: { invoke: ['probe-$p:ping'], sendSync: [], on: [] },
+  counts: [1, 0, 0],
+};
+EOF
+}
+
 # Typechecks without incremental caches: the probes share this checkout's node_modules.
 typecheck() {
   node scripts/ipc-registry.mjs &&
@@ -154,6 +196,14 @@ check_probe() {
   typecheck || return 1
   npx vitest run "tests/unit/probe$Name.test.ts" || return 1
   scripts/check-ipc-registry --all || return 1
+  if [ -n "$METHODS" ]; then npx vitest run || return 1; fi
+}
+
+# The two probes merged: the typecheck, scripts/check-ipc-registry --all and every unit test.
+check_merged() {
+  typecheck || return 1
+  scripts/check-ipc-registry --all || return 1
+  npx vitest run || return 1
 }
 
 failed=0
@@ -163,12 +213,13 @@ for name in alpha beta; do
   git worktree add --quiet -b "$TAG-$name" "$dir" HEAD
   ln -s "$ROOT/node_modules" "$dir/node_modules"
   write_probe "$dir" "$name" "$Name"
+  [ -z "$METHODS" ] || write_pin "$dir" "$name" "$Name"
   (cd "$dir" && check_probe "$name" "$Name") >"$WORK/$name.log" 2>&1 || {
     echo "check-ipc-probes: probe $name failed:" >&2
     tail -40 "$WORK/$name.log" >&2
     failed=1
   }
-  [ "$failed" -eq 0 ] && echo "check-ipc-probes: probe $name: own files only, typecheck, its test and check-ipc-registry --all pass"
+  [ "$failed" -eq 0 ] && echo "check-ipc-probes: probe $name: own files only, typecheck, its test and check-ipc-registry --all pass${METHODS:+, and with its window.apoco method pinned, every unit test}"
 done
 [ "$failed" -eq 0 ] || exit 1
 
@@ -178,3 +229,20 @@ if ! git merge-tree --write-tree --name-only "$TAG-alpha" "$TAG-beta" >"$WORK/me
   exit 1
 fi
 echo "check-ipc-probes: ok: git merge-tree merges probe alpha and probe beta with no conflict"
+[ -n "$METHODS" ] || exit 0
+
+# The merged tree, as a commit in its own worktree, gets the probes' checks plus every unit test.
+TREE=$(head -1 "$WORK/merge.txt")
+MERGED=$(git -c user.name=probe -c user.email=probe@localhost commit-tree "$TREE" \
+  -p "$TAG-alpha" -p "$TAG-beta" -m "probes alpha and beta merged")
+git worktree add --quiet --detach "$WORK/merged" "$MERGED"
+ln -s "$ROOT/node_modules" "$WORK/merged/node_modules"
+(cd "$WORK/merged" && check_merged) >"$WORK/merged.log" 2>&1 || {
+  echo "check-ipc-probes: the merged probes fail:" >&2
+  tail -40 "$WORK/merged.log" >&2
+  exit 1
+}
+# The suite's counts, for the record: colour codes stripped (CI forces colour), never a failure.
+sed $'s/\x1b\\[[0-9;]*m//g' "$WORK/merged.log" | grep -E '^ +(Test Files|Tests) ' |
+  sed 's/^ */check-ipc-probes: merged: /' || true
+echo "check-ipc-probes: ok: merged, typecheck, check-ipc-registry --all and every unit test pass, both probes' methods pinned"
