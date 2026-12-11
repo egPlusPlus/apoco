@@ -400,40 +400,36 @@ describe('the feature factories', () => {
   });
 
   it('quitting waits for the turn, then the extraction, each in its own window', async () => {
-    // Scaled from 2 s: the turn stores 0.75 windows in, the extraction 1.25 windows in. Waited in
-    // that order, both land; waited the other way, the extraction's window ends first and its
-    // row is not in when quitting finishes.
+    // Scaled from 2 s: once stopped, the turn stores 0.75 windows later, the extraction 1.25.
+    // Waited in that order, both land; waited the other way, the extraction's window ends first
+    // and its row is not in when quitting finishes.
     const settleMs = 600;
-    const app = context(
-      [abortsAfter(hanging(['Half ', 'a thought']), 450)],
-      [abortsAfter(hanging([]), 750), routed('answer')],
-    );
+    const app = context([slowToStop(450)], [slowToStop(750), routed('answer')]);
     const opened = openIpcFeatures(app.context);
     await chooseNotes(opened);
     await until(() => app.transport.seenStructured.length === 1);
     const session = createAskSession(app.db, QuestionTextSchema.parse('Why does it go stale?'));
     expect(await opened.deps.turns.respond(session.id)).toMatchObject({ ok: true });
-    await until(() => app.events.filter((e) => e.channel === 'turn:delta').length === 2);
+    await until(() => app.transport.seen.length === 1);
 
     await closeFeatures(opened.opened, settleMs);
     expect(
       app.db.prepare(`SELECT text, interrupted FROM messages WHERE role = 'tutor'`).all(),
-    ).toEqual([{ text: 'Half a thought', interrupted: 1 }]);
+    ).toEqual([{ text: '', interrupted: 1 }]);
     expect(extractorRuns(app)).toEqual([{ failed: true }]);
   });
 });
 
-/** A response whose request, once aborted, takes `ms` more to fail (a slow stop). */
-function abortsAfter(respond: Respond, ms: number): Respond {
-  return (init) => {
-    const slow = new AbortController();
-    init?.signal?.addEventListener('abort', () => {
-      setTimeout(() => {
-        slow.abort();
-      }, ms);
+/** A request that never answers and, once aborted, takes `ms` more to fail (a slow stop). */
+function slowToStop(ms: number): Respond {
+  return (init) =>
+    new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        setTimeout(() => {
+          reject(new DOMException('aborted', 'AbortError'));
+        }, ms);
+      });
     });
-    return respond({ ...init, signal: slow.signal });
-  };
 }
 
 /* eslint-enable security/detect-non-literal-fs-filename -- end of file */
