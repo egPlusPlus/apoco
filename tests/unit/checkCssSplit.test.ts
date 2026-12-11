@@ -82,6 +82,8 @@ describe('isPrimitive', () => {
     ['.primary-ish', false],
     ['.nav-item:not(.muted)', false],
     ['h2', false],
+    ['main:has(> .session)', false],
+    ["h1[data-x='a.b']", true],
     ['body', false],
   ])('%s -> %s', (selector, expected) => {
     expect(isPrimitive(selector)).toBe(expected);
@@ -180,6 +182,17 @@ describe('checkSplit all', () => {
     expect(checkSplit('all', input())).toEqual([
       'renderer/app/globals.css:24: .key-gate h1 is a component rule; globals.css holds only tokens, the element reset and reduced motion',
       'renderer/app/globals.css:27: .voice-row .muted.small is a component rule; globals.css holds only tokens, the element reset and reduced motion',
+    ]);
+  });
+
+  it('takes an element selector that names a class for a component rule, not the reset', () => {
+    expect(
+      checkSplit(
+        'all',
+        input({ globals: `${TOKENS}html:has(.session) {\n  scrollbar-gutter: stable;\n}\n` }),
+      ),
+    ).toEqual([
+      'renderer/app/globals.css:24: html:has(.session) is a component rule; globals.css holds only tokens, the element reset and reduced motion',
     ]);
   });
 

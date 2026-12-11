@@ -10,8 +10,9 @@
 //   a prefers-color-scheme @media), the element reset (rules whose selectors name only elements)
 //   and the prefers-reduced-motion @media.
 // A selector is rooted at a primitive when its first compound selector (before any combinator)
-// has a shared class or is the main or h1 element: `.dot.off` and `.card h2` are primitives,
-// `.voice-row .muted.small` and `.key-gate h1` belong to their component.
+// has a shared class, or is the main or h1 element and the selector names no class: `.dot.off`
+// and `.card h2` are primitives; `.voice-row .muted.small`, `.key-gate h1` and
+// `main:has(> .session)` belong to their component.
 
 export const SHARED_CLASSES = Object.freeze([
   'primary',
@@ -226,8 +227,17 @@ export function isPrimitive(selector) {
   const first = firstCompound(selector);
   return (
     classesOf(first).some((c) => SHARED_CLASSES.includes(c)) ||
-    SHARED_ELEMENTS.includes(elementOf(first))
+    (SHARED_ELEMENTS.includes(elementOf(first)) && !namesAClass(selector))
   );
+}
+
+/**
+ * Names a class anywhere, inside :has() and :not() too: `main:has(> .session)` styles the
+ * session screen, not every main.
+ * @param {string} selector normalized
+ */
+function namesAClass(selector) {
+  return /\.-?[_a-zA-Z]/.test(selector.replace(/\[[^\]]*\]/g, '[]'));
 }
 
 /**
@@ -235,6 +245,7 @@ export function isPrimitive(selector) {
  * @param {string} selector normalized
  */
 function isElementOnly(selector) {
+  if (namesAClass(selector)) return false;
   return splitTop(selector, ' ')
     .filter((part) => !['>', '+', '~'].includes(part))
     .every((part) => {
