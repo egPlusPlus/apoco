@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Static checks, then tests. CI runs the full mode, so local and CI can't disagree.
-#   scripts/check            format, lint and types in parallel, each with its cache; if all pass,
-#                            every unit test. The last check before a PR.
+#   scripts/check            format, lint and types in parallel (prettier and tsc cached, eslint
+#                            cold); if all pass, every unit test. The last check before a PR.
 #   scripts/check --changed  format and lint on the files changed since origin/main (committed,
 #                            staged, unstaged and untracked), types on the whole project (tsc can't
 #                            check part of a program; incremental keeps it fast), then only the
@@ -9,9 +9,11 @@
 # Playwright never runs here: e2e runs only in the Linux container, through scripts/e2e-linux.
 #
 # Caches live in node_modules/.cache/apoco-check, so they go with node_modules and CI starts cold.
-# eslint's cache is keyed on each file and its config, not on the types it imports: a type-aware
-# rule can miss an error a change in another file causes until that file changes. CI's cold run
-# catches it; delete the cache directory to do the same here.
+# eslint's cache is keyed on each file and its config, not on the types it imports, so a type-aware
+# rule can pass a file whose imports' types changed (narrowing a return type in src/shared/links.ts
+# left src/main/externalLinks.ts's no-unnecessary-condition errors hidden; PR #29 has the run).
+# Full mode therefore lints without the cache. --changed keeps it: it lints only changed files
+# anyway, so it can miss an error a change causes in an unchanged file; full mode and CI can't.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,10 +33,26 @@ BIN=node_modules/.bin
 CACHE=node_modules/.cache/apoco-check
 mkdir -p "$CACHE"
 LOGS=$(mktemp -d)
-trap 'rm -rf "$LOGS"' EXIT
+STEPS=()
+PIDS=()
+# Each step runs in its own process group (set -m below), so an interrupt can end the whole step
+# (npm, sh, tsc; eslint; prettier) before its log directory goes, leaving nothing orphaned.
+stop_steps() {
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
+    kill -TERM -- "-$pid" 2>/dev/null || true
+  done
+  PIDS=()
+}
+cleanup() {
+  stop_steps
+  rm -rf "$LOGS"
+}
+trap cleanup EXIT
+trap 'echo "check: interrupted" >&2; cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 PRETTIER=("$BIN/prettier" --check --cache --cache-strategy content --cache-location "$CACHE/prettier")
-ESLINT=("$BIN/eslint" --max-warnings 0 --cache --cache-strategy content --cache-location "$CACHE/eslint")
+ESLINT=("$BIN/eslint" --max-warnings 0)
 VITEST=("$BIN/vitest" run)
 
 # Which files to format-check and lint ("." means all).
@@ -52,6 +70,7 @@ if [ "$MODE" = changed ]; then
   echo "check --changed: ${#CHANGED[@]} file(s) changed since origin/main (${BASE:0:7})"
 
   FORMAT_ARGS=(--ignore-unknown)
+  ESLINT+=(--cache --cache-strategy content --cache-location "$CACHE/eslint")
   LINT_ARGS=(--no-warn-ignored)
   FORMAT_ALL= LINT_ALL=
   for f in ${CHANGED[@]+"${CHANGED[@]}"}; do
@@ -77,8 +96,6 @@ fi
 
 # Each static step runs in the background with its output buffered to its own log, so outputs
 # never interleave; a step's log is printed only if it fails.
-STEPS=()
-PIDS=()
 start_step() {
   local name=$1
   shift
@@ -95,9 +112,11 @@ start_step() {
 skip_step() { printf '  %-7s skipped (%s)\n' "$1" "$2"; }
 
 echo "== static checks (format, lint, types in parallel)"
+set -m
 if [ "${#FORMAT_ARGS[@]}" -gt 0 ]; then start_step format "${PRETTIER[@]}" "${FORMAT_ARGS[@]}"; fi
 if [ "${#LINT_ARGS[@]}" -gt 0 ]; then start_step lint "${ESLINT[@]}" "${LINT_ARGS[@]}"; fi
 start_step types npm run -s typecheck
+set +m
 
 FAILED=()
 for i in "${!STEPS[@]}"; do
@@ -109,6 +128,7 @@ for i in "${!STEPS[@]}"; do
   }
   printf '  %-7s %s (%ss)\n' "$name" "$result" "$(cat "$LOGS/$name.time" 2>/dev/null || echo '?')"
 done
+PIDS=()
 [ "${#FORMAT_ARGS[@]}" -gt 0 ] || skip_step format "no changed files"
 [ "${#LINT_ARGS[@]}" -gt 0 ] || skip_step lint "no changed source files"
 
