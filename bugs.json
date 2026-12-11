@@ -286,5 +286,18 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-023",
+    "title": "Enter pressed just as a rejected message is restored sends the old box text and clears the draft",
+    "expected": "A send right after a 401 restore includes the restored message",
+    "saw": "Unproven (review of PR #30): onKeyDown sends e.currentTarget.value, the box text from before the restore, and main clears its stored draft on send",
+    "repro": "Use bug-013's forced-gap e2e technique but dispatch an Enter keydown in the listener, then check sessions.draft and the stored messages",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
