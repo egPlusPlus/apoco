@@ -1,6 +1,6 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- every path is under the capture folder the run names */
 import type { CDPSession, Page } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { z } from 'zod';
@@ -316,14 +316,17 @@ export class Recorder {
     await this.page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   }
 
-  /** Writes this part's index: call once, after the last state. */
+  /** Writes this part's index: call once, after the last state. Never replaces an index. */
   finish(): void {
     const index: CaptureIndex = {
       moments: this.moments,
       selectors: [...new Set(this.selectors)],
       matched: [...this.matched],
     };
-    writeFileSync(join(this.dir, `index.${this.part}.json`), JSON.stringify(index));
+    const file = join(this.dir, `index.${this.part}.json`);
+    if (existsSync(file))
+      throw new VisualCaptureError(`The part ${this.part} was already captured into ${this.dir}.`);
+    writeFileSync(file, JSON.stringify(index));
   }
 
   /** Captures each Tab stop; resolves to the controls reached, in order. */

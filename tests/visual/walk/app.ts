@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { FAKE_KEY } from '../../e2e/fakeKey';
 import { fakeOnnx, fakePiperConfig, fakeWhisper } from '../../support/voiceFakes';
+import { VisualCaptureError } from '../diff';
 import { Recorder } from '../recorder';
 
 // What the walk's parts share. Written from the css-01 entry: the *.spec.ts files beside this
@@ -25,6 +26,8 @@ import { Recorder } from '../recorder';
 const Env = z.object({
   APOCO_VISUAL_APP: z.string().startsWith('/'),
   APOCO_VISUAL_CAPTURE: z.string().startsWith('/'),
+  /** The walk file being run (ops/e2e/run.sh): its capture is filed under this name. */
+  APOCO_VISUAL_PART: z.string().min(1),
 });
 
 /** Undoes Playwright's --password-store=basic so a key can be saved (see tests/e2e/fakeKey.ts). */
@@ -85,6 +88,11 @@ export async function startPart(args: {
   claude: ClaudeMode;
 }): Promise<Part> {
   const env = Env.parse(process.env);
+  // A part filed under another part's name would overwrite that part's capture.
+  if (args.name !== env.APOCO_VISUAL_PART)
+    throw new VisualCaptureError(
+      `The walk file ${env.APOCO_VISUAL_PART} names its part ${args.name}; they must match.`,
+    );
   const { app, win } = await launch({ ...args, appDir: env.APOCO_VISUAL_APP });
   const r = new Recorder(env.APOCO_VISUAL_CAPTURE, args.name);
   r.usePage(win);

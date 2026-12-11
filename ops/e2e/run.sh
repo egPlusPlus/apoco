@@ -79,6 +79,11 @@ case "${1:-}" in
         parts=("${part%.spec.ts}" ${parts[@]+"${parts[@]}"})
       done
     fi
+    # A part named twice would run twice into the same files, one run's result replacing the other's.
+    if [ "$(printf '%s\n' "${parts[@]}" | sort | uniq -d | wc -l)" -gt 0 ]; then
+      echo "visual: a part is named twice (${parts[*]})" >&2
+      exit 2
+    fi
     jobs_max=${APOCO_VISUAL_PART_JOBS:-1}
     STATUS=/tmp/visual-status
     mkdir -p "$STATUS"

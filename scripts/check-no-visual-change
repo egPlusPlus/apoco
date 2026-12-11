@@ -60,6 +60,12 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --part)
+      for part in ${PARTS[@]+"${PARTS[@]}"}; do
+        if [ "$part" = "${2:?--part needs a name}" ]; then
+          echo "check-no-visual-change: --part $2 is given twice" >&2
+          exit 2
+        fi
+      done
       PARTS+=("${2:?--part needs a name}")
       shift 2
       ;;
