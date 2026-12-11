@@ -11,6 +11,7 @@ import type {
   channels,
   keyEvents,
 } from '../shared/ipc.js';
+import { ipcPreloads } from '../generated/ipcPreloads.js';
 import type {
   OpenQuestion,
   SessionBridge,
@@ -26,8 +27,6 @@ import type {
   turnChannels,
   turnEvents,
 } from '../shared/sessionIpc.js';
-import type { NotesBridge, NotesPickResult, NotesView, notesChannels } from '../shared/notesIpc.js';
-import type { UsageMonth, usageChannels } from '../shared/usageIpc.js';
 import type {
   AttachmentAddResult,
   AttachmentBridge,
@@ -49,7 +48,9 @@ import type {
   voicePrefsChannels,
 } from '../shared/listenIpc.js';
 
-// Sandboxed preloads can only require 'electron', so channel names are type-checked, not imported.
+// Bundled into one file (scripts/build-preload.mjs), since a sandboxed preload can only require
+// 'electron'. What it bundles imports only types from src/shared, so channel names are
+// type-checked, not imported, and no package (zod, say) ends up in the preload.
 const HEALTH: (typeof channels)['health'] = 'app:health';
 const KEY_STATUS: (typeof channels)['keyStatus'] = 'key:status';
 const KEY_SET: (typeof channels)['keySet'] = 'key:set';
@@ -64,16 +65,6 @@ const SESSION_DRAFT: (typeof sessionChannels)['draft'] = 'session:draft';
 const SESSION_DRAFT_NOW: (typeof sessionChannels)['draftNow'] = 'session:draft-now';
 const QUERY_SESSION: (typeof sessionChannels)['get'] = 'query:session';
 const QUERY_QUESTIONS: (typeof sessionChannels)['questions'] = 'query:questions';
-const QUERY_USAGE: (typeof usageChannels)['month'] = 'query:usage';
-
-const NOTES_PICK: (typeof notesChannels)['pick'] = 'notes:folder:pick';
-const QUERY_NOTES: (typeof notesChannels)['get'] = 'query:notes';
-
-// Nothing but the channel crosses: main opens the folder dialog and reads the folder itself.
-const notes: NotesBridge = {
-  notes: () => ipcRenderer.invoke(QUERY_NOTES) as Promise<NotesView>,
-  pickNotesFolder: () => ipcRenderer.invoke(NOTES_PICK) as Promise<NotesPickResult>,
-};
 
 const sessions: SessionBridge = {
   createSession: (request) => ipcRenderer.invoke(SESSION_CREATE, request) as Promise<SessionView>,
@@ -169,13 +160,13 @@ const bridge: ApocoBridge = {
     ipcRenderer.on(KEY_CHANGED, handler);
     return () => ipcRenderer.removeListener(KEY_CHANGED, handler);
   },
-  usageThisMonth: () => ipcRenderer.invoke(QUERY_USAGE) as Promise<UsageMonth>,
   ...sessions,
-  ...notes,
   ...turns,
   ...attachments,
   ...agents,
   ...listen,
+  // Each feature module's part (exported as ipcPreload, found by scripts/ipc-registry.mjs).
+  ...ipcPreloads(ipcRenderer),
 };
 
 contextBridge.exposeInMainWorld('apoco', bridge);

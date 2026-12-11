@@ -16,16 +16,18 @@ import {
 } from '../shared/ipc.js';
 import { registerAttachmentIpc, type AttachmentIpcDeps } from './attachments/attachmentIpc.js';
 import { registerAgentsIpc, type AgentsIpcDeps } from './claude/agentsIpc.js';
+import { ipcFeatures } from '../generated/ipcFeatures.js';
 import { guarded, type IpcLike, type IpcListener, type IpcSyncListener } from './ipcGuard.js';
 import type { Registered } from './ipcSurface.js';
-import { registerNotesIpc, type NotesIpcDeps } from './notes/notesIpc.js';
 import { registerSessionIpc, type SessionIpcDeps } from './sessions/sessionIpc.js';
 import { registerTurnIpc, type TurnIpcDeps } from './sessions/turnIpc.js';
-import { registerUsageIpc, type UsageIpcDeps } from './usage/usageIpc.js';
 import { registerListenIpc, type ListenIpcDeps } from './voice/listenIpc.js';
 import { registerVoiceIpc, type VoiceIpcDeps } from './voice/voiceIpc.js';
 
-/** What the handlers call. KeyStore fits keys. */
+/**
+ * What the handlers call. KeyStore fits keys. A feature module adds its own deps by augmenting
+ * this interface (`declare module '../ipcHandlers.js'`).
+ */
 export interface IpcDeps {
   health(): Promise<HealthReport>;
   readonly keys: {
@@ -37,20 +39,26 @@ export interface IpcDeps {
   readonly sessions: SessionIpcDeps;
   readonly voice: VoiceIpcDeps;
   readonly listen: ListenIpcDeps;
-  readonly notes: NotesIpcDeps;
   readonly turns: TurnIpcDeps['turns'];
-  readonly usage: UsageIpcDeps;
   readonly attachments: AttachmentIpcDeps;
   readonly agents: AgentsIpcDeps;
+}
+
+/**
+ * A feature module's main half (exported as ipcFeature, found by scripts/ipc-registry.mjs):
+ * registers exactly its contract's channels, each through ipcGuard's guarded().
+ */
+export interface IpcFeature {
+  register(ipc: IpcLike, deps: IpcDeps): void;
 }
 
 /** No arguments, or one undefined (what invoke(channel, undefined) sends). */
 const NO_ARGS = z.tuple([NoPayloadSchema.optional()]);
 
 /**
- * Registers every channel in the contract (src/shared/ipc.ts), each behind the guard in
- * ipcGuard.ts, and returns the exact functions it registered, for main's runtime check that
- * nothing replaced or joined them.
+ * Registers every channel in the contract (src/shared/ipc.ts), feature modules' included, each
+ * behind the guard in ipcGuard.ts, and returns the exact functions it registered, for main's
+ * runtime check that nothing replaced or joined them.
  */
 export function registerIpc(target: IpcLike, deps: IpcDeps): Registered {
   const invoke = new Map<string, IpcListener>();
@@ -95,10 +103,9 @@ export function registerIpc(target: IpcLike, deps: IpcDeps): Registered {
   registerSessionIpc(ipc, deps.sessions);
   registerVoiceIpc(ipc, deps.voice);
   registerListenIpc(ipc, deps.listen);
-  registerNotesIpc(ipc, deps.notes);
   registerTurnIpc(ipc, { ...deps.sessions, turns: deps.turns });
-  registerUsageIpc(ipc, deps.usage);
   registerAttachmentIpc(ipc, deps.attachments);
   registerAgentsIpc(ipc, deps.agents);
+  for (const feature of ipcFeatures) feature.register(ipc, deps);
   return { invoke, sync };
 }

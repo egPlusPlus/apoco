@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { UsageMonthSchema, usageChannels } from '../../shared/usageIpc.js';
 import type { Db } from '../db/db.js';
 import { guarded, type IpcLike } from '../ipcGuard.js';
+import type { IpcFeature } from '../ipcHandlers.js';
 import { usageThisMonth } from './usageStore.js';
 
 export interface UsageIpcDeps {
@@ -30,3 +31,16 @@ export function registerUsageIpc(ipc: IpcLike, deps: UsageIpcDeps): void {
     },
   });
 }
+
+declare module '../ipcHandlers.js' {
+  interface IpcDeps {
+    readonly usage: UsageIpcDeps;
+  }
+}
+
+/** The usage feature's handler, found and registered by registerIpc. */
+export const ipcFeature: IpcFeature = {
+  register: (ipc, deps) => {
+    registerUsageIpc(ipc, deps.usage);
+  },
+};

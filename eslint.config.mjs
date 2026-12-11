@@ -84,10 +84,13 @@ const LOGGED_FILES = [
 // import between those files (tsc and vitest can, so only `npm run build` used to catch it). In
 // src/shared, a relative import must be `import type` / `export type`, which leaves the build.
 // tests/unit/sharedImportLint.test.ts lints samples in tests/lint-fixtures/shared-imports.
+// One exception: src/shared/ipc.ts imports the generated feature contracts
+// (scripts/ipc-registry.mjs) without an extension, which Turbopack does resolve. (esquery's
+// regex can't hold a '/', hence \x2F.)
 const SHARED_IMPORT_MESSAGE =
   'In src/shared, import from another relative file with `import type` only: the renderer build (Next/Turbopack) cannot resolve relative value imports here.';
 const NO_SHARED_VALUE_IMPORTS = [
-  "ImportDeclaration[importKind!='type'][source.value=/^\\./]",
+  "ImportDeclaration[importKind!='type'][source.value=/^\\.(?!\\.\\x2Fgenerated\\x2FipcContracts$)/]",
   "ExportNamedDeclaration[exportKind!='type'][source.value=/^\\./]",
   "ExportAllDeclaration[exportKind!='type'][source.value=/^\\./]",
   'ImportExpression[source.value=/^\\./]',
