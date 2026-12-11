@@ -26,3 +26,6 @@
 {"t": "2026-12-11T07:44:25Z", "id": "ipc-03", "event": "builder_started", "kind": "subagent"}
 {"t": "2026-12-11T08:10:59Z", "id": "ipc-04", "event": "builder_started", "kind": "session", "standby": true, "session": "local_cd930579-b61d-461c-b3f5-7b43ca54db6e"}
 {"t": "2026-12-11T08:10:59Z", "id": "css-02", "event": "builder_started", "kind": "session", "standby": true, "session": "local_6386c128-cde5-44d9-a36a-1eee19c467cf"}
+{"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "first_green", "at": "2026-12-11T07:52:01Z"}
+{"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "pr_opened", "pr": 39}
+{"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "review_started"}

@@ -452,10 +452,10 @@
     "behavior": "sessions, turns, attachments and agents are feature modules: none of their channel names appears in src/shared/ipc.ts, src/main/preload.ts, src/main/main.ts or tests/unit/ipcHandlers.test.ts, and main.ts no longer builds their services (each module's factory does, with shutdown in its own close hook). ipc-01's pin and the existing tests pass unchanged",
     "depends_on": ["ipc-02"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/ipc-03",
     "verify": "scripts/check-ipc-registry usage notes sessions turns attachments agents",
-    "pr": null
+    "pr": "https://github.com/egPlusPlus/apoco/pull/39"
   },
   {
     "id": "ipc-04",
