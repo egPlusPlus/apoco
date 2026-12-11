@@ -38,8 +38,9 @@ declare module '../ipcHandlers.js' {
   }
 }
 
-/** The usage feature's handler, found and registered by registerIpc. */
-export const ipcFeature: IpcFeature = {
+/** The usage feature: it reads agent_runs, so it builds nothing. Found by scripts/ipc-registry.mjs. */
+export const ipcFeature: IpcFeature<'usage'> = {
+  open: (app) => ({ deps: { usage: { db: app.db, tracer: app.tracer } } }),
   register: (ipc, deps) => {
     registerUsageIpc(ipc, deps.usage);
   },

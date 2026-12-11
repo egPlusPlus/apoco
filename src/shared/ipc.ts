@@ -1,17 +1,8 @@
 import { z } from 'zod';
-import type { AttachmentBridge, attachmentChannels } from './attachmentIpc.js';
-import type { AgentsBridge, agentsChannels } from './agentsIpc.js';
 // The one relative value import a shared file has: the generated list of feature contracts
 // (scripts/ipc-registry.mjs). No extension, which Turbopack resolves and tsc allows here.
 import { ipcContracts } from '../generated/ipcContracts';
 import type { ListenBridge, listenChannels, voicePrefsChannels } from './listenIpc.js';
-import type {
-  SessionBridge,
-  TurnBridge,
-  sessionChannels,
-  turnChannels,
-  turnEvents,
-} from './sessionIpc.js';
 
 /** Every channel the window may use. main validates each payload with these schemas. */
 export const HealthReportSchema = z.object({
@@ -160,11 +151,6 @@ export const keyEvents = {
   status: 'key:changed',
 } as const;
 
-type Sessions = typeof sessionChannels;
-type Turns = typeof turnChannels;
-type TurnEvents = typeof turnEvents;
-type Attachments = typeof attachmentChannels;
-type Agents = typeof agentsChannels;
 type Listen = typeof listenChannels;
 type VoicePrefs = typeof voicePrefsChannels;
 
@@ -185,7 +171,7 @@ export interface IpcContract {
 /**
  * The whole IPC contract: every channel main answers, and how. registerIpc registers exactly
  * these, and main's runtime check refuses to run with anything else. The channels listed here
- * are the features not yet in their own module; the rest come from ipcContracts. Session names
+ * are the features not yet in their own module; the rest come from ipcContracts. Listen names
  * are typed literals because Turbopack can't resolve a './x.js' value import between shared files.
  */
 export const contract = {
@@ -198,20 +184,6 @@ export const contract = {
     channels.keyRemove,
     channels.voiceStatus,
     channels.voicePick,
-    'session:create' satisfies Sessions['create'],
-    'session:draft' satisfies Sessions['draft'],
-    'query:session' satisfies Sessions['get'],
-    'query:questions' satisfies Sessions['questions'],
-    'session:send' satisfies Turns['send'],
-    'session:respond' satisfies Turns['respond'],
-    'session:stop' satisfies Turns['stop'],
-    'query:thread' satisfies Turns['thread'],
-    'attachment:add' satisfies Attachments['add'],
-    'query:attachment' satisfies Attachments['get'],
-    'query:agents' satisfies Agents['list'],
-    'agent:prompt:save' satisfies Agents['save'],
-    'query:builder-mode' satisfies Agents['builderMode'],
-    'settings:builder-mode' satisfies Agents['setBuilderMode'],
     'voice:listen:start' satisfies Listen['start'],
     'voice:pcm' satisfies Listen['pcm'],
     'voice:listen:stop' satisfies Listen['stop'],
@@ -220,21 +192,12 @@ export const contract = {
     ...ipcContracts.flatMap((c) => c.invoke),
   ],
   /** ipcRenderer.sendSync channels: one ipcMain.on listener each. */
-  sync: [
-    'session:draft-now' satisfies Sessions['draftNow'],
-    ...ipcContracts.flatMap((c) => c.sync),
-  ],
+  sync: ipcContracts.flatMap((c) => c.sync),
   /**
    * main → window events (webContents.send to the asking window only). Nothing is registered
    * for these in main; they are listed so every name crossing IPC is in one place.
    */
-  events: [
-    keyEvents.status,
-    'turn:delta' satisfies TurnEvents['delta'],
-    'turn:done' satisfies TurnEvents['done'],
-    'turn:error' satisfies TurnEvents['error'],
-    ...ipcContracts.flatMap((c) => c.events),
-  ],
+  events: [keyEvents.status, ...ipcContracts.flatMap((c) => c.events)],
 } as const;
 export type InvokeChannel = (typeof contract.invoke)[number];
 export type SyncChannel = (typeof contract.sync)[number];
@@ -244,8 +207,7 @@ export type EventChannel = (typeof contract.events)[number];
  * The API the preload script exposes as window.apoco. A feature module adds its methods by
  * augmenting this interface (`declare module './ipc.js'`).
  */
-export interface ApocoBridge
-  extends SessionBridge, TurnBridge, AgentsBridge, ListenBridge, AttachmentBridge {
+export interface ApocoBridge extends ListenBridge {
   health(): Promise<HealthReport>;
   keyStatus(): Promise<KeyStatus>;
   /** Sends the pasted key to main: the only time it crosses IPC. */

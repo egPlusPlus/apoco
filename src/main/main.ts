@@ -12,14 +12,14 @@ import {
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../shared/ipc.js';
-import { AttachmentStore } from './attachments/attachmentStore.js';
 import { boot, earlyDataDir, openLog, type Core } from './boot.js';
 import { ClientHolder } from './claude/clientHolder.js';
-import { seedPrompts } from './claude/promptVersions.js';
 import { selectClaudeTransport } from './claude/selectTransport.js';
 import { checkHealth } from './health.js';
+import { closeFeatures, type Closable, type FeatureContext } from './features.js';
 import { openWindowRequest } from './externalLinks.js';
 import { appWindowsSink } from './ipcEvents.js';
+import { openIpcFeatures } from '../generated/ipcFeatures.js';
 import { ipcSurfaceNow, wireIpcMain } from './ipcMainWiring.js';
 import { enforceIpcSurface, type Registered } from './ipcSurface.js';
 import { APP_ORIGIN, isAppSender } from './ipcSender.js';
@@ -27,12 +27,7 @@ import { keyService } from './key/keyService.js';
 import { KeyStore } from './key/keyStore.js';
 import { safeStorageEncryptor } from './key/safeStorageEncryptor.js';
 import { selectVerifier } from './key/selectVerifier.js';
-import { pickNotesFolder } from './notes/folderDialog.js';
-import { ExtractionRunner } from './notes/extractionRunner.js';
-import { NotesLibrary } from './notes/notesLibrary.js';
 import { dataDir } from './paths.js';
-import { DraftRevisions } from './sessions/draftRevisions.js';
-import { TurnRunner } from './sessions/turns.js';
 import { claimDataDir, secondInstanceRelay, showWindow } from './singleInstance.js';
 import { inSpan } from './telemetry/tracing.js';
 import { pickModelFile } from './voice/modelDialog.js';
@@ -67,11 +62,8 @@ if (!ownsDataDir) app.quit();
 let core: Core | undefined;
 /** What registerIpc registered; the runtime surface check compares against it. */
 let registered: Registered | undefined;
-/** The notes folder's watcher; stopped on quit. */
-let notes: NotesLibrary | undefined;
-/** Extracts queued notes while a key exists; stopped on quit and when the key is removed. */
-let extraction: ExtractionRunner | undefined;
-let turns: TurnRunner | undefined;
+/** What each feature module's factory built, for its close hook on quit. */
+let features: readonly Closable[] = [];
 /** The held mic's listen and its whisper-cli runs; closed (runs killed) on quit. */
 let listener: Listener | undefined;
 const log = openLog();
@@ -148,8 +140,6 @@ function checkIpcSurface(): void {
 
 /** Every IPC handler, each behind the sender and payload guard in ipcHandlers.ts. */
 function wireIpc(c: Core): void {
-  // Shipped prompts become versions before any call (a newer one never replaces your edit).
-  seedPrompts(c.db);
   const keys = new KeyStore({
     dir: dataDir(c.env),
     db: c.db,
@@ -164,14 +154,17 @@ function wireIpc(c: Core): void {
   const transport = selectClaudeTransport(c.env, app, { tracer: c.telemetry.tracer, log });
   // Turn and key events outlive the window that caused them: they go to every app window.
   const events = appWindowsSink(() => webContents.getAllWebContents());
+  // What features asked to hear about the key (feature modules' factories, below).
+  const keyReset: (() => void)[] = [];
+  const keyForgotten: (() => void)[] = [];
   // Every key status change reaches every window; a 401 makes that key invalid (key-04).
   const keyIpc = keyService({
     keys,
     resetClient: () => {
       claude.reset();
-      // A key was saved (or found invalid): a pause the account caused ends, and queued notes
-      // are tried with the new key.
-      extraction?.keySaved();
+      // A key was saved (or found invalid): features act on the new key (extraction retries
+      // what the account paused, say).
+      for (const run of keyReset) run();
     },
     events,
     log,
@@ -179,24 +172,30 @@ function wireIpc(c: Core): void {
   const claude: ClientHolder = new ClientHolder(
     keys,
     { db: c.db, tracer: c.telemetry.tracer, ...transport },
+    // The key was removed: every feature calling Claude stops.
     () => {
-      turns?.abortAll();
-      extraction?.stop();
+      for (const run of keyForgotten) run();
     },
     (generation) => keyIpc.rejected(generation),
   );
-  const drafts = new DraftRevisions();
-  const attachments = new AttachmentStore(c.db, dataDir(c.env));
-  turns = new TurnRunner({
+  const context: FeatureContext = {
     db: c.db,
-    attachments,
     tracer: c.telemetry.tracer,
-    client: () => claude.get(),
-    rejectedCurrentKey: (client) => claude.rejection(client),
-    drafts,
-    events,
     log,
-  });
+    dataDir: dataDir(c.env),
+    events,
+    claude,
+    onKeyReset: (run) => {
+      keyReset.push(run);
+    },
+    onKeyForgotten: (run) => {
+      keyForgotten.push(run);
+    },
+  };
+  // Each feature module builds its own services (sessions, turns, attachments, agents, notes,
+  // usage); main builds only what is not yet a feature module.
+  const opened = openIpcFeatures(context);
+  features = opened.opened;
   const voiceModels = new VoiceModels({ db: c.db, tracer: c.telemetry.tracer });
   const whisperHost = {
     isPackaged: app.isPackaged,
@@ -207,40 +206,16 @@ function wireIpc(c: Core): void {
     source: selectTranscriber(c.env, whisperHost, () => voiceModels.whisperPath()),
     tracer: c.telemetry.tracer,
   });
-  notes = new NotesLibrary({
-    db: c.db,
-    tracer: c.telemetry.tracer,
-    log,
-    appDataDir: dataDir(c.env),
-    recorded: () => {
-      extraction?.kick();
-    },
-  });
-  const library = notes;
-  extraction = new ExtractionRunner({
-    db: c.db,
-    tracer: c.telemetry.tracer,
-    log,
-    client: () => claude.get(),
-    folder: () => library.folderPath(),
-  });
   registered = wireIpcMain({
     health: () =>
       checkHealth(c.db, c.telemetry.tracer, app.getVersion(), { 'ipc.channel': channels.health }),
     keys: keyIpc,
-    sessions: { db: c.db, tracer: c.telemetry.tracer, drafts },
-    turns,
     voice: { models: voiceModels, pickFile: pickModelFile },
     listen: { listener, db: c.db, tracer: c.telemetry.tracer },
-    notes: { store: notes, pickFolder: pickNotesFolder, tracer: c.telemetry.tracer },
-    usage: { db: c.db, tracer: c.telemetry.tracer },
-    attachments: { store: attachments, tracer: c.telemetry.tracer },
-    agents: { db: c.db, tracer: c.telemetry.tracer },
+    ...opened.deps,
   });
   // Re-check stored models in the background; voice:status says 'checking' until it's done.
   void voiceModels.verify();
-  // Watch the folder chosen on an earlier run, if any; the notes view says 'scanning' meanwhile.
-  void notes.resume();
 }
 
 function createWindow(): void {
@@ -315,42 +290,21 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-/** How long quitting waits for streaming turns to store their partial replies. */
+/** How long quitting waits for features to store what they stopped (a turn's partial reply). */
 const QUIT_SETTLE_MS = 2_000;
 let closing: Promise<void> | undefined;
 
 /**
- * Stops streaming turns, waits (briefly) for each to store its partial reply, agent_runs row
+ * Stops every feature's work (streaming turns, the notes watcher, an extraction in flight) and
+ * waits (briefly) for each to store what it must, such as a turn's partial reply, agent_runs row
  * and span, then flushes telemetry and closes the database. Never rejects.
  */
 async function closeDown(): Promise<void> {
-  // Stop watching first: a pass that is still hashing then drops its result instead of
-  // writing to a database that is about to close.
-  notes?.close();
-  // Aborts an extraction in flight; its note stays queued with no try counted.
-  extraction?.close();
+  // Each feature's close hook stops its work at once; the wait for them all comes after.
+  const settling = closeFeatures(features, QUIT_SETTLE_MS);
   // Ends a held mic's listen and kills any whisper-cli still running.
   listener?.close();
-  const running = turns;
-  if (running !== undefined) {
-    running.abortAll();
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, QUIT_SETTLE_MS);
-    });
-    await Promise.race([running.settled(), timeout]).catch(() => undefined);
-    clearTimeout(timer);
-  }
-  // The aborted call records its agent_runs row and span before the database closes.
-  const extracting = extraction;
-  if (extracting !== undefined) {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, QUIT_SETTLE_MS);
-    });
-    await Promise.race([extracting.idle(), timeout]).catch(() => undefined);
-    clearTimeout(timer);
-  }
+  await settling;
   await core?.close().catch((error: unknown) => {
     log.error('app.close_failed', { error });
   });
