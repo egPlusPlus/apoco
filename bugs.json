@@ -137,9 +137,9 @@
     "repro": "Run scripts/check while several other test suites run in parallel",
     "severity": "high",
     "found_by": "grind",
-    "status": "open",
+    "status": "in_progress",
     "regression_test": null,
-    "branch": null,
+    "branch": "fix/bug-011",
     "pr": null,
     "notes": " Raised to high 2026-12-10: flaky tests cost every builder a rerun.",
     "flake": {
@@ -312,10 +312,10 @@
     "repro": "grep maxTokens src/main/claude/claudeClient.ts: `readonly maxTokens?: number` with a default at line 166",
     "severity": "high",
     "found_by": "review",
-    "status": "in_progress",
+    "status": "in_review",
     "regression_test": null,
     "branch": "fix/bug-022",
-    "pr": null
+    "pr": "https://github.com/egPlusPlus/apoco/pull/46"
   },
   {
     "id": "bug-023",
