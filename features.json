@@ -515,6 +515,18 @@
     "pr": null
   },
   {
+    "id": "css-04",
+    "kind": "refactor",
+    "behavior": "scripts/check-no-visual-change against a base finishes in at most 8 minutes on the owner's Mac (about 20 today) while catching every difference it catches today: the hover and focus delta is computed inside the page and only changed cells are returned, base and head are captured in two containers at once, and a screenshot is retaken only when settle finished something. Its --self-test still passes all three cases, and a timing line is printed per stage",
+    "depends_on": ["css-01"],
+    "risky": false,
+    "status": "not_started",
+    "branch": null,
+    "verify": "scripts/check-no-visual-change --self-test",
+    "pr": null,
+    "notes": "Proposed by the css-01 builder from a measured profile (side-session-notes/css-01-capture-timing.md): styles() 57%, screenshots 17%, settle 17%. Not to skip hover/focus in reduced motion."
+  },
+  {
     "id": "trim-01",
     "kind": "refactor",
     "behavior": "Code nothing uses is gone: no unused files, exports, types, dependencies, CSS rules, scripts or test helpers remain, and code duplicated across features is folded into one place where the copies are truly the same. The app behaves exactly as before (unit, e2e and the no-visual-change check pass unchanged against the base), no test is weakened or deleted except tests of removed dead code, and a dead-code check in scripts/check fails when new unused code is added",
