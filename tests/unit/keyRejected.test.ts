@@ -15,7 +15,7 @@ import {
   type VerifyOutcome,
 } from '../../src/main/key/keyStore.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
-import { keyEvents } from '../../src/shared/ipc.js';
+import { keyEvents } from '../../src/shared/keyIpc.js';
 import { apiError, fakeTransport, streamed, type Respond } from './helpers/fakeAnthropic.js';
 
 // Written from the key-04 entry and architecture/index.html ("Fail: a 401 mid-session flips the
