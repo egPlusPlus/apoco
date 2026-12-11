@@ -148,10 +148,15 @@
           "t": "2026-12-11T07:27:00Z",
           "test": "tests/unit/notesLibrary.test.ts switching folders mid-pass records only the new folder",
           "by": "ipc-02 builder (e2e container build running alongside)"
+        },
+        {
+          "t": "2026-12-11T08:30:00Z",
+          "test": "tests/unit/notesLibrary.test.ts switching folders mid-pass records only the new folder",
+          "by": "ipc-03 reviewer (~5 timeouts, always with Docker e2e running alongside)"
         }
       ],
       "runs": 5,
-      "fails": 1
+      "fails": 6
     }
   },
   {
@@ -348,6 +353,45 @@
     "status": "open",
     "confirmed": false,
     "prove_by": "Start npx vitest, add a new ipcContract module, check whether contract in ipcHandlers.test.ts includes it on rerun",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-027",
+    "title": "holdToTalk e2e 'a transcript that lands while the tutor is still replying waits in the composer' fails about 6% of runs",
+    "expected": "The transcript appears in #reply while the scripted reply is still streaming",
+    "saw": "15 s timeout with #reply empty; userMessages(dataDir) empty in all 24 failures; the scripted reply had finished; no voice.*/listen.* spans besides voice.model.add (listen may never start or never get a transcript before the reply ends)",
+    "repro": "scripts/e2e-linux tests/e2e/holdToTalk.spec.ts -g \"still replying waits in the composer\" --repeat-each=100 --workers=3",
+    "severity": "high",
+    "found_by": "grind",
+    "status": "open",
+    "flake": {
+      "hits": [
+        {
+          "t": "2026-12-11T09:00:00Z",
+          "test": "tests/e2e/holdToTalk.spec.ts still replying waits in the composer",
+          "by": "ipc-03 builder and reviewer"
+        }
+      ],
+      "runs": 555,
+      "fails": 30
+    },
+    "regression_test": null,
+    "branch": null,
+    "pr": null
+  },
+  {
+    "id": "bug-028",
+    "title": "check-no-visual-change captures one viewport, so rules inside width media queries are counted as used and their changes go unseen",
+    "expected": "A change inside an @media (max-width) rule fails the check, or the rule is reported unused",
+    "saw": "Unproven: only 1200x860 is captured and querySelector ignores media (review of #41)",
+    "repro": "Add @media (max-width: 600px) { .sidebar { color: red } } and run scripts/check-no-visual-change --capture-only",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "confirmed": false,
+    "prove_by": "Add the media rule above, run --capture-only, expect a pass",
     "regression_test": null,
     "branch": null,
     "pr": null

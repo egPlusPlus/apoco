@@ -24,3 +24,31 @@
 {"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "ci_done", "result": "pass", "head": "b6e60dd"}
 {"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "merged", "pr": 38}
 {"t": "2026-12-11T07:44:25Z", "id": "ipc-03", "event": "builder_started", "kind": "subagent"}
+{"t": "2026-12-11T08:10:59Z", "id": "ipc-04", "event": "builder_started", "kind": "session", "standby": true, "session": "local_cd930579-b61d-461c-b3f5-7b43ca54db6e"}
+{"t": "2026-12-11T08:10:59Z", "id": "css-02", "event": "builder_started", "kind": "session", "standby": true, "session": "local_6386c128-cde5-44d9-a36a-1eee19c467cf"}
+{"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "first_green", "at": "2026-12-11T07:52:01Z"}
+{"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "pr_opened", "pr": 39}
+{"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "review_started"}
+{"t": "2026-12-11T08:33:51Z", "id": "ipc-03", "event": "review_done", "verdict": "changes_needed", "head": "53713f2", "proven": 2}
+{"t": "2026-12-11T08:54:11Z", "id": "ipc-03", "event": "review_started", "round": 2, "head": "03f01e7"}
+{"t": "2026-12-11T08:56:42Z", "id": "ipc-03", "event": "review_done", "verdict": "changes_needed", "head": "03f01e7", "round": 2, "proven": 1, "note": "real closeOrder values unpinned; new, small finding, so no step up"}
+{"t": "2026-12-11T08:57:05Z", "id": "css-01", "event": "first_green", "at": "2026-12-11T08:54:54Z"}
+{"t": "2026-12-11T08:57:05Z", "id": "css-01", "event": "pr_opened", "pr": 41}
+{"t": "2026-12-11T08:57:05Z", "id": "css-01", "event": "review_started"}
+{"t": "2026-12-11T08:59:25Z", "id": "ipc-03", "event": "review_started", "round": 3, "head": "aa53e38"}
+{"t": "2026-12-11T09:09:06Z", "id": "ipc-03", "event": "review_done", "verdict": "clean", "head": "aa53e38", "round": 3}
+{"t": "2026-12-11T09:09:06Z", "id": "ipc-03", "event": "ci_done", "result": "pass", "head": "aa53e38"}
+{"t": "2026-12-11T09:09:06Z", "id": "ipc-03", "event": "merged", "pr": 39}
+{"t": "2026-12-11T09:09:14Z", "id": "ipc-04", "event": "go", "base": "0fe809c"}
+{"t": "2026-12-11T09:29:28Z", "id": "ipc-04", "event": "first_green", "at": "2026-12-11T09:22:02Z"}
+{"t": "2026-12-11T09:29:28Z", "id": "ipc-04", "event": "pr_opened", "pr": 42}
+{"t": "2026-12-11T09:29:28Z", "id": "ipc-04", "event": "review_started"}
+{"t": "2026-12-11T09:31:10Z", "id": "css-01", "event": "review_done", "verdict": "changes_needed", "head": "cc5cc86", "proven": 1}
+{"t": "2026-12-11T09:34:05Z", "id": "ipc-04", "event": "review_done", "verdict": "changes_needed", "head": "e77a2fa", "proven": 3}
+{"t": "2026-12-11T09:41:12Z", "id": "ipc-04", "event": "review_started", "round": 2, "head": "ffe59f1"}
+{"t": "2026-12-11T09:42:20Z", "id": "ipc-05", "event": "builder_started", "kind": "session", "standby": true, "session": "local_e094f490-b05d-4989-8430-dd76f96ed3df"}
+{"t": "2026-12-11T09:42:20Z", "id": "css-03", "event": "builder_started", "kind": "session", "standby": true, "session": "local_d3c77519-540e-42e8-9490-20df0a2846e6"}
+{"t": "2026-12-11T09:45:07Z", "id": "ipc-04", "event": "review_done", "verdict": "clean", "head": "ffe59f1", "round": 2}
+{"t": "2026-12-11T09:45:07Z", "id": "ipc-04", "event": "ci_done", "result": "pass", "head": "ffe59f1"}
+{"t": "2026-12-11T09:45:07Z", "id": "ipc-04", "event": "merged", "pr": 42}
+{"t": "2026-12-11T09:45:14Z", "id": "ipc-05", "event": "go", "base": "389d2d5"}

@@ -8,7 +8,7 @@
 
 Grind 2026-12-11 (eStack 2.4.0, --figure-it-out): ipc-01→04 and css-01→03 first, then the normal order. Owner approved merging the ipc PRs after a clean review and green CI for this run.
 
-- ipc-01 merged (#37), ipc-02 merged (#38); ipc-03: builder subagent
+- ipc-01 merged (#37), ipc-02 merged (#38), ipc-03 merged (#39), ipc-04 merged (#42); ipc-05 (owner-approved follow-up: split ipc-01 pin per feature): session build-ipc-05
 - css-01: builder session [build css-01](local_11a30d48-d95f-4665-afb6-d91a477c2c57)
 - bug-025 fixed (#35); AGENTS.md skills+models and docker deny merged (#34)
 
@@ -33,6 +33,6 @@ src/shared/ipc.ts, src/main/preload.ts, src/main/main.ts, tests/unit/ipcHandlers
 
 ## Next
 
-Paused (owner, 2026-12-10): no new feature that adds an IPC channel starts until ipc-04 merges; ipc-01→04 make IPC features register themselves so the four hotspot files stop conflicting.
+ipc-04 merged 2026-12-11: IPC features are self-registering modules (pause lifted). Until ipc-05 merges, a feature adding a window.apoco method still edits tests/unit/preloadSurface.test.ts.
 
 dev-01, bug-013, bug-011 (flaky, high), bug-022 (bounded Claude calls, high), then chat-04, chat-07, chat-08, notes-03/04, course-_, review-_, voice-03. Open medium bug: bug-010.
