@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Records one real tutoring session for replay tests (test-01). OWNER ONLY: it runs the app against
+# Anthropic with your own key and spends tokens. Agents and CI never run this.
+#   scripts/record-session tests/fixtures/recordings/<name>
+# Read docs/recording.md first. It only builds, sets the environment and launches the app:
+#   - APOCO_RECORD=<folder>: every Claude request and reply is saved there, one file per call.
+#     Request headers (which carry the key) are never written, and a file holding sk-ant- or your
+#     key is refused (ABORTED.txt says so; record again).
+#   - A fresh, empty data folder, so none of your own notes or learning data can reach the
+#     recording. You enter your key again in that profile; use a made-up sample note.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+DIR=${1:?usage: scripts/record-session <empty folder, e.g. tests/fixtures/recordings/my-session>}
+case "$DIR" in /*) ;; *) DIR="$PWD/$DIR" ;; esac
+if [ -e "$DIR" ] && [ -n "$(ls -A "$DIR")" ]; then
+  echo "record-session: $DIR must be empty or not exist" >&2
+  exit 1
+fi
+DATA=$(mktemp -d)
+[ -d node_modules ] || npm ci
+npm run -s build
+echo "Recording into $DIR (profile: $DATA). Quit the app when you're done."
+APOCO_ENV=dev APOCO_DATA_DIR="$DATA" APOCO_RECORD="$DIR" npx electron .
+echo
+echo "Done. Before committing, read every file in $DIR (see docs/recording.md):"
+ls -1 "$DIR"
+if [ -e "$DIR/ABORTED.txt" ]; then echo "ABORTED: do not commit this folder." >&2; exit 1; fi
+if grep -rl 'sk-ant-' "$DIR" >/dev/null 2>&1; then echo "A file holds sk-ant-: do not commit." >&2; exit 1; fi

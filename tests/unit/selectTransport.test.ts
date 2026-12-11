@@ -1,3 +1,4 @@
+import { trace } from '@opentelemetry/api';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -25,25 +26,34 @@ afterEach(async () => {
 
 const unpackaged = { isPackaged: false };
 const packaged = { isPackaged: true };
+/** Record and replay report through these; neither is selected in these tests. */
+const deps = {
+  tracer: trace.getTracer('select-transport-test'),
+  log: { info: () => undefined, error: () => undefined },
+};
 
 describe('selectClaudeTransport', () => {
   it('uses the real transport outside ci, even when asked for the fake', () => {
     for (const APOCO_ENV of ['dev', 'prod'] as const) {
-      expect(selectClaudeTransport({ APOCO_ENV, APOCO_TEST_CLAUDE: 'fake' }, unpackaged)).toEqual(
-        {},
-      );
+      expect(
+        selectClaudeTransport({ APOCO_ENV, APOCO_TEST_CLAUDE: 'fake' }, unpackaged, deps),
+      ).toEqual({});
     }
   });
 
   it('in ci is offline unless the fake is asked for in an unpackaged app', () => {
-    expect(selectClaudeTransport({ APOCO_ENV: 'ci' }, unpackaged)).toEqual({
+    expect(selectClaudeTransport({ APOCO_ENV: 'ci' }, unpackaged, deps)).toEqual({
       fetch: offlineFetch,
       maxRetries: 0,
     });
-    expect(selectClaudeTransport({ APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake' }, packaged)).toEqual(
-      { fetch: offlineFetch, maxRetries: 0 },
+    expect(
+      selectClaudeTransport({ APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake' }, packaged, deps),
+    ).toEqual({ fetch: offlineFetch, maxRetries: 0 });
+    const fake = selectClaudeTransport(
+      { APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake' },
+      unpackaged,
+      deps,
     );
-    const fake = selectClaudeTransport({ APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake' }, unpackaged);
     expect(fake.fetch).toBeDefined();
     expect(fake.fetch).not.toBe(offlineFetch);
     expect(fake.maxRetries).toBe(0);
@@ -52,9 +62,12 @@ describe('selectClaudeTransport', () => {
   // chat-06: an e2e run can ask for a reply written in Markdown, with HTML and links in it.
   it('streams the Markdown reply for fake-markdown, under the same rules', async () => {
     const env = { APOCO_ENV: 'ci', APOCO_TEST_CLAUDE: 'fake-markdown' } as const;
-    expect(selectClaudeTransport({ ...env, APOCO_ENV: 'dev' }, unpackaged)).toEqual({});
-    expect(selectClaudeTransport(env, packaged)).toEqual({ fetch: offlineFetch, maxRetries: 0 });
-    const fake = selectClaudeTransport(env, unpackaged);
+    expect(selectClaudeTransport({ ...env, APOCO_ENV: 'dev' }, unpackaged, deps)).toEqual({});
+    expect(selectClaudeTransport(env, packaged, deps)).toEqual({
+      fetch: offlineFetch,
+      maxRetries: 0,
+    });
+    const fake = selectClaudeTransport(env, unpackaged, deps);
     if (fake.fetch === undefined) throw new Error('expected the scripted transport');
     const result = await client(fake.fetch).streamText(meta, input, () => undefined);
     expect(result).toMatchObject({ ok: true, value: { text: SCRIPTED_MARKDOWN_REPLY } });
