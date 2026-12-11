@@ -104,3 +104,4 @@
 {"t": "2026-12-11T20:31:21Z", "id": "css-01", "event": "review_done", "verdict": "clean", "head": "fded3d9", "round": 3}
 {"t": "2026-12-11T20:31:21Z", "id": "css-01", "event": "merged", "commit": "3c24210", "pr": 41}
 {"t": "2026-12-11T20:31:21Z", "id": "css-02", "event": "go"}
+{"t": "2026-12-11T20:38:51Z", "id": "bug-027", "event": "review_started", "round": 3, "head": "0ad15fe"}
