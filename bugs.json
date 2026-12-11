@@ -153,6 +153,20 @@
           "t": "2026-12-11T08:30:00Z",
           "test": "tests/unit/notesLibrary.test.ts switching folders mid-pass records only the new folder",
           "by": "ipc-03 reviewer (~5 timeouts, always with Docker e2e running alongside)"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "ipc-05 reviewer round 3",
+          "runs": 4,
+          "fails": 1,
+          "conditions": "probe beta full unit run, other suites loading the machine"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "ipc-05 builder",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "local FORCE_COLOR probe run under load"
         }
       ],
       "runs": 5,
