@@ -101,3 +101,6 @@
 {"t": "2026-12-11T19:48:40Z", "id": "bug-027", "event": "review_done", "verdict": "changes_needed", "head": "be5104b", "round": 2, "proven": 2}
 {"t": "2026-12-11T19:48:40Z", "id": "bug-027", "event": "step_up", "effort": "high"}
 {"t": "2026-12-11T19:48:40Z", "id": "css-01", "event": "review_started", "round": 3, "head": "fded3d9"}
+{"t": "2026-12-11T20:31:21Z", "id": "css-01", "event": "review_done", "verdict": "clean", "head": "fded3d9", "round": 3}
+{"t": "2026-12-11T20:31:21Z", "id": "css-01", "event": "merged", "commit": "3c24210", "pr": 41}
+{"t": "2026-12-11T20:31:21Z", "id": "css-02", "event": "go"}

@@ -485,7 +485,7 @@
     "behavior": "scripts/check-no-visual-change builds origin/main and the current tree inside the e2e container, drives both through every screen and state (Home, Session with Markdown and pending attachments, Notes, Settings with key missing, ok, invalid and confirming removal, voice and usage, Agents in Builder mode, the key gate, the mic notice and hold-to-talk on, plus hover, focus-visible and disabled controls) in light, dark and reduced motion, and fails on any difference in any element's computed style or any pixel of the screenshots. It also fails if any selector in the built CSS matches no element in any captured state. Nothing is committed as a baseline",
     "depends_on": [],
     "risky": false,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/css-01",
     "verify": null,
     "pr": "https://github.com/egPlusPlus/apoco/pull/41"
@@ -497,8 +497,8 @@
     "behavior": "renderer/app/globals.css holds only tokens (custom properties, including the dark-mode overrides), the element reset and the reduced-motion rule. The shared classes (primary, secondary, quiet, card, muted, small, mono, dot, link, status, visually-hidden) and the shared element styles (main, h1) move to renderer/app/primitives.css, and the three selectors defined twice (.secondary, .agent-editor textarea, .markdown table) each become one rule. Component rules stay where they are for now. scripts/check-css-split (structure check plus css-01's check) is added here. css-01's check shows no visual change, and the existing tests pass unchanged",
     "depends_on": ["css-01"],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_progress",
+    "branch": "feat/css-02",
     "verify": "scripts/check-css-split primitives",
     "pr": null
   },
@@ -524,7 +524,7 @@
     "branch": null,
     "verify": "scripts/check-no-visual-change --self-test",
     "pr": null,
-    "notes": "Proposed by the css-01 builder from a measured profile (side-session-notes/css-01-capture-timing.md): styles() 57%, screenshots 17%, settle 17%. Not to skip hover/focus in reduced motion."
+    "notes": "Proposed by the css-01 builder from a measured profile (side-session-notes/css-01-capture-timing.md): styles() 57%, screenshots 17%, settle 17%. Not to skip hover/focus in reduced motion. Also from css-01 review 3: move the pointer to (0,0) at the start of non-still state() so a clicked nav item's at-rest pixels are captured, and make stillHovering check the hovered element is the target."
   },
   {
     "id": "trim-01",
