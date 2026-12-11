@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatTokens, UsageMonthSchema, type UsageMonth } from '../../src/shared/usageIpc';
+import './UsageSection.css';
 
 type View =
   { kind: 'loading' } | { kind: 'ready'; usage: UsageMonth } | { kind: 'error'; text: string };

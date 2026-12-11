@@ -1,0 +1,88 @@
+.key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.key-form label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.key-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.key-row input {
+  flex: 1 1 13.75rem;
+  min-width: 0;
+  min-height: 2.75rem;
+  box-sizing: border-box;
+  padding: 0 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--grey) 45%, transparent);
+  border-radius: 0.75rem;
+  background: var(--selected);
+  color: var(--ink);
+  font:
+    0.875rem ui-monospace,
+    Menlo,
+    monospace;
+}
+.key-row input:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+.key-row input:disabled {
+  opacity: 0.6;
+}
+.key-msg {
+  margin: 0;
+  min-height: 1.25rem;
+  font-size: 0.8125rem;
+  color: var(--teal);
+}
+.key-msg.error {
+  color: var(--danger);
+}
+.key-saved {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0;
+  font-weight: 500;
+}
+.key-facts {
+  margin: 0;
+  padding: 0.75rem 0.875rem 0.75rem 1.875rem;
+  border-radius: 0.75rem;
+  background: var(--surface);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+.key-held {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.key-actions,
+.key-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.danger-text {
+  color: var(--danger);
+}
+.key-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+.key-confirm p {
+  margin: 0;
+  font-size: 0.875rem;
+}

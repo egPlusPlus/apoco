@@ -8,6 +8,7 @@ import {
   type NotesPickError,
   type NotesView,
 } from '../../src/shared/notesIpc';
+import './NotesScreen.css';
 
 /** How often the screen asks main for the folder's files while it is open. */
 const POLL_MS = 1_000;

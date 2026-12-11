@@ -8,7 +8,8 @@
 //   rules, in one file or across them;
 // - all: primitives, and globals.css holds only tokens (custom properties on :root, also inside
 //   a prefers-color-scheme @media), the element reset (rules whose selectors name only elements)
-//   and the prefers-reduced-motion @media.
+//   and the prefers-reduced-motion @media; and every other stylesheet holds component rules,
+//   each component class defined (its selectors rooted) in one stylesheet only.
 // A selector is rooted at a primitive when its first compound selector (before any combinator)
 // has a shared class, or is the main or h1 element and the selector names no class: `.dot.off`
 // and `.card h2` are primitives; `.voice-row .muted.small`, `.key-gate h1` and
@@ -333,6 +334,25 @@ export function checkSplit(stage, input) {
     }
 
   if (stage === 'all') {
+    /** @type {Map<string, string>} component class -> the stylesheet its rules live in */
+    const home = new Map();
+    for (const s of input.others)
+      for (const r of rulesOf(parse(s)))
+        for (const sel of r.selectors) {
+          const root = classesOf(firstCompound(sel)).at(0);
+          if (root === undefined) {
+            problems.push(
+              `${at(s, r.line)}: ${sel} is not rooted at a class; it belongs in globals.css or primitives.css`,
+            );
+            continue;
+          }
+          const first = home.get(root);
+          if (first === undefined) home.set(root, s.file);
+          else if (first !== s.file)
+            problems.push(
+              `${at(s, r.line)}: ${sel} defines .${root}, which ${first} already defines; keep a class in one stylesheet`,
+            );
+        }
     for (const n of globals) {
       if (n.kind === 'at') {
         problems.push(

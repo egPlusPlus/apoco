@@ -6,6 +6,7 @@ import {
   MAX_IMAGE_INPUT_BYTES,
   sniffImage,
 } from '../../src/shared/attachmentIpc';
+import './Attachments.css';
 
 /** A stored image, fetched from main as a data: URL (the CSP allows data: images, nothing else). */
 export function AttachmentImage({ id }: { id: string }) {

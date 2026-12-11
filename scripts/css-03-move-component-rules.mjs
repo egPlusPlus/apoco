@@ -1,7 +1,7 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are the renderer's stylesheets and components, named below */
 // css-03's one-off codemod: moves every component rule out of renderer/app/globals.css into a
 // stylesheet beside the component that owns its class, and makes that component import it.
-//   node scripts/codemods/css-03-move-component-rules.mjs
+//   node scripts/css-03-move-component-rules.mjs   (already run; kept as the record of the move)
 // A rule is copied as it is written (comments above it included), never rewritten. The one
 // exception is a selector list whose selectors belong to different components: it becomes one
 // rule per component, each with the selectors that are its own and the same declarations.
@@ -12,7 +12,10 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 const DIR = 'renderer/app';
 const GLOBALS = `${DIR}/globals.css`;
 
-/** The component that owns each class a rule can be rooted at. */
+/**
+ * The component that owns each class a rule can be rooted at.
+ * @type {Record<string, string[]>}
+ */
 const OWNER = {
   'page.tsx': ['shell'],
   'Sidebar.tsx': ['sidebar', 'brand', 'nav-list', 'nav-foot', 'nav-item'],
@@ -49,14 +52,20 @@ const OWNER = {
   'AgentsScreen.tsx': ['agents', 'agent-list', 'agent-editor'],
   'Attachments.tsx': ['attachment', 'attachment-pending'],
 };
-const ownerOf = new Map(
-  Object.entries(OWNER).flatMap(([file, classes]) => classes.map((c) => [c, file])),
-);
+/** @type {Map<string, string>} */
+const ownerOf = new Map();
+for (const [file, classes] of Object.entries(OWNER)) for (const c of classes) ownerOf.set(c, file);
 
-/** Splits on `sep` outside quotes, brackets and parentheses. */
+/**
+ * Splits on `sep` outside quotes, brackets and parentheses.
+ * @param {string} text
+ * @param {string} sep a single character
+ */
 function splitTop(text, sep) {
+  /** @type {string[]} */
   const parts = [];
   let depth = 0;
+  /** @type {string | undefined} */
   let quote;
   let start = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -79,8 +88,10 @@ function splitTop(text, sep) {
 /**
  * The file's top-level statements as slices of its text: each is the comments and blank lines
  * above a statement, its prelude, and its block through the closing brace.
+ * @param {string} text
  */
 function statements(text) {
+  /** @type {{ lead: string, prelude: string, block: string }[]} */
   const out = [];
   let i = 0;
   let start = 0;
@@ -117,7 +128,10 @@ function statements(text) {
   return { list: out, tail: text.slice(start) };
 }
 
-/** The class a selector is rooted at: the first class of its first compound selector, or ''. */
+/**
+ * The class a selector is rooted at: the first class of its first compound selector, or ''.
+ * @param {string} selector
+ */
 function rootClass(selector) {
   const first = splitTop(selector.trim(), ' ')[0] ?? '';
   const outside = first.replace(/\([^)]*\)/g, '()').replace(/\[[^\]]*\]/g, '[]');
@@ -126,6 +140,7 @@ function rootClass(selector) {
 
 const source = readFileSync(GLOBALS, 'utf8');
 const { list, tail } = statements(source);
+/** @type {string[]} */
 const kept = [];
 /** @type {Map<string, string[]>} component file -> the rules moved to its stylesheet */
 const moved = new Map();

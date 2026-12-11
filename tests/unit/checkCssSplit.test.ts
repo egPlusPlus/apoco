@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { checkSplit, isPrimitive, parseCss, SHARED_CLASSES } from '../../scripts/css-split.mjs';
 
@@ -205,22 +205,62 @@ describe('checkSplit all', () => {
   });
 });
 
+describe('checkSplit all, component stylesheets', () => {
+  const all = (others: string[]): string[] => checkSplit('all', input({ globals: TOKENS, others }));
+
+  it('passes component classes that each live in one stylesheet', () => {
+    expect(all(['.nav-item { margin: 0; }\n.nav-item:hover { color: red; }', COMPONENT])).toEqual(
+      [],
+    );
+  });
+
+  it('names a class defined in two stylesheets', () => {
+    expect(
+      all(['.nav-item { margin: 0; }', '.brand { margin: 0; }\n.nav-item svg { margin: 0; }']),
+    ).toEqual([
+      'renderer/app/Other1.css:2: .nav-item svg defines .nav-item, which renderer/app/Other0.css already defines; keep a class in one stylesheet',
+    ]);
+  });
+
+  it('names a rule in a component stylesheet that is not rooted at a class', () => {
+    expect(all(['textarea { margin: 0; }'])).toEqual([
+      'renderer/app/Other0.css:1: textarea is not rooted at a class; it belongs in globals.css or primitives.css',
+    ]);
+  });
+
+  it('does not judge component stylesheets at the primitives stage', () => {
+    expect(checkSplit('primitives', input({ others: ['textarea { margin: 0; }'] }))).toEqual([]);
+  });
+});
+
+/* eslint-disable security/detect-non-literal-fs-filename -- paths are the renderer's stylesheets and components, found under renderer/app */
 describe('the renderer today', () => {
+  const sheet = (file: string): { file: string; text: string } => ({
+    file,
+    text: readFileSync(file, 'utf8'),
+  });
+  const SHARED = ['renderer/app/globals.css', 'renderer/app/primitives.css'];
+  const components = globSync('renderer/app/**/*.css')
+    .filter((f) => !SHARED.includes(f))
+    .sort();
   const today = (): Input => ({
-    globals: {
-      file: 'renderer/app/globals.css',
-      text: readFileSync('renderer/app/globals.css', 'utf8'),
-    },
-    primitives: {
-      file: 'renderer/app/primitives.css',
-      text: readFileSync('renderer/app/primitives.css', 'utf8'),
-    },
-    others: [],
+    globals: sheet('renderer/app/globals.css'),
+    primitives: sheet('renderer/app/primitives.css'),
+    others: components.map(sheet),
     layout: readFileSync('renderer/app/layout.tsx', 'utf8'),
   });
 
-  it('holds the primitives stage (css-02); css-03 makes it hold all', () => {
-    expect(checkSplit('primitives', today())).toEqual([]);
-    expect(checkSplit('all', today()).length).toBeGreaterThan(0);
+  it('holds every stage (css-03): globals.css has no component rule left', () => {
+    expect(checkSplit('all', today())).toEqual([]);
+  });
+
+  it('keeps each component stylesheet beside a component that imports it', () => {
+    expect(components.length).toBeGreaterThan(0);
+    for (const file of components) {
+      const component = readFileSync(file.replace(/\.css$/, '.tsx'), 'utf8');
+      const name = file.slice(file.lastIndexOf('/') + 1);
+      expect(component, file).toContain(`import './${name}';`);
+    }
   });
 });
+/* eslint-enable security/detect-non-literal-fs-filename -- end of the disable above */

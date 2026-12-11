@@ -1,5 +1,6 @@
 import { KeyStatusSchema } from '../../src/shared/ipc';
 import { watchKeyPushes, watchKeyStatus, type KeyView } from '../../src/shared/keyGate';
+import './KeyGate.css';
 
 /**
  * Reports the key's status from main through onView (see watchKeyStatus), or no-bridge outside
