@@ -473,10 +473,10 @@
     "behavior": "scripts/check-no-visual-change builds origin/main and the current tree inside the e2e container, drives both through every screen and state (Home, Session with Markdown and pending attachments, Notes, Settings with key missing, ok, invalid and confirming removal, voice and usage, Agents in Builder mode, the key gate, the mic notice and hold-to-talk on, plus hover, focus-visible and disabled controls) in light, dark and reduced motion, and fails on any difference in any element's computed style or any pixel of the screenshots. It also fails if any selector in the built CSS matches no element in any captured state. Nothing is committed as a baseline",
     "depends_on": [],
     "risky": false,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/css-01",
     "verify": null,
-    "pr": null
+    "pr": "https://github.com/egPlusPlus/apoco/pull/41"
   },
   {
     "id": "css-02",
