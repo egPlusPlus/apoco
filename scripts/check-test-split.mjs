@@ -9,18 +9,20 @@
 // - the same code, read from the source (scripts/test-split.mjs): every module-level
 //   describe/it/test block whole, and every other module-level statement of the old file moved
 //   unchanged (export aside) into the new files or the new helpers they import, hooks staying
-//   with the state they reset;
+//   with the state they reset, and imports binding what they bound; new helpers are followed
+//   through each other's imports, and a helper that existed on the base ref must be unchanged;
+// - vitest.config.mts sets test.isolate: true (a helper's module-level hooks run per file only then);
 // - every new file passes run alone, and again run alone with --sequence.shuffle (the seed is
 //   printed, so a failure can be rerun).
-// A new helper is a relative import of a new file that doesn't exist on the base ref.
 // Exit 0 when all hold, 1 with the differences listed otherwise, 2 on bad arguments.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, normalize } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { z } from 'zod';
-import { compareSplit, withoutBaseCopies } from './test-split.mjs';
+import { compareSplit, isolationProblem, resolve, withoutBaseCopies } from './test-split.mjs';
 
 const USAGE =
   "usage: scripts/check-test-split <old test file> <new file or 'glob'>... [--base <ref>] [--max-lines <n>]";
@@ -145,32 +147,48 @@ compare(
 );
 
 /**
- * The relative .ts imports of files that are new since the base ref: the helpers a split made.
+ * Every repository file the new files import, directly or through another new file: those not
+ * on the base ref are helpers the split made, and those on it are helpers it may only reuse.
  * @param {string[]} files
  */
-function newHelpers(files) {
+function helpers(files) {
   /** @type {Set<string>} */
-  const found = new Set();
-  for (const file of files) {
+  const made = new Set();
+  /** @type {Set<string>} */
+  const reused = new Set();
+  const todo = [...files];
+  for (let file = todo.pop(); file !== undefined; file = todo.pop()) {
     const src = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
     for (const s of src.statements) {
       if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier)) continue;
-      const spec = s.moduleSpecifier.text;
-      if (!spec.startsWith('.')) continue;
-      const path = normalize(join(dirname(file), spec.replace(/\.js$/, '.ts')));
-      const onBase =
-        spawnSync('git', ['cat-file', '-e', `${base}:${path}`], { stdio: 'ignore' }).status === 0;
-      if (existsSync(path) && !onBase) found.add(path);
+      if (!s.moduleSpecifier.text.startsWith('.')) continue;
+      const path = resolve(file, s.moduleSpecifier.text);
+      if (!existsSync(path) || made.has(path) || reused.has(path) || files.includes(path)) continue;
+      if (spawnSync('git', ['cat-file', '-e', `${base}:${path}`]).status === 0) reused.add(path);
+      else {
+        made.add(path);
+        todo.push(path);
+      }
     }
   }
-  return [...found];
+  return { made: [...made], reused: [...reused] };
 }
 
 // Same code, read from the source.
+const { made, reused } = helpers(newFiles);
+for (const path of reused) {
+  const diff = execFileSync('git', ['diff', base, '--', path], { encoding: 'utf8' });
+  if (diff !== '') problems.push(`${path} existed on ${base} and changed:\n${diff}`);
+}
+const config = z
+  .object({ default: z.object({ test: z.object({ isolate: z.boolean().optional() }).optional() }) })
+  .parse(await import(pathToFileURL('vitest.config.mts').href));
+const isolation = isolationProblem(config.default);
+if (isolation !== undefined) problems.push(isolation);
 problems.push(
   ...compareSplit(
     { path: oldFile, text: readFileSync(copy, 'utf8') },
-    [...newFiles, ...newHelpers(newFiles)].map((path) => ({
+    [...newFiles, ...made].map((path) => ({
       path,
       text: readFileSync(path, 'utf8'),
     })),

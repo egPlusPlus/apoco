@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { compareSplit, withoutBaseCopies } from '../../scripts/test-split.mjs';
+import { compareSplit, isolationProblem, withoutBaseCopies } from '../../scripts/test-split.mjs';
+import vitestConfig from '../../vitest.config.mjs';
 
 // scripts/check-test-split's source comparison, fed a small split and the mutations the test-02
 // review found that its first version let through.
@@ -74,11 +75,15 @@ describe('two', () => {
 `;
 
 const old = { path: 'old.test.ts', text: OLD };
-const split = (changes: { helper?: string; one?: string; two?: string } = {}) =>
+const split = (
+  changes: { helper?: string; one?: string; two?: string } = {},
+  more: { path: string; text: string }[] = [],
+) =>
   compareSplit(old, [
     { path: 'helpers/setup.ts', text: changes.helper ?? HELPER },
     { path: 'one.test.ts', text: changes.one ?? ONE },
     { path: 'two.test.ts', text: changes.two ?? TWO },
+    ...more,
   ]);
 
 describe('compareSplit', () => {
@@ -142,6 +147,62 @@ describe('compareSplit', () => {
     expect(split({ one: `${ONE}\nafterEach(() => undefined);\n` })).toEqual([
       'one.test.ts: not in the old file: afterEach(() => undefined);',
     ]);
+  });
+});
+
+describe('compareSplit on imports', () => {
+  it('catches a hook imported under another hook’s name, in a helper or a test file', () => {
+    expect(
+      split({
+        helper: HELPER.replace(
+          "import { afterEach } from 'vitest';",
+          "import { afterAll as afterEach } from 'vitest';",
+        ),
+      }),
+    ).toEqual([
+      'helpers/setup.ts: imports afterEach as afterAll from vitest; the old file had afterEach from vitest',
+    ]);
+    expect(
+      split({
+        two: TWO.replace(
+          'import { afterEach, describe',
+          'import { beforeAll as afterEach, describe',
+        ),
+      }),
+    ).toEqual([
+      'two.test.ts: imports afterEach as beforeAll from vitest; the old file had afterEach from vitest',
+    ]);
+  });
+
+  it('catches a name imported from somewhere that is neither the old source nor a new file', () => {
+    expect(
+      split({ one: ONE.replace("from './helpers/setup.js'", "from './helpers/other.js'") }),
+    ).toEqual([
+      'one.test.ts: imports QUESTION as QUESTION from helpers/other.ts; the old file had no such import, and it is not a new file’s own export',
+      'one.test.ts: imports setup as setup from helpers/other.ts; the old file had no such import, and it is not a new file’s own export',
+    ]);
+  });
+
+  it('catches a helper of a helper that replaces a hook', () => {
+    const hooks = { path: 'helpers/hooks.ts', text: 'export function afterEach(_: unknown) {}\n' };
+    const helper = HELPER.replace(
+      "import { afterEach } from 'vitest';",
+      "import { afterEach } from './hooks.js';",
+    );
+    expect(split({ helper }, [hooks])).toEqual([
+      'helpers/hooks.ts: not in the old file: function afterEach(_: unknown) {}',
+      'helpers/setup.ts: imports afterEach as afterEach from helpers/hooks.ts; the old file had afterEach from vitest',
+      "helpers/hooks.ts: declares afterEach but doesn't run the hook: afterEach(async () => {",
+    ]);
+  });
+});
+
+describe('isolationProblem', () => {
+  it('refuses a config without isolate: true, and this repo’s config has it', () => {
+    expect(isolationProblem({ test: { isolate: false } })).toMatch(/must set test\.isolate: true/);
+    expect(isolationProblem({ test: {} })).toMatch(/must set test\.isolate: true/);
+    expect(isolationProblem({ test: { isolate: true } })).toBeUndefined();
+    expect(isolationProblem(vitestConfig)).toBeUndefined();
   });
 });
 

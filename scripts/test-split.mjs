@@ -8,8 +8,12 @@
 // - the rest of the old file's module-level code (constants, functions, hooks; not imports) is
 //   moved, not changed: every such statement in a new file or one of its new helpers equals one
 //   of the old file's, with `export` dropped, and each old statement is somewhere;
+// - imports bind the same things: a name the old file imported comes from the same module under
+//   the same imported name (no `afterAll as afterEach`); any other import is a name a new
+//   file or helper exports, under its own name;
 // - hooks stay with their state: a file or helper that declares anything a module-level hook of
 //   the old file uses (`telemetry` for the afterEach that shuts it down) runs that hook itself.
+import { posix } from 'node:path';
 import ts from 'typescript';
 
 const BLOCKS = new Set(['describe', 'it', 'test']);
@@ -19,6 +23,17 @@ const HOOKS = new Set(['afterEach', 'beforeEach', 'afterAll', 'beforeAll']);
 function root(e) {
   while (ts.isCallExpression(e) || ts.isPropertyAccessExpression(e)) e = e.expression;
   return ts.isIdentifier(e) ? e.text : '';
+}
+
+/**
+ * A module specifier as a repository path (relative ones, with .js read as .ts), else as written.
+ * @param {string} from the importing file
+ * @param {string} spec
+ */
+export function resolve(from, spec) {
+  return spec.startsWith('.')
+    ? posix.normalize(posix.join(posix.dirname(from), spec.replace(/\.js$/, '.ts')))
+    : spec;
 }
 
 /**
@@ -32,8 +47,22 @@ export function parse(path, text) {
   const blocks = new Map();
   /** @type {{ text: string, hook: boolean, names: Set<string>, declares: Set<string> }[]} */
   const statements = [];
+  /** @type {Map<string, { module: string, name: string }>} local name -> what it binds */
+  const imports = new Map();
   for (const s of src.statements) {
-    if (ts.isImportDeclaration(s)) continue;
+    if (ts.isImportDeclaration(s)) {
+      if (!ts.isStringLiteral(s.moduleSpecifier)) continue;
+      const module = resolve(path, s.moduleSpecifier.text);
+      const clause = s.importClause;
+      if (clause?.name) imports.set(clause.name.text, { module, name: 'default' });
+      const bindings = clause?.namedBindings;
+      if (bindings && ts.isNamespaceImport(bindings))
+        imports.set(bindings.name.text, { module, name: '*' });
+      if (bindings && ts.isNamedImports(bindings))
+        for (const e of bindings.elements)
+          imports.set(e.name.text, { module, name: (e.propertyName ?? e.name).text });
+      continue;
+    }
     if (ts.isExpressionStatement(s) && ts.isCallExpression(s.expression)) {
       const kind = root(s.expression.expression);
       const [title] = s.expression.arguments;
@@ -77,7 +106,7 @@ export function parse(path, text) {
       HOOKS.has(root(s.expression.expression));
     statements.push({ text: body, hook, names, declares });
   }
-  return { blocks, statements };
+  return { blocks, statements, imports };
 }
 
 /**
@@ -121,6 +150,19 @@ export function compareSplit(old, units) {
     if (!seen.has(s.text))
       problems.push(`dropped from the old file: ${s.text.split('\n')[0] ?? ''}`);
 
+  const unitPaths = new Set(units.map((u) => u.path));
+  for (const u of now)
+    for (const [local, bound] of u.imports) {
+      const before = was.imports.get(local);
+      const same = before
+        ? before.module === bound.module && before.name === bound.name
+        : unitPaths.has(bound.module) && bound.name === local;
+      if (!same)
+        problems.push(
+          `${u.path}: imports ${local} as ${bound.name} from ${bound.module}; ${before ? `the old file had ${before.name} from ${before.module}` : 'the old file had no such import, and it is not a new file’s own export'}`,
+        );
+    }
+
   for (const hook of was.statements.filter((s) => s.hook)) {
     for (const u of now) {
       const state = u.statements.flatMap((s) => [...s.declares]).filter((d) => hook.names.has(d));
@@ -139,4 +181,16 @@ export function compareSplit(old, units) {
  */
 export function withoutBaseCopies(paths) {
   return [...new Set(paths)].filter((f) => !/(^|\/)__split_base_/.test(f)).sort();
+}
+
+/**
+ * Hooks a helper registers at module level run in each test file only while vitest gives every
+ * file its own module graph; with isolation off they register once, for the first file.
+ * @param {{ test?: { isolate?: boolean | undefined } | undefined }} config vitest.config.mts's default export
+ * @returns {string | undefined}
+ */
+export function isolationProblem(config) {
+  return config.test?.isolate === true
+    ? undefined
+    : 'vitest.config.mts must set test.isolate: true: hooks moved into a shared helper run per file only when each file is isolated';
 }
