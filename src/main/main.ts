@@ -161,7 +161,7 @@ function wireIpc(c: Core): void {
       claude.forget();
     },
   });
-  const transport = selectClaudeTransport(c.env, app);
+  const transport = selectClaudeTransport(c.env, app, { tracer: c.telemetry.tracer, log });
   // Turn and key events outlive the window that caused them: they go to every app window.
   const events = appWindowsSink(() => webContents.getAllWebContents());
   // Every key status change reaches every window; a 401 makes that key invalid (key-04).

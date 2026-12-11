@@ -1,7 +1,10 @@
+import type { Tracer } from '@opentelemetry/api';
 import sharp from 'sharp';
 import { z } from 'zod';
 import type { AppEnv } from '../../shared/env.js';
 import type { Fetch } from '../key/claudeSdk.js';
+import type { Logger } from '../log/logger.js';
+import { loadRecording, recordingFetch, replayTransport } from './recording.js';
 import { invalidMessages, lastImages } from './requestShape.js';
 
 /** How ClaudeClient reaches Anthropic: the SDK's own fetch unless set. */
@@ -62,17 +65,47 @@ export const SCRIPTED_ROUTE = 'answer';
 /** Time between the scripted reply's chunks: slow enough for an e2e test to press Stop. */
 export const SCRIPTED_CHUNK_MS = 120;
 
+/** What record and replay report through: sizes, ids and agent names only. */
+export interface TransportDeps {
+  readonly tracer: Tracer;
+  readonly log: Pick<Logger, 'info' | 'error'>;
+}
+
 /**
- * Real Anthropic, except with APOCO_ENV=ci, where nothing is ever sent: a scripted reply when
- * APOCO_TEST_CLAUDE=fake (or fake-markdown) and the app is unpackaged, otherwise a transport
- * that is always offline. So CI and e2e runs can't spend tokens or send a test key anywhere.
+ * Real Anthropic, except with APOCO_ENV=ci, where nothing is ever sent: in an unpackaged app a
+ * recording's replies when APOCO_TEST_REPLAY is set, a scripted reply when APOCO_TEST_CLAUDE=fake
+ * (or fake-markdown), otherwise a transport that is always offline. So CI and e2e runs can't
+ * spend tokens or send a test key anywhere. With APOCO_ENV=dev in an unpackaged app and an
+ * explicit APOCO_RECORD, real Anthropic with every call saved there (test-01; owner only), and
+ * no retries, so each call in the recording is one the app made.
  */
 export function selectClaudeTransport(
   env: AppEnv,
   app: { readonly isPackaged: boolean },
+  deps: TransportDeps,
 ): ClaudeTransport {
-  if (env.APOCO_ENV !== 'ci') return {};
-  if (env.APOCO_TEST_CLAUDE !== undefined && !app.isPackaged) {
+  if (env.APOCO_ENV !== 'ci') {
+    if (env.APOCO_RECORD === undefined || env.APOCO_ENV !== 'dev' || app.isPackaged) return {};
+    const upstream: Fetch = (input, init) => fetch(input, init);
+    return {
+      fetch: recordingFetch({ dir: env.APOCO_RECORD, upstream, ...deps }),
+      maxRetries: 0,
+    };
+  }
+  if (app.isPackaged) return { fetch: offlineFetch, maxRetries: 0 };
+  if (env.APOCO_TEST_REPLAY !== undefined) {
+    const replay = replayTransport(loadRecording(env.APOCO_TEST_REPLAY), {
+      onProblem: (message, agent) => {
+        deps.log.error(message, agent === undefined ? {} : { agent });
+      },
+      // So an e2e run can tell every recorded call was used.
+      onServe: (agent, remaining) => {
+        deps.log.info('claude.replay served', { agent, remaining });
+      },
+    });
+    return { fetch: replay.fetch, maxRetries: 0 };
+  }
+  if (env.APOCO_TEST_CLAUDE !== undefined) {
     const reply =
       env.APOCO_TEST_CLAUDE === 'fake-markdown' ? SCRIPTED_MARKDOWN_REPLY : SCRIPTED_TUTOR_REPLY;
     return { fetch: scriptedTutorFetch(reply), maxRetries: 0 };

@@ -5,3 +5,4 @@ renderer/out
 prototype
 architecture
 package-lock.json
+tests/fixtures/recordings

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Records one real tutoring session for replay tests (test-01). OWNER ONLY: it runs the app against
+# Anthropic with your own key and spends tokens. Agents and CI never run this.
+#   scripts/record-session tests/fixtures/recordings/<name>
+# Read docs/recording.md first. It only builds, sets the environment and launches the app:
+#   - APOCO_RECORD=<folder>: every Claude request and reply is saved there, one file per call.
+#     Request headers (which carry the key) are never written, and a file holding sk-ant- or your
+#     key is refused (ABORTED.txt says so; record again).
+#   - A fresh, empty data folder, so none of your own notes or learning data can reach the
+#     recording. You enter your key again in that profile; use a made-up sample note. The folder
+#     (your encrypted key, the database, logs) is deleted when this script exits, however it exits.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+DIR=${1:?usage: scripts/record-session <empty folder, e.g. tests/fixtures/recordings/my-session>}
+case "$DIR" in /*) ;; *) DIR="$PWD/$DIR" ;; esac
+if [ -e "$DIR" ] && [ -n "$(ls -A "$DIR")" ]; then
+  echo "record-session: $DIR must be empty or not exist" >&2
+  exit 1
+fi
+# The temp profile holds your encrypted key, a database and logs: removed on every exit.
+DATA=$(mktemp -d)
+cleanup() { rm -rf "$DATA"; }
+trap cleanup EXIT
+[ -d node_modules ] || npm ci
+npm run -s build
+echo "Recording into $DIR (temporary profile $DATA, removed when this script exits)."
+echo "Quit the app when you're done."
+status=0
+APOCO_ENV=dev APOCO_DATA_DIR="$DATA" APOCO_RECORD="$DIR" npx electron . || status=$?
+
+echo
+[ "$status" = 0 ] || echo "record-session: the app exited with status $status" >&2
+echo "Before committing, read every file in $DIR (see docs/recording.md):"
+if [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then ls -1 "$DIR"; else echo "(nothing was recorded)"; fi
+if [ -e "$DIR/ABORTED.txt" ]; then
+  echo "ABORTED: a call held a key. Do not commit this folder; record again." >&2
+  status=1
+fi
+if grep -rl 'sk-ant-' "$DIR" >/dev/null 2>&1; then
+  echo "A file holds sk-ant-: do not commit this folder." >&2
+  status=1
+fi
+exit "$status"

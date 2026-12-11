@@ -12,6 +12,7 @@ import { z } from 'zod';
 import type { Db } from '../db/db.js';
 import type { ApiKey } from '../key/apiKey.js';
 import { createClaudeSdk, type Fetch } from '../key/claudeSdk.js';
+import { withCallAgent } from './callAgent.js';
 import { recordAgentRun, type AgentRun, type StopReason } from './agentRuns.js';
 import { CLAUDE_MODEL, effortFor, STOP_REASONS, type AgentName } from './agents.js';
 import { classifyThrown, errorClassName, PARSE_ERROR_NAME, type ClaudeError } from './errors.js';
@@ -197,7 +198,7 @@ export class ClaudeClient {
           let outcome: Outcome<T>;
           let attempt: Attempt | undefined;
           try {
-            attempt = start();
+            attempt = withCallAgent(meta.agent, start);
             message = await attempt.message;
             outcome = interpretStop(message) ?? interpret(message);
           } catch (error: unknown) {
