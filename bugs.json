@@ -414,6 +414,13 @@
           "runs": 1,
           "fails": 1,
           "conditions": "CI e2e"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "CI on PR #47 head 0cc5ff2",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "CI e2e"
         }
       ],
       "runs": 555,
@@ -474,6 +481,6 @@
     "regression_test": null,
     "branch": null,
     "pr": null,
-    "notes": "Unconfirmed by a timed repro. Touches src/ notes code (risky area), so its PR waits for the owner."
+    "notes": "Unconfirmed by a timed repro. Touches src/ notes code (risky area), so its PR waits for the owner. bug-011 reviewer: the switching-folders test doesn't catch a generation check moved to the top of the loop (a switch during the last read would record the old folder); the bug-030 fix needs a test that holds the last read."
   }
 ]
