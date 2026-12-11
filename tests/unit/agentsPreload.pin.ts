@@ -1,7 +1,7 @@
 import { ipcPreload } from '../../src/main/claude/agentsPreload.js';
 import { request, type PreloadPin } from './helpers/preloadPin.js';
 
-/** The agents feature's part of window.apoco, in full; agentsPreload.test.ts pins it. */
+/** The agents feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 export const pin: PreloadPin = {
   feature: 'agents',
   preload: ipcPreload,

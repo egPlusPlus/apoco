@@ -1,7 +1,7 @@
 import { ipcPreload } from '../../src/main/usage/usagePreload.js';
 import type { PreloadPin } from './helpers/preloadPin.js';
 
-/** The usage feature's part of window.apoco, in full; usagePreload.test.ts pins it. */
+/** The usage feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 export const pin: PreloadPin = {
   feature: 'usage',
   preload: ipcPreload,

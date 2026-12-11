@@ -8,7 +8,7 @@ const TURN_TYPES = new Map([
   ['turn:error', 'error'],
 ]);
 
-/** The turn feature's part of window.apoco, in full; turnPreload.test.ts pins it. */
+/** The turn feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 export const pin: PreloadPin = {
   feature: 'turn',
   preload: ipcPreload,

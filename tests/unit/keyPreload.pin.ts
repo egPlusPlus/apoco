@@ -1,7 +1,7 @@
 import { ipcPreload } from '../../src/main/key/keyPreload.js';
 import type { PreloadPin } from './helpers/preloadPin.js';
 
-/** The key feature's part of window.apoco, in full; keyPreload.test.ts pins it. */
+/** The key feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 export const pin: PreloadPin = {
   feature: 'key',
   preload: ipcPreload,

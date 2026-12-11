@@ -1,7 +1,7 @@
 import { ipcPreload } from '../../src/main/sessions/sessionPreload.js';
 import { request, type PreloadPin } from './helpers/preloadPin.js';
 
-/** The session feature's part of window.apoco, in full; sessionPreload.test.ts pins it. */
+/** The session feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 export const pin: PreloadPin = {
   feature: 'session',
   preload: ipcPreload,

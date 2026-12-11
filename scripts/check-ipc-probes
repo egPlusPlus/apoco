@@ -6,8 +6,8 @@
 #   - each passes the typecheck, its own test and scripts/check-ipc-registry --all;
 #   - git merge-tree merges the two branches with no conflict.
 # With --methods (ipc-05), each probe also pins the window.apoco method it adds, in its own
-# tests/unit/probe<Name>Preload.pin.ts and .test.ts, and every unit test must pass on each probe
-# branch and on the two merged: adding a method edits no shared test.
+# tests/unit/probe<Name>Preload.pin.ts (preloadSurface runs every pin), and every unit test must
+# pass on each probe branch and on the two merged: adding a method edits no shared test.
 # Touches nothing in this checkout: the worktrees and branches are removed on exit.
 #   scripts/check-ipc-probes [--methods]
 set -euo pipefail
@@ -159,12 +159,6 @@ export const pin: PreloadPin = {
   channels: { invoke: ['probe-$p:ping'], sendSync: [], on: [] },
   counts: [1, 0, 0],
 };
-EOF
-  cat >"$dir/tests/unit/probe${P}Preload.test.ts" <<EOF
-import { pinPreload } from './helpers/preloadPin.js';
-import { pin } from './probe${P}Preload.pin.js';
-
-pinPreload(pin);
 EOF
 }
 

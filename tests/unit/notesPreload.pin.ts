@@ -1,7 +1,7 @@
 import { ipcPreload } from '../../src/main/notes/notesPreload.js';
 import type { PreloadPin } from './helpers/preloadPin.js';
 
-/** The notes feature's part of window.apoco, in full; notesPreload.test.ts pins it. */
+/** The notes feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 export const pin: PreloadPin = {
   feature: 'notes',
   preload: ipcPreload,

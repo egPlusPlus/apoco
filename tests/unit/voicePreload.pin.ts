@@ -1,7 +1,7 @@
 import { ipcPreload } from '../../src/main/voice/voicePreload.js';
 import type { PreloadPin } from './helpers/preloadPin.js';
 
-/** The voice feature's part of window.apoco, in full; voicePreload.test.ts pins it. */
+/** The voice feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 export const pin: PreloadPin = {
   feature: 'voice',
   preload: ipcPreload,

@@ -1,7 +1,7 @@
 import { ipcPreload } from '../../src/main/attachments/attachmentPreload.js';
 import type { PreloadPin } from './helpers/preloadPin.js';
 
-/** The attachment feature's part of window.apoco, in full; attachmentPreload.test.ts pins it. */
+/** The attachment feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 const image = new Uint8Array([9, 8, 7]);
 
 export const pin: PreloadPin = {

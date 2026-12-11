@@ -1,15 +1,15 @@
 import type { IpcRenderer } from 'electron';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// How a feature pins its part of window.apoco (ipc-05). Each feature declares its methods in its
-// own tests/unit/<name>Preload.pin.ts and runs pinPreload on them from its own
-// tests/unit/<name>Preload.test.ts; tests/unit/preloadSurface.test.ts checks that every method
-// window.apoco exposes is pinned by exactly one feature. Nothing here lists a feature, so adding
-// a method edits no shared file.
+// How a feature pins its part of window.apoco (ipc-05). Each feature states its methods in its own
+// tests/unit/<name>Preload.pin.ts; tests/unit/preloadSurface.test.ts finds every pin, runs
+// pinPreload on each, and checks that the pins cover the preload exactly. Nothing here lists a
+// feature, so adding a method edits no shared file.
 //
 // The real preload (src/main/preload.ts) is loaded against a fake electron that records every
-// ipcRenderer call, and each method is called through the window.apoco it exposes: what is pinned
-// is what crosses IPC, whichever files define it.
+// ipcRenderer call (the test file mocks 'electron' with `fakeElectron.electron`, hoisted, so every
+// module sees it), and each method is called through the window.apoco it exposes: what is pinned
+// is what crosses IPC, whichever files define it and however they reach ipcRenderer.
 
 /** One ipcRenderer call, as the fake electron recorded it. */
 export interface Recorded {
@@ -73,7 +73,7 @@ function isMethod(value: unknown): value is Method {
 }
 
 /** A fake electron: any ipcRenderer method is recorded, so a send, once or postMessage shows up as itself. */
-function fakeElectron() {
+function makeFakeElectron() {
   const calls: Recorded[] = [];
   const exposed: { name: string; api: unknown }[] = [];
   let replies = 0;
@@ -100,6 +100,9 @@ function fakeElectron() {
   return { calls, exposed, ipcRenderer, electron: { ipcRenderer, contextBridge } };
 }
 
+/** The one fake electron of a test file; mock 'electron' with its `electron`, hoisted. */
+export const fakeElectron = makeFakeElectron();
+
 /** The preload, loaded against a fake electron: what it exposed and what it called while loading. */
 export interface LoadedPreload {
   readonly calls: Recorded[];
@@ -110,10 +113,16 @@ export interface LoadedPreload {
   readonly ipcRenderer: IpcRenderer;
 }
 
-/** Loads src/main/preload.ts against a fake electron. Call once per test file, in beforeAll. */
-export async function loadPreload(): Promise<LoadedPreload> {
-  const fake = fakeElectron();
-  vi.doMock('electron', () => fake.electron);
+let loading: Promise<LoadedPreload> | undefined;
+
+/** Loads src/main/preload.ts against `fakeElectron`, once per test file; 'electron' must be mocked. */
+export function loadPreload(): Promise<LoadedPreload> {
+  loading ??= load();
+  return loading;
+}
+
+async function load(): Promise<LoadedPreload> {
+  const fake = fakeElectron;
   await import('../../../src/main/preload.js');
   const callsAtLoad = fake.calls.splice(0);
   const api: unknown = fake.exposed[0]?.api;
@@ -149,9 +158,9 @@ function registrations(calls: readonly Recorded[]): { channel: unknown; handler:
   });
 }
 
-/** Pins one feature's part of window.apoco: call once, at the top of the feature's test file. */
-export function pinPreload(pin: PreloadPin): void {
-  describe(`window.apoco: the ${pin.feature} feature's methods`, () => {
+/** Pins one feature's part of window.apoco (`file` is its pin's file, for the test names). */
+export function pinPreload(pin: PreloadPin, file: string): void {
+  describe(`${file}: the ${pin.feature} feature's part of window.apoco`, () => {
     let loaded: LoadedPreload;
 
     beforeAll(async () => {

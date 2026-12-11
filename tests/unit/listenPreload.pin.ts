@@ -1,7 +1,7 @@
 import { ipcPreload } from '../../src/main/voice/listenPreload.js';
 import { request, type PreloadPin } from './helpers/preloadPin.js';
 
-/** The listen feature's part of window.apoco, in full; listenPreload.test.ts pins it. */
+/** The listen feature's part of window.apoco, in full; tests/unit/preloadSurface.test.ts runs it. */
 const pcm = new Uint8Array([1, 2, 3, 4]);
 
 export const pin: PreloadPin = {

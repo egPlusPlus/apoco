@@ -1,23 +1,25 @@
-/* eslint-disable security/detect-non-literal-fs-filename -- fixed paths inside this repository */
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { discover, ROOT } from '../../scripts/ipc-registry.mjs';
 import {
   loadPreload,
   pinnedChannels,
   pinnedNames,
+  pinPreload,
   type LoadedPreload,
   type PreloadPin,
 } from './helpers/preloadPin.js';
 
 // What the window can reach through window.apoco is pinned feature by feature (ipc-05): each
 // feature states its methods, channels, call kinds, arguments and events in its own
-// tests/unit/<name>Preload.pin.ts and pins them from its own <name>Preload.test.ts, through
-// tests/unit/helpers/preloadPin.ts. This file holds no feature's details: it finds the pins and
-// checks that together they cover everything the preload exposes, each method exactly once.
+// tests/unit/<name>Preload.pin.ts. This file holds no feature's details: it finds every pin and
+// every feature's ipcPreload module, runs every pin (tests/unit/helpers/preloadPin.ts), and checks
+// that together they cover the preload exactly: each module, method and channel once.
 
-const HERE = __dirname;
+// Hoisted above every import, so the preload and every feature module get the recording fake.
+vi.mock('electron', async () => (await import('./helpers/preloadPin.js')).fakeElectron.electron);
 
 const isList = (v: unknown): v is readonly unknown[] => Array.isArray(v);
 
@@ -46,10 +48,11 @@ function isPin(value: unknown): value is PreloadPin {
 /** Every pin module next to this file, by file name. */
 async function findPins(): Promise<Map<string, PreloadPin>> {
   const pins = new Map<string, PreloadPin>();
-  for (const file of readdirSync(HERE)
+  const files = readdirSync(__dirname)
     .filter((f) => f.endsWith('.pin.ts'))
-    .sort()) {
-    const module: unknown = await import(pathToFileURL(join(HERE, file)).href);
+    .sort();
+  for (const file of files) {
+    const module: unknown = await import(pathToFileURL(join(__dirname, file)).href);
     const pin = typeof module === 'object' && module !== null && 'pin' in module && module.pin;
     if (!isPin(pin)) throw new Error(`${file} exports no pin`);
     pins.set(file, pin);
@@ -57,25 +60,52 @@ async function findPins(): Promise<Map<string, PreloadPin>> {
   return pins;
 }
 
+/** Every feature module's ipcPreload, by path, as scripts/ipc-registry.mjs finds them. */
+async function findPreloads(): Promise<Map<string, unknown>> {
+  const preloads = new Map<string, unknown>();
+  for (const path of discover().preloads) {
+    const module: unknown = await import(pathToFileURL(join(ROOT, path)).href);
+    const exported = typeof module === 'object' && module !== null && 'ipcPreload' in module;
+    preloads.set(path, exported ? module.ipcPreload : undefined);
+  }
+  return preloads;
+}
+
 /** How many times each value appears, for the ones that appear other than once. */
-function notOnce(values: readonly string[], expected: readonly string[]): Map<string, number> {
-  const counts = new Map<string, number>(expected.map((v) => [v, 0]));
+function notOnce<T>(values: readonly T[], expected: readonly T[]): Map<T, number> {
+  const counts = new Map<T, number>(expected.map((v) => [v, 0]));
   for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
   return new Map([...counts].filter(([, n]) => n !== 1));
 }
 
-let loaded: LoadedPreload;
-let pins: Map<string, PreloadPin>;
+describe('preload', async () => {
+  const pins = await findPins();
+  const preloads = await findPreloads();
+  let loaded: LoadedPreload;
 
-beforeAll(async () => {
-  loaded = await loadPreload();
-  pins = await findPins();
-});
+  beforeAll(async () => {
+    loaded = await loadPreload();
+  });
 
-describe('preload', () => {
   it('exposes one object, as window.apoco, and calls nothing on ipcRenderer while loading', () => {
     expect(loaded.exposed.map((e) => e.name)).toEqual(['apoco']);
     expect(loaded.callsAtLoad).toEqual([]);
+  });
+
+  it("has every feature module's ipcPreload pinned by exactly one pin, and nothing else", () => {
+    expect(preloads.size).toBeGreaterThan(0);
+    const pathOf = new Map([...preloads].map(([path, preload]) => [preload, path]));
+    // A module no pin claims, or one claimed twice, shows up by its path with its count.
+    const claims = notOnce(
+      [...pins.values()].map((p) => p.preload),
+      [...preloads.values()],
+    );
+    expect([...claims].map(([preload, n]) => [pathOf.get(preload) ?? 'not a module', n])).toEqual(
+      [],
+    );
+    // A pin of anything but a feature module's ipcPreload shows up by its file.
+    const strays = [...pins].filter(([, pin]) => !pathOf.has(pin.preload)).map(([file]) => file);
+    expect(strays).toEqual([]);
   });
 
   it('has every method it exposes pinned by exactly one feature, and nothing else pinned', () => {
@@ -90,14 +120,6 @@ describe('preload', () => {
     expect(notOnce([...pins.values()].flatMap(pinnedChannels), [])).toEqual(new Map());
   });
 
-  it("runs every feature's pin from that feature's own test", () => {
-    expect(pins.size).toBeGreaterThan(0);
-    for (const file of pins.keys()) {
-      const test = file.replace(/\.pin\.ts$/, '.test.ts');
-      const source = readFileSync(join(HERE, test), 'utf8');
-      expect(source, test).toContain(`from './${file.replace(/\.ts$/, '.js')}'`);
-      expect(source, test).toMatch(/^pinPreload\(pin\);$/m);
-    }
-  });
+  // Every pin's own tests run from here, so no feature's file can skip its pin or swap in another.
+  for (const [file, pin] of pins) pinPreload(pin, file);
 });
-/* eslint-enable security/detect-non-literal-fs-filename -- end of file */
