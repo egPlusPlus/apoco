@@ -290,7 +290,7 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-/** How long quitting waits for features to store what they stopped (a turn's partial reply). */
+/** How long quitting waits for each feature to store what it stopped (a turn's partial reply). */
 const QUIT_SETTLE_MS = 2_000;
 let closing: Promise<void> | undefined;
 
@@ -300,7 +300,8 @@ let closing: Promise<void> | undefined;
  * and span, then flushes telemetry and closes the database. Never rejects.
  */
 async function closeDown(): Promise<void> {
-  // Each feature's close hook stops its work at once; the wait for them all comes after.
+  // Each feature's close hook stops its work at once; the waits, each up to QUIT_SETTLE_MS, come
+  // after, in closeOrder (turns, then notes' extraction).
   const settling = closeFeatures(features, QUIT_SETTLE_MS);
   // Ends a held mic's listen and kills any whisper-cli still running.
   listener?.close();

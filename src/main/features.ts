@@ -47,29 +47,47 @@ export interface Closable {
    * stopped has stored what it must (a streaming turn its partial reply, say).
    */
   close?(): Promise<void>;
+  /**
+   * Where this feature's wait comes when quitting, lowest first (default 0); features with the
+   * same order keep the registry's order. Turns wait first, then notes' extraction.
+   */
+  readonly closeOrder?: number;
 }
 
 /**
  * Quitting: starts every feature's close hook, so each stops its work before any waits, then
- * waits for all of them together for at most `settleMs`. The database closes after this, so
+ * waits for each in closeOrder, one after another, each for at most `settleMs` from when its
+ * own wait begins (the later ones keep running meanwhile). The database closes after this, so
  * each hook's last writes land first. Never rejects: a hook that fails stops being waited for,
- * and one that hangs is cut off at `settleMs` with the rest.
+ * and one that hangs is cut off at its `settleMs`.
  */
 export async function closeFeatures(
   features: readonly Closable[],
   settleMs: number,
 ): Promise<void> {
-  const closing = features.map(async (feature) => {
-    try {
-      await feature.close?.();
-    } catch {
-      // A hook that fails has nothing more to wait for; the others still get their time.
-    }
-  });
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, settleMs);
-  });
-  await Promise.race([Promise.all(closing), timeout]);
-  clearTimeout(timer);
+  const started = features.map((feature) => ({
+    order: feature.closeOrder ?? 0,
+    done: stop(feature),
+  }));
+  const byOrder = [...started].sort((a, b) => a.order - b.order);
+  for (const { done } of byOrder) {
+    if (done === undefined) continue;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, settleMs);
+    });
+    await Promise.race([done, timeout]);
+    clearTimeout(timer);
+  }
+}
+
+/** Runs a feature's close hook; its promise never rejects. Undefined if it has none. */
+function stop(feature: Closable): Promise<void> | undefined {
+  if (feature.close === undefined) return undefined;
+  try {
+    return feature.close().catch(() => undefined);
+  } catch {
+    // A hook that fails has nothing more to wait for; the others still get their time.
+    return undefined;
+  }
 }

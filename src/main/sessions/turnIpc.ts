@@ -116,6 +116,8 @@ export const ipcFeature: IpcFeature<'turns'> = {
     });
     return {
       deps: { turns },
+      // Waits first when quitting: a reply the learner is watching is stored before notes'.
+      closeOrder: 0,
       close: async () => {
         turns.abortAll();
         await turns.settled();

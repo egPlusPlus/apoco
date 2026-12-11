@@ -104,6 +104,8 @@ export const ipcFeature: IpcFeature<'notes'> = {
     void library.resume();
     return {
       deps: { notes: { store: library, pickFolder: pickNotesFolder, tracer } },
+      // Waits after turns when quitting.
+      closeOrder: 1,
       close: async () => {
         library.close();
         extraction.close();
