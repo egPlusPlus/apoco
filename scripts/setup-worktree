@@ -23,10 +23,13 @@ STAMP=node_modules/.apoco-setup-stamp
 WANT="$(git hash-object package-lock.json) node-$(node -p process.versions.modules)"
 if [ -z "$FORCE" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$WANT" ]; then
   echo "setup-worktree: node_modules already matches package-lock.json (--force to reinstall)"
+  node scripts/ipc-registry.mjs
   exit 0
 fi
 
 start=$SECONDS
 npm ci --prefer-offline --no-audit --no-fund
 echo "$WANT" >"$STAMP"
+# The IPC feature registries (git-ignored), so the editor and tsc see them from the start.
+node scripts/ipc-registry.mjs
 echo "setup-worktree: installed in $((SECONDS - start))s"

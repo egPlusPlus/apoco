@@ -15,6 +15,9 @@ playwright-report/
 .run/
 *.tsbuildinfo
 
+# IPC feature registries, written by scripts/ipc-registry.mjs (npm run gen)
+src/generated/
+
 # Claude Code local state
 .claude/worktrees/
 .claude/settings.local.json

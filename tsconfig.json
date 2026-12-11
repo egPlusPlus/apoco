@@ -11,8 +11,10 @@
   "include": [
     "tests/**/*.ts",
     "tests/e2e/*.cjs",
+    "scripts/*.mjs",
     "src/main/**/*.ts",
     "src/shared/**/*.ts",
+    "src/generated/**/*.ts",
     "vitest.config.mts",
     "playwright.config.ts"
   ]
