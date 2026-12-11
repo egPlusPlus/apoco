@@ -80,3 +80,5 @@
 {"t": "2026-12-11T10:48:18Z", "id": "ipc-05", "event": "review_done", "verdict": "clean", "head": "2d5b236", "round": 4}
 {"t": "2026-12-11T10:48:53Z", "id": "test-02", "event": "review_done", "verdict": "changes_needed", "head": "7932e23", "round": 2, "proven": 3}
 {"t": "2026-12-11T10:48:53Z", "id": "test-02", "event": "step_up", "effort": "medium", "reason": "second round with proven problems in the split check"}
+{"t": "2026-12-11T10:52:24Z", "id": "bug-027", "event": "go", "note": "blocking merges: 3 CI hits"}
+{"t": "2026-12-11T10:52:24Z", "id": "ipc-05", "event": "ci_failed", "head": "2d5b236", "cause": "bug-027"}

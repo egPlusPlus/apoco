@@ -379,7 +379,7 @@
     "repro": "scripts/e2e-linux tests/e2e/holdToTalk.spec.ts -g \"still replying waits in the composer\" --repeat-each=100 --workers=3",
     "severity": "high",
     "found_by": "grind",
-    "status": "open",
+    "status": "in_progress",
     "flake": {
       "hits": [
         {
@@ -400,13 +400,27 @@
           "runs": 5,
           "fails": 0,
           "conditions": "scripts/e2e-linux --repeat-each 5"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "CI run 48765795039 attempt 2 (PR #43)",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "CI e2e"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "CI run 48766624354 (fix/bug-011)",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "CI e2e"
         }
       ],
       "runs": 555,
       "fails": 30
     },
     "regression_test": null,
-    "branch": null,
+    "branch": "fix/bug-027",
     "pr": null
   },
   {
