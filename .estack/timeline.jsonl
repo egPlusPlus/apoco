@@ -36,3 +36,7 @@
 {"t": "2026-12-11T08:57:05Z", "id": "css-01", "event": "pr_opened", "pr": 41}
 {"t": "2026-12-11T08:57:05Z", "id": "css-01", "event": "review_started"}
 {"t": "2026-12-11T08:59:25Z", "id": "ipc-03", "event": "review_started", "round": 3, "head": "aa53e38"}
+{"t": "2026-12-11T09:09:06Z", "id": "ipc-03", "event": "review_done", "verdict": "clean", "head": "aa53e38", "round": 3}
+{"t": "2026-12-11T09:09:06Z", "id": "ipc-03", "event": "ci_done", "result": "pass", "head": "aa53e38"}
+{"t": "2026-12-11T09:09:06Z", "id": "ipc-03", "event": "merged", "pr": 39}
+{"t": "2026-12-11T09:09:14Z", "id": "ipc-04", "event": "go", "base": "0fe809c"}
