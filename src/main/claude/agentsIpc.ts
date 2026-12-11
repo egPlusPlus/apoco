@@ -11,7 +11,14 @@ import {
 } from '../../shared/agentsIpc.js';
 import type { Db } from '../db/db.js';
 import { guarded, type IpcLike } from '../ipcGuard.js';
-import { builderMode, listAgents, savePrompt, setBuilderMode } from './promptVersions.js';
+import type { IpcFeature } from '../ipcHandlers.js';
+import {
+  builderMode,
+  listAgents,
+  savePrompt,
+  seedPrompts,
+  setBuilderMode,
+} from './promptVersions.js';
 
 export interface AgentsIpcDeps {
   readonly db: Db;
@@ -63,3 +70,24 @@ export function registerAgentsIpc(ipc: IpcLike, deps: AgentsIpcDeps): void {
     run: (_span, mode) => setBuilderMode(db, mode),
   });
 }
+
+declare module '../ipcHandlers.js' {
+  interface IpcDeps {
+    readonly agents: AgentsIpcDeps;
+  }
+}
+
+/**
+ * The agents feature (Builder mode): prompt versions and the switch, kept in the database. Its
+ * factory seeds the shipped prompts as versions (a newer one never replaces your edit). Every
+ * factory runs synchronously at startup, before anything can call Claude, so they are in first.
+ */
+export const ipcFeature: IpcFeature<'agents'> = {
+  open: (app) => {
+    seedPrompts(app.db);
+    return { deps: { agents: { db: app.db, tracer: app.tracer } } };
+  },
+  register: (ipc, deps) => {
+    registerAgentsIpc(ipc, deps.agents);
+  },
+};

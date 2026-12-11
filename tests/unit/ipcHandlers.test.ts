@@ -1,4 +1,3 @@
-import { attachmentChannels } from '../../src/shared/attachmentIpc.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,11 +7,8 @@ import { DraftRevisions } from '../../src/main/sessions/draftRevisions.js';
 import type { IpcLike, IpcSenderEvent, IpcSyncListener } from '../../src/main/ipcGuard.js';
 import { registerIpc, type IpcDeps } from '../../src/main/ipcHandlers.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
+import { ipcContracts } from '../../src/generated/ipcContracts.js';
 import { channels, contract, keyEvents, type KeyStatus } from '../../src/shared/ipc.js';
-import { notesChannels } from '../../src/shared/notesIpc.js';
-import { sessionChannels, turnChannels, turnEvents } from '../../src/shared/sessionIpc.js';
-import { usageChannels } from '../../src/shared/usageIpc.js';
-import { agentsChannels } from '../../src/shared/agentsIpc.js';
 import { listenChannels, voicePrefsChannels } from '../../src/shared/listenIpc.js';
 
 // Every channel goes through one guard: only the app's own window may call, with exactly the
@@ -130,7 +126,7 @@ function setup() {
         return Promise.resolve({ ok: true, status: { state: 'missing' } });
       },
     },
-    // query:usage reads the same scratch database; its behavior is usageIpc.test.ts's.
+    // The usage feature reads the same scratch database; its behavior is usageIpc.test.ts's.
     sessions: scratch,
     voice: voice(),
     listen: listen(scratch),
@@ -168,22 +164,20 @@ describe('registerIpc', () => {
     expect(registered.sync.size).toBe(SYNC.length);
   });
 
-  it('the contract is every key, session, turn, notes, usage, agents, listen and attachment channel', () => {
+  it('the contract is every key and listen channel, and every feature module’s', () => {
     expect([...INVOKE, ...SYNC].sort()).toEqual(
       [
         ...ALL,
-        ...Object.values(sessionChannels),
-        ...Object.values(turnChannels),
-        ...Object.values(notesChannels),
-        ...Object.values(usageChannels),
-        ...Object.values(attachmentChannels),
-        ...Object.values(agentsChannels),
         ...Object.values(listenChannels),
         ...Object.values(voicePrefsChannels),
+        ...ipcContracts.flatMap((c) => [...c.invoke, ...c.sync]),
       ].sort(),
     );
-    expect(contract.events).toEqual([...Object.values(keyEvents), ...Object.values(turnEvents)]);
-    expect(SYNC).toEqual([sessionChannels.draftNow]);
+    expect(contract.events).toEqual([
+      ...Object.values(keyEvents),
+      ...ipcContracts.flatMap((c) => c.events),
+    ]);
+    expect(SYNC).toEqual(ipcContracts.flatMap((c) => c.sync));
   });
 
   it.each(ALL)('%s refuses a foreign or missing sender and runs nothing', async (channel) => {

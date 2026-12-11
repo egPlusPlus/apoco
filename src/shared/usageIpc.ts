@@ -1,12 +1,22 @@
 import { z } from 'zod';
+import type { IpcContract } from './ipc.js';
 
 /**
  * Token usage channels (architecture "Billing": Settings shows this month's tokens from
- * agent_runs). Kept apart from ipc.ts so usage work and key work don't edit the same lines.
+ * agent_runs). The usage feature module: main's half is src/main/usage/usageIpc.ts, the
+ * window's src/main/usage/usagePreload.ts.
  */
 export const usageChannels = {
   month: 'query:usage',
 } as const;
+
+/** The usage feature's part of the IPC contract (src/shared/ipc.ts). */
+export const ipcContract = {
+  feature: 'usage',
+  invoke: [usageChannels.month],
+  sync: [],
+  events: [],
+} as const satisfies IpcContract;
 
 /**
  * A token total as a decimal string. A month's sum can pass Number.MAX_SAFE_INTEGER only in
@@ -39,8 +49,10 @@ export function formatTokens(count: TokenCount): string {
   return BigInt(count).toLocaleString('en-US');
 }
 
-/** The usage half of window.apoco. */
-export interface UsageBridge {
-  /** This month's token sums from agent_runs. Read-only; costs nothing. */
-  usageThisMonth(): Promise<UsageMonth>;
+/** The usage part of window.apoco (src/main/usage/usagePreload.ts). */
+declare module './ipc.js' {
+  interface ApocoBridge {
+    /** This month's token sums from agent_runs. Read-only; costs nothing. */
+    usageThisMonth(): Promise<UsageMonth>;
+  }
 }

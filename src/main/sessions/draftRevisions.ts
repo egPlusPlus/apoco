@@ -1,3 +1,5 @@
+import { perApp } from '../features.js';
+
 /**
  * Which version of each session's draft main last wrote itself (key-04: a 401 puts the unsent
  * message back as the draft). A window's draft save names the revision it was typed against;
@@ -26,3 +28,6 @@ export class DraftRevisions {
     return (rev ?? 0) < this.current(sessionId);
   }
 }
+
+/** The app's one DraftRevisions, shared by the sessions and turns features. */
+export const appDrafts = perApp(() => new DraftRevisions());

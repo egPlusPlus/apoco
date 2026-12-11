@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { UsageMonthSchema, usageChannels } from '../../shared/usageIpc.js';
 import type { Db } from '../db/db.js';
 import { guarded, type IpcLike } from '../ipcGuard.js';
+import type { IpcFeature } from '../ipcHandlers.js';
 import { usageThisMonth } from './usageStore.js';
 
 export interface UsageIpcDeps {
@@ -30,3 +31,17 @@ export function registerUsageIpc(ipc: IpcLike, deps: UsageIpcDeps): void {
     },
   });
 }
+
+declare module '../ipcHandlers.js' {
+  interface IpcDeps {
+    readonly usage: UsageIpcDeps;
+  }
+}
+
+/** The usage feature: it reads agent_runs, so it builds nothing. Found by scripts/ipc-registry.mjs. */
+export const ipcFeature: IpcFeature<'usage'> = {
+  open: (app) => ({ deps: { usage: { db: app.db, tracer: app.tracer } } }),
+  register: (ipc, deps) => {
+    registerUsageIpc(ipc, deps.usage);
+  },
+};

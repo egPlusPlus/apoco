@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Checks that IPC features are assembled from their own modules (see scripts/check-ipc-registry.mjs).
+#   scripts/check-ipc-registry               every feature module found
+#   scripts/check-ipc-registry usage notes   these features must be modules, named in no shared file
+#   scripts/check-ipc-registry --all         and no channel at all is named in a shared IPC file
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -d node_modules ] || scripts/setup-worktree
+exec node scripts/check-ipc-registry.mjs "$@"

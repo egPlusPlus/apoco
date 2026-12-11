@@ -6,7 +6,19 @@
 
 ## In flight
 
-Grind resumed 2026-12-10 on eStack 1.4.0: dev-01 (faster checks) and the flaky-test bugs first, then bug-022, then chat-04.
+Grind 2026-12-11 (eStack 2.4.0, --figure-it-out): ipc-01→04 and css-01→03 first, then the normal order. Owner approved merging the ipc PRs after a clean review and green CI for this run.
+
+- ipc-01 merged (#37), ipc-02 merged (#38); ipc-03: builder subagent
+- css-01: builder session [build css-01](local_11a30d48-d95f-4665-afb6-d91a477c2c57)
+- bug-025 fixed (#35); AGENTS.md skills+models and docker deny merged (#34)
+
+## Decided while you were away
+
+- ipc-02: feature modules are found by a generated, git-ignored registry (src/generated/), and the preload is bundled by esbuild from that list; the glob approach broke next build and vitest (#38).
+
+## Hotspots
+
+src/shared/ipc.ts, src/main/preload.ts, src/main/main.ts, tests/unit/ipcHandlers.test.ts (every IPC feature appends to them; ipc-02..04 remove this). Note for ipc-04: tests/unit/preloadSurface.test.ts (ipc-01's pin) lists every method, so each new feature edits it too. renderer/app/globals.css (css-02/03).
 
 ## Tried and failed
 
