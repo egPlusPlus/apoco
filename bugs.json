@@ -137,10 +137,10 @@
     "repro": "Run scripts/check while several other test suites run in parallel",
     "severity": "high",
     "found_by": "grind",
-    "status": "in_progress",
+    "status": "in_review",
     "regression_test": null,
     "branch": "fix/bug-011",
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/47",
     "notes": " Raised to high 2026-12-10: flaky tests cost every builder a rerun.",
     "flake": {
       "hits": [
