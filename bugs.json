@@ -386,6 +386,20 @@
           "t": "2026-12-11T09:00:00Z",
           "test": "tests/e2e/holdToTalk.spec.ts still replying waits in the composer",
           "by": "ipc-03 builder and reviewer"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "CI run 48765795039 on PR #43 (no app change)",
+          "runs": 1,
+          "fails": 1,
+          "conditions": "CI e2e"
+        },
+        {
+          "t": "2026-12-11",
+          "by": "ipc-05 reviewer round 4",
+          "runs": 5,
+          "fails": 0,
+          "conditions": "scripts/e2e-linux --repeat-each 5"
         }
       ],
       "runs": 555,
