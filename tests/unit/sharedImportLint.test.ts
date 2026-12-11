@@ -38,6 +38,7 @@ describe('lint refuses relative value imports in src/shared', () => {
     expect(tsFiles(FIXTURES).map((f) => f.slice(FIXTURES.length + 1))).toEqual([
       'dynamicImport.ts',
       'exportAll.ts',
+      'generatedContractsImport.ts',
       'inlineTypeImport.ts',
       'parentValueImport.ts',
       'reExport.ts',

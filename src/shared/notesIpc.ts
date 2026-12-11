@@ -1,14 +1,24 @@
 import { z } from 'zod';
+import type { IpcContract } from './ipc.js';
 
 /**
  * Notes folder channels (architecture "IPC": query:notes is one of the read-only screen
- * queries). Kept apart from ipc.ts so notes work and key work don't edit the same lines.
- * The window never sends a path: main opens the folder dialog itself.
+ * queries). The notes feature module: main's half is src/main/notes/notesIpc.ts, the window's
+ * src/main/notes/notesPreload.ts. The window never sends a path: main opens the folder dialog
+ * itself.
  */
 export const notesChannels = {
   pick: 'notes:folder:pick',
   get: 'query:notes',
 } as const;
+
+/** The notes feature's part of the IPC contract (src/shared/ipc.ts). */
+export const ipcContract = {
+  feature: 'notes',
+  invoke: [notesChannels.pick, notesChannels.get],
+  sync: [],
+  events: [],
+} as const satisfies IpcContract;
 
 /** Source ids: ULIDs. Defined here, not imported: shared files only import types from each other. */
 const NoteIdSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -105,10 +115,12 @@ export const NotesPickResultSchema = z.discriminatedUnion('ok', [
 ]);
 export type NotesPickResult = z.infer<typeof NotesPickResultSchema>;
 
-/** The notes half of window.apoco. */
-export interface NotesBridge {
-  /** The chosen folder and its recorded files. */
-  notes(): Promise<NotesView>;
-  /** Asks main to open a folder dialog, then record and watch the choice. */
-  pickNotesFolder(): Promise<NotesPickResult>;
+/** The notes part of window.apoco (src/main/notes/notesPreload.ts). */
+declare module './ipc.js' {
+  interface ApocoBridge {
+    /** The chosen folder and its recorded files. */
+    notes(): Promise<NotesView>;
+    /** Asks main to open a folder dialog, then record and watch the choice. */
+    pickNotesFolder(): Promise<NotesPickResult>;
+  }
 }

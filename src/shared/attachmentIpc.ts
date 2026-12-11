@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { IpcContract } from './ipc.js';
 
 /**
  * Image attachments (architecture "attachments", chat-05): the window sends a pasted or dropped
@@ -9,6 +10,17 @@ export const attachmentChannels = {
   /** A stored image as a data: URL, which the window's CSP allows (img-src 'self' data:). */
   get: 'query:attachment',
 } as const;
+
+/**
+ * The attachments feature's part of the IPC contract (src/shared/ipc.ts). Main's half is
+ * src/main/attachments/attachmentIpc.ts, the window's src/main/attachments/attachmentPreload.ts.
+ */
+export const ipcContract = {
+  feature: 'attachments',
+  invoke: [attachmentChannels.add, attachmentChannels.get],
+  sync: [],
+  events: [],
+} as const satisfies IpcContract;
 
 export const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 export type ImageMime = (typeof IMAGE_MIMES)[number];
@@ -78,8 +90,10 @@ export const ATTACHMENT_PROBLEMS: Record<AttachmentError | 'failed', string> = {
   failed: 'Couldn’t attach that image. Try again.',
 };
 
-/** The attachment half of window.apoco. */
-export interface AttachmentBridge {
-  addAttachment(bytes: Uint8Array): Promise<AttachmentAddResult>;
-  getAttachment(attachmentId: string): Promise<string | null>;
+/** The attachment part of window.apoco (src/main/attachments/attachmentPreload.ts). */
+declare module './ipc.js' {
+  interface ApocoBridge {
+    addAttachment(bytes: Uint8Array): Promise<AttachmentAddResult>;
+    getAttachment(attachmentId: string): Promise<string | null>;
+  }
 }

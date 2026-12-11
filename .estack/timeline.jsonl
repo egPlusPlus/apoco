@@ -1,0 +1,26 @@
+{"t": "2026-12-11T06:53:49Z", "id": "ipc-01", "event": "builder_started", "kind": "session", "session": "local_4d290cc0-7ea2-4899-b338-447640019a4f"}
+{"t": "2026-12-11T06:53:49Z", "id": "css-01", "event": "builder_started", "kind": "session", "session": "local_11a30d48-d95f-4665-afb6-d91a477c2c57"}
+{"t": "2026-12-11T06:53:49Z", "id": "bug-025", "event": "pr_opened", "pr": 35}
+{"t": "2026-12-11T06:53:49Z", "id": "bug-025", "event": "review_started"}
+{"t": "2026-12-11T07:01:04Z", "id": "bug-025", "event": "review_done", "verdict": "clean", "head": "bbfed11"}
+{"t": "2026-12-11T07:01:04Z", "id": "bug-025", "event": "ci_done", "result": "pass"}
+{"t": "2026-12-11T07:01:04Z", "id": "bug-025", "event": "merged", "pr": 35}
+{"t": "2026-12-11T07:06:18Z", "id": "ipc-01", "event": "first_green", "t2": "2026-12-11T06:54:39Z"}
+{"t": "2026-12-11T07:06:18Z", "id": "ipc-01", "event": "pr_opened", "pr": 37}
+{"t": "2026-12-11T07:06:18Z", "id": "ipc-01", "event": "ci_done", "result": "pass", "head": "a2182a4"}
+{"t": "2026-12-11T07:06:18Z", "id": "ipc-01", "event": "review_started"}
+{"t": "2026-12-11T07:07:38Z", "id": "ipc-01", "event": "review_done", "verdict": "changes_needed", "head": "a2182a4", "proven": 3}
+{"t": "2026-12-11T07:08:44Z", "id": "ipc-01", "event": "review_started", "round": 2, "head": "4997f1d"}
+{"t": "2026-12-11T07:12:46Z", "id": "ipc-01", "event": "review_done", "verdict": "clean", "head": "4997f1d", "round": 2}
+{"t": "2026-12-11T07:12:46Z", "id": "ipc-01", "event": "ci_done", "result": "pass", "head": "4997f1d"}
+{"t": "2026-12-11T07:12:46Z", "id": "ipc-01", "event": "merged", "pr": 37}
+{"t": "2026-12-11T07:13:11Z", "id": "ipc-02", "event": "builder_started", "kind": "subagent"}
+{"t": "2026-12-11T07:31:14Z", "id": "ipc-02", "event": "first_green", "at": "2026-12-11T07:27:15Z"}
+{"t": "2026-12-11T07:31:14Z", "id": "ipc-02", "event": "pr_opened", "pr": 38}
+{"t": "2026-12-11T07:31:14Z", "id": "ipc-02", "event": "review_started"}
+{"t": "2026-12-11T07:38:36Z", "id": "ipc-02", "event": "review_done", "verdict": "changes_needed", "head": "9ef5dae", "proven": 2, "note": "minor: lint exception scope, stale comment"}
+{"t": "2026-12-11T07:40:26Z", "id": "ipc-02", "event": "review_started", "round": 2, "head": "b6e60dd"}
+{"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "review_done", "verdict": "clean", "head": "b6e60dd", "round": 2}
+{"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "ci_done", "result": "pass", "head": "b6e60dd"}
+{"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "merged", "pr": 38}
+{"t": "2026-12-11T07:44:25Z", "id": "ipc-03", "event": "builder_started", "kind": "subagent"}

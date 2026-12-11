@@ -16,6 +16,7 @@ import {
   type ImageMime,
 } from '../../shared/attachmentIpc.js';
 import type { Db } from '../db/db.js';
+import { perApp } from '../features.js';
 
 /** More pixels than this, by the image's own header, and it is never decoded (decompression bombs). */
 export const MAX_INPUT_PIXELS = 40_000_000;
@@ -227,3 +228,6 @@ export class AttachmentStore {
     })();
   }
 }
+
+/** The app's attachments folder, shared by the attachments feature and turns (image blocks). */
+export const appAttachments = perApp((app) => new AttachmentStore(app.db, app.dataDir));
