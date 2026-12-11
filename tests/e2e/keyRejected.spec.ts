@@ -144,6 +144,63 @@ test('a 401 on a reply shows the gate at once, keeps the reply and what was type
   await expect(win.getByTestId('message-tutor')).toHaveCount(2, { timeout: 15_000 });
 });
 
+// bug-013: a key that goes in after the 401's restore but before the box re-renders reports the
+// box's old text, without the message. Typed at full speed this lands about once in a hundred
+// runs; here the window's own turn-event listener, which runs right after the app's, fires that
+// key (a real input event, as typing makes) so the timing is the same every run.
+test('a key typed as the message comes back, before the box shows it, keeps the message in the draft', async () => {
+  const { win, dataDir } = await launch();
+  await setKey(win, FAKE_KEY.text);
+  await win.reload();
+  await win.getByLabel('What’s on your mind?').fill(QUESTION);
+  await win.getByLabel('What’s on your mind?').press('Enter');
+  await expect(win.getByTestId('message-tutor')).toHaveCount(1, { timeout: 15_000 });
+  await setKey(win, REVOKED.text);
+
+  await win.evaluate(() => {
+    const g = globalThis as unknown as {
+      apoco: { onTurnEvent(listener: (event: { type: string; payload: unknown }) => void): void };
+      document: { getElementById(id: string): unknown };
+      Event: new (type: string, init: { bubbles: boolean }) => unknown;
+      HTMLTextAreaElement: { prototype: object };
+    };
+    // The native setter, as the browser sets the value for a key: React then sees an input.
+    const value = Object.getOwnPropertyDescriptor(g.HTMLTextAreaElement.prototype, 'value');
+    g.apoco.onTurnEvent(({ type, payload }) => {
+      if (type !== 'error' || (payload as { unsent?: unknown }).unsent === undefined) return;
+      const box = g.document.getElementById('reply') as {
+        value: string;
+        dispatchEvent(event: unknown): void;
+      } | null;
+      if (box === null || value?.set === undefined) return;
+      value.set.call(box, `${box.value}!`);
+      box.dispatchEvent(new g.Event('input', { bubbles: true }));
+    });
+  });
+
+  const reply = win.getByLabel('Reply in your own words');
+  await reply.fill(ANSWER);
+  await reply.press('Enter');
+  await expect(reply).toHaveValue('');
+  await reply.pressSequentially('typed');
+
+  const gate = win.getByTestId('key-gate');
+  await expect(gate.getByRole('heading', { level: 1 })).toHaveText(GATE_HEADING);
+  await gate.getByRole('button', { name: 'Open settings' }).click();
+  await expect(win.getByTestId('key-status')).toHaveText(
+    `The saved key isn’t working · ending in ${REVOKED.last4}`,
+  );
+
+  const db = new DatabaseSync(join(dataDir, 'tutor.db'), { readOnly: true });
+  try {
+    await expect
+      .poll(() => db.prepare(`SELECT draft FROM sessions`).all())
+      .toEqual([{ draft: `${ANSWER}\n\ntyped!` }]);
+  } finally {
+    db.close();
+  }
+});
+
 test('every key change reaches every window: a save in one lifts the gate in another', async () => {
   const { app, win } = await launch();
   await expect(win.getByTestId('key-gate')).toBeVisible();

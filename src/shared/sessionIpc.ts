@@ -58,10 +58,17 @@ export interface ComposerState {
   readonly rev: number;
   readonly restores: number;
   readonly sending: { readonly value: string; readonly restores: number } | null;
+  /** The message the last restore put back, so a key typed against the old box can keep it. */
+  readonly restored: { readonly text: string; readonly draft: string } | null;
 }
 
 export type ComposerAction =
-  | { readonly type: 'typed'; readonly text: string }
+  /**
+   * The box's whole text, as it reported it. restores is the count the box was showing when the
+   * key went in: a key typed after a restore but before the box re-rendered reports the old text
+   * (bug-013), so it is merged under the restored message instead of replacing it.
+   */
+  | { readonly type: 'typed'; readonly text: string; readonly restores: number }
   | { readonly type: 'sending'; readonly value: string }
   /** sent: main stored the message. */
   | { readonly type: 'sendDone'; readonly sent: boolean }
@@ -72,7 +79,7 @@ export type ComposerAction =
     };
 
 export function composerStart(draft: string, rev = 0): ComposerState {
-  return { text: draft, truncated: false, rev, restores: 0, sending: null };
+  return { text: draft, truncated: false, rev, restores: 0, sending: null, restored: null };
 }
 
 /** What was typed after the text being sent (all of it when nothing is being sent). */
@@ -82,10 +89,19 @@ function typedBeyond(state: ComposerState): string {
   return state.text.startsWith(value) ? state.text.slice(value.length) : state.text;
 }
 
+/** The message a 401 put back, then what the box held beyond it (main's draft when nothing). */
+function withRestored(unsent: { readonly text: string; readonly draft: string }, beyond: string) {
+  const typed = beyond.trim();
+  return fitDraft(typed === '' ? unsent.draft : `${unsent.text}\n\n${typed}`);
+}
+
 export function composerReducer(state: ComposerState, action: ComposerAction): ComposerState {
   switch (action.type) {
     case 'typed': {
-      const fit = fitDraft(action.text);
+      const stale = action.restores !== state.restores && state.restored !== null;
+      const fit = stale
+        ? withRestored(state.restored, typedBeyond({ ...state, text: action.text }))
+        : fitDraft(action.text);
       return { ...state, text: fit.draft, truncated: fit.truncated };
     }
     case 'sending':
@@ -101,16 +117,14 @@ export function composerReducer(state: ComposerState, action: ComposerAction): C
     case 'restored': {
       // The message first, then whatever this box holds that main may not have saved yet.
       // When the box holds nothing new, main's draft is the whole story.
-      const typed = typedBeyond(state).trim();
-      const fit = fitDraft(
-        typed === '' ? action.unsent.draft : `${action.unsent.text}\n\n${typed}`,
-      );
+      const fit = withRestored(action.unsent, typedBeyond(state));
       return {
         ...state,
         text: fit.draft,
         truncated: fit.truncated,
         rev: action.unsent.rev,
         restores: state.restores + 1,
+        restored: { text: action.unsent.text, draft: action.unsent.draft },
       };
     }
   }

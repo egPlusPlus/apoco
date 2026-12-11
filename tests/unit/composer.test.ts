@@ -79,7 +79,7 @@ describe('composerReducer', () => {
   it('a send that main stored clears the box', () => {
     const s = run(
       composerStart(''),
-      { type: 'typed', text: 'SENT' },
+      { type: 'typed', text: 'SENT', restores: 0 },
       { type: 'sending', value: 'SENT' },
       { type: 'sendDone', sent: true },
     );
@@ -91,9 +91,9 @@ describe('composerReducer', () => {
     // A slow voice send: a second utterance lands in the box before main answers.
     const s = run(
       composerStart(''),
-      { type: 'typed', text: 'First answer.' },
+      { type: 'typed', text: 'First answer.', restores: 0 },
       { type: 'sending', value: 'First answer.' },
-      { type: 'typed', text: 'First answer. And a second thought.' },
+      { type: 'typed', text: 'First answer. And a second thought.', restores: 0 },
       { type: 'sendDone', sent: true },
     );
     expect(s.text).toBe('And a second thought.');
@@ -101,7 +101,7 @@ describe('composerReducer', () => {
     const edited = run(
       composerStart('Sent'),
       { type: 'sending', value: 'Sent' },
-      { type: 'typed', text: 'Rewritten' },
+      { type: 'typed', text: 'Rewritten', restores: 0 },
       { type: 'sendDone', sent: true },
     );
     expect(edited.text).toBe('Rewritten');
@@ -121,17 +121,58 @@ describe('composerReducer', () => {
       composerStart(''),
       { type: 'sending', value: 'SENT' },
       { type: 'sendDone', sent: true },
-      { type: 'typed', text: 'typed meanwhile' },
+      { type: 'typed', text: 'typed meanwhile', restores: 0 },
       restored(),
     );
     expect(s.text).toBe('SENT\n\ntyped meanwhile');
     expect(s.rev).toBe(1);
   });
 
+  // bug-013: a key pressed after the restore but before the box re-rendered reports the box's
+  // old text (without the message). It must add to the restored draft, not replace it.
+  it('a key typed into the box as it was before a restore keeps the message', () => {
+    const s = run(
+      composerStart(''),
+      { type: 'sending', value: 'SENT' },
+      { type: 'sendDone', sent: true },
+      { type: 'typed', text: 'typed meanwhile', restores: 0 },
+      restored(),
+      { type: 'typed', text: 'typed meanwhiles', restores: 0 },
+    );
+    expect(s.text).toBe('SENT\n\ntyped meanwhiles');
+    expect(s.rev).toBe(1);
+    // Once the box shows the restored text, what it reports is the whole text.
+    expect(run(s, { type: 'typed', text: 'SENT\n\nedited', restores: 1 }).text).toBe(
+      'SENT\n\nedited',
+    );
+  });
+
+  it('a stale key after a restore that beat the send’s answer keeps the message once', () => {
+    const s = run(
+      composerStart('SENT'),
+      { type: 'sending', value: 'SENT' },
+      { type: 'typed', text: 'SENT more', restores: 0 },
+      restored(),
+      { type: 'typed', text: 'SENT more!', restores: 0 },
+      { type: 'sendDone', sent: true },
+    );
+    expect(s.text).toBe('SENT\n\nmore!');
+  });
+
+  it('a stale key that empties the box leaves main’s draft', () => {
+    const s = run(
+      composerStart(''),
+      { type: 'typed', text: 'x', restores: 0 },
+      restored('SENT\n\nfrom elsewhere'),
+      { type: 'typed', text: '', restores: 0 },
+    );
+    expect(s.text).toBe('SENT\n\nfrom elsewhere');
+  });
+
   it('does not repeat what main already saved and merged', () => {
     const s = run(
       composerStart(''),
-      { type: 'typed', text: 'typed meanwhile' },
+      { type: 'typed', text: 'typed meanwhile', restores: 0 },
       restored('SENT\n\ntyped meanwhile'),
     );
     expect(s.text).toBe('SENT\n\ntyped meanwhile');
@@ -153,7 +194,7 @@ describe('composerReducer', () => {
     const typed = run(
       composerStart('SENT'),
       { type: 'sending', value: 'SENT' },
-      { type: 'typed', text: 'SENT more' },
+      { type: 'typed', text: 'SENT more', restores: 0 },
       restored(),
       { type: 'sendDone', sent: true },
     );
@@ -163,7 +204,7 @@ describe('composerReducer', () => {
   it('cuts a merged draft to the limit and says so', () => {
     const s = run(
       composerStart(''),
-      { type: 'typed', text: 'x' },
+      { type: 'typed', text: 'x', restores: 0 },
       {
         type: 'restored',
         unsent: { text: 'L'.repeat(MAX_TURN_TEXT), draft: 'L'.repeat(MAX_TURN_TEXT), rev: 2 },

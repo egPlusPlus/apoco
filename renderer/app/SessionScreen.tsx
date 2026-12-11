@@ -202,7 +202,10 @@ function ReplyComposer({
         value={state.text}
         aria-describedby="reply-hint"
         onChange={(e) => {
-          schedule(dispatch({ type: 'typed', text: e.target.value }).text);
+          // state is what the box was rendered from: the restore count its text belongs to.
+          schedule(
+            dispatch({ type: 'typed', text: e.target.value, restores: state.restores }).text,
+          );
         }}
         onKeyDown={(e) => {
           const action = composerKeyAction(
@@ -237,6 +240,7 @@ function ReplyComposer({
             const next = dispatch({
               type: 'typed',
               text: withTranscript(current.current.text, said),
+              restores: current.current.restores,
             });
             if (sendNow && !busy && next.sending === null) void send(next.text, 'voice');
             else schedule(next.text);
