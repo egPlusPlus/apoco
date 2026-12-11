@@ -239,5 +239,7 @@ ln -s "$ROOT/node_modules" "$WORK/merged/node_modules"
   tail -40 "$WORK/merged.log" >&2
   exit 1
 }
-grep -E '^ +(Test Files|Tests) ' "$WORK/merged.log" | sed 's/^ */check-ipc-probes: merged: /'
+# The suite's counts, for the record: colour codes stripped (CI forces colour), never a failure.
+sed $'s/\x1b\\[[0-9;]*m//g' "$WORK/merged.log" | grep -E '^ +(Test Files|Tests) ' |
+  sed 's/^ */check-ipc-probes: merged: /' || true
 echo "check-ipc-probes: ok: merged, typecheck, check-ipc-registry --all and every unit test pass, both probes' methods pinned"
