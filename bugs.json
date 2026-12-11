@@ -298,9 +298,9 @@
     "repro": "grep maxTokens src/main/claude/claudeClient.ts: `readonly maxTokens?: number` with a default at line 166",
     "severity": "high",
     "found_by": "review",
-    "status": "open",
+    "status": "in_progress",
     "regression_test": null,
-    "branch": null,
+    "branch": "fix/bug-022",
     "pr": null
   },
   {
