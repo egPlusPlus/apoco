@@ -9,10 +9,11 @@
 // - all: primitives, and globals.css holds only tokens (custom properties on :root, also inside
 //   a prefers-color-scheme @media), the element reset (rules whose selectors name only elements)
 //   and the prefers-reduced-motion @media.
-// A selector is rooted at a primitive when its first compound selector (before any combinator)
-// has a shared class, or is the main or h1 element and the selector names no class: `.dot.off`
-// and `.card h2` are primitives; `.voice-row .muted.small`, `.key-gate h1` and
-// `main:has(> .session)` belong to their component.
+// A selector's root is its first compound selector that names a class or a shared element
+// (`body h1` and `* .muted` are rooted at h1 and .muted; classes inside :is() and :where() count).
+// It is rooted at a primitive when the root has a shared class, or is the main or h1 element and
+// the selector names no class: `.dot.off` and `.card h2` are primitives; `.voice-row .muted.small`,
+// `.key-gate h1` and `main:has(> .session)` belong to their component.
 
 export const SHARED_CLASSES = Object.freeze([
   'primary',
@@ -39,6 +40,10 @@ export const STAGES = Object.freeze(['primitives', 'all']);
 
 /** @param {string} text */
 function stripComments(text) {
+  // A browser drops everything after an unclosed comment; nothing here may read it as rules.
+  const open = text.lastIndexOf('/*');
+  if (open !== -1 && !text.includes('*/', open + 2))
+    throw new Error(`unclosed comment at line ${String(text.slice(0, open).split('\n').length)}`);
   // Comments become spaces (newlines kept), so offsets and line numbers still match the file.
   return text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
 }
@@ -206,11 +211,28 @@ function firstCompound(selector) {
 }
 
 /**
- * The class names a compound selector carries itself (not inside :not() and the like).
+ * The compound selector a selector is rooted at: the first that names a class or a shared
+ * element, or the first one when none does.
+ * @param {string} selector normalized
+ */
+export function rootCompound(selector) {
+  const compounds = splitTop(selector, ' ').filter((part) => !['>', '+', '~'].includes(part));
+  return (
+    compounds.find((c) => classesOf(c).length > 0 || SHARED_ELEMENTS.includes(elementOf(c))) ??
+    firstCompound(selector)
+  );
+}
+
+/**
+ * The class names a compound selector carries itself: its own and those inside :is() and
+ * :where(), which match the element itself (not inside :not(), :has() and the like).
  * @param {string} compound
  */
-function classesOf(compound) {
-  const outside = compound.replace(/\([^)]*\)/g, '()').replace(/\[[^\]]*\]/g, '[]');
+export function classesOf(compound) {
+  const outside = compound
+    .replace(/:(?:is|where)\(([^()]*)\)/g, '$1')
+    .replace(/\([^)]*\)/g, '()')
+    .replace(/\[[^\]]*\]/g, '[]');
   return [...outside.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1] ?? '');
 }
 
@@ -224,7 +246,7 @@ function elementOf(compound) {
 
 /** @param {string} selector normalized */
 export function isPrimitive(selector) {
-  const first = firstCompound(selector);
+  const first = rootCompound(selector);
   return (
     classesOf(first).some((c) => SHARED_CLASSES.includes(c)) ||
     (SHARED_ELEMENTS.includes(elementOf(first)) && !namesAClass(selector))
@@ -286,12 +308,14 @@ export function checkSplit(stage, input) {
   };
   const globals = parse(input.globals);
 
-  for (const r of rulesOf(globals))
-    for (const sel of r.selectors)
-      if (isPrimitive(sel))
-        problems.push(
-          `${at(input.globals, r.line)}: ${sel} is a primitive; it belongs in primitives.css`,
-        );
+  /** @type {Map<Sheet, Node[]>} each stylesheet but primitives.css, parsed once */
+  const parsed = new Map([[input.globals, globals]]);
+  for (const s of input.others) parsed.set(s, parse(s));
+  for (const [s, nodes] of parsed)
+    for (const r of rulesOf(nodes))
+      for (const sel of r.selectors)
+        if (isPrimitive(sel))
+          problems.push(`${at(s, r.line)}: ${sel} is a primitive; it belongs in primitives.css`);
 
   if (input.primitives === undefined) {
     problems.push('renderer/app/primitives.css is missing');
@@ -307,21 +331,27 @@ export function checkSplit(stage, input) {
           problems.push(
             `${at(prims, r.line)}: ${sel} is not a primitive; it stays out of primitives.css`,
           );
-    const firsts = rules.flatMap((r) => r.selectors.map(firstCompound));
+    const firsts = rules.flatMap((r) => r.selectors.map(rootCompound));
     for (const c of SHARED_CLASSES)
       if (!firsts.some((f) => classesOf(f).includes(c)))
         problems.push(`${prims.file}: no rule for .${c}`);
     for (const e of SHARED_ELEMENTS)
       if (!firsts.some((f) => elementOf(f) === e)) problems.push(`${prims.file}: no rule for ${e}`);
-    if (!/^import\s+['"]\.\/primitives\.css['"];?\s*$/m.test(input.layout))
+    // Order is the cascade: a primitive must be able to override the reset.
+    const layout = input.layout.replace(/\/\*[\s\S]*?\*\//g, '');
+    const importAt = (/** @type {string} */ name) =>
+      layout.search(new RegExp(`^import\\s+['"]\\./${name}\\.css['"];?\\s*$`, 'm'));
+    if (importAt('primitives') === -1)
       problems.push('renderer/app/layout.tsx does not import ./primitives.css');
+    else if (importAt('globals') === -1 || importAt('globals') > importAt('primitives'))
+      problems.push('renderer/app/layout.tsx must import ./globals.css before ./primitives.css');
   }
 
   /** @type {Map<string, string>} selector in its @media -> where it was first defined */
   const seen = new Map();
   const sheets = [input.globals, ...(input.primitives ? [input.primitives] : []), ...input.others];
   for (const s of sheets)
-    for (const r of rulesOf(s === input.globals ? globals : parse(s))) {
+    for (const r of rulesOf(parsed.get(s) ?? parse(s))) {
       for (const sel of new Set(r.selectors)) {
         const key = `${r.media}\u0000${sel}`;
         const first = seen.get(key);

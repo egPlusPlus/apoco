@@ -85,6 +85,12 @@ describe('isPrimitive', () => {
     ['main:has(> .session)', false],
     ["h1[data-x='a.b']", true],
     ['body', false],
+    ['body h1', true],
+    ['* .secondary', true],
+    [':root .muted', true],
+    [':is(.primary)', true],
+    [':where(.card) h2', true],
+    ['ul > .nav-item .muted', false],
   ])('%s -> %s', (selector, expected) => {
     expect(isPrimitive(selector)).toBe(expected);
   });
@@ -105,6 +111,19 @@ describe('parseCss', () => {
   it('throws on a file it cannot read', () => {
     expect(() => parseCss('.a { color: red;')).toThrow(/unclosed rule/);
     expect(() => parseCss('.a { color: red; } }')).toThrow(/unexpected }/);
+    expect(() => parseCss('@media (min-width: 1px) {\n  .a { color: red; }\n')).toThrow(
+      /unclosed @media/,
+    );
+    // A browser drops what follows an unclosed comment; reading it as rules would hide them.
+    expect(() => parseCss('.a { color: red; }\n/* oops\n.b { color: red; }')).toThrow(
+      /unclosed comment at line 2/,
+    );
+  });
+
+  it('takes a selector written with or without spaces around a combinator as one selector', () => {
+    expect(parseCss('.a>b,\n.a  ~  c { color: red; }')).toMatchObject([
+      { selectors: ['.a > b', '.a ~ c'] },
+    ]);
   });
 });
 
@@ -130,6 +149,43 @@ describe('checkSplit primitives', () => {
     expect(checkSplit('primitives', input({ layout: "import './globals.css';\n" }))).toEqual([
       'renderer/app/layout.tsx does not import ./primitives.css',
     ]);
+    expect(
+      checkSplit(
+        'primitives',
+        input({ layout: "import './globals.css';\n/*\nimport './primitives.css';\n*/\n" }),
+      ),
+    ).toEqual(['renderer/app/layout.tsx does not import ./primitives.css']);
+  });
+
+  it('fails when layout.tsx imports primitives.css before globals.css, or not globals.css', () => {
+    const wrong = ['renderer/app/layout.tsx must import ./globals.css before ./primitives.css'];
+    const swapped = "import './primitives.css';\nimport './globals.css';\n";
+    expect(checkSplit('primitives', input({ layout: swapped }))).toEqual(wrong);
+    expect(checkSplit('primitives', input({ layout: "import './primitives.css';\n" }))).toEqual(
+      wrong,
+    );
+  });
+
+  it('names a primitive in any other stylesheet, and one hidden behind an element or :is()', () => {
+    expect(
+      checkSplit(
+        'primitives',
+        input({
+          globals: `${TOKENS}body h1 {\n  margin: 0;\n}\n:is(.primary) {\n  margin: 0;\n}\n`,
+          others: ['.card h3 { color: red; }\n.nav-item { color: red; }'],
+        }),
+      ),
+    ).toEqual([
+      'renderer/app/globals.css:24: body h1 is a primitive; it belongs in primitives.css',
+      'renderer/app/globals.css:27: :is(.primary) is a primitive; it belongs in primitives.css',
+      'renderer/app/Other0.css:1: .card h3 is a primitive; it belongs in primitives.css',
+    ]);
+  });
+
+  it('names an at-statement in primitives.css', () => {
+    expect(
+      checkSplit('primitives', input({ primitives: `@import './x.css';\n${PRIMITIVES}` })),
+    ).toEqual(['renderer/app/primitives.css:1: @import belongs in globals.css']);
   });
 
   it('names a component rule in primitives.css and a shared class or element with no rule there', () => {
@@ -193,6 +249,12 @@ describe('checkSplit all', () => {
       ),
     ).toEqual([
       'renderer/app/globals.css:24: html:has(.session) is a component rule; globals.css holds only tokens, the element reset and reduced motion',
+    ]);
+  });
+
+  it('names an at-statement in globals.css', () => {
+    expect(checkSplit('all', input({ globals: `@import './x.css';\n${TOKENS}` }))).toEqual([
+      'renderer/app/globals.css:1: @import is not a token, reset or reduced-motion rule',
     ]);
   });
 
