@@ -525,8 +525,6 @@ describe('when the router fails', () => {
   });
 });
 
-// Review of #26: the router needs only the gist of the exchange, so what it is sent and what it
-// may spend are bounded (worst case in the PR). Pinned as literals, so a change is deliberate.
 /** The limits each claude.call span recorded, as the call handed them to the client. */
 function callLimits(db: Db): { agent: unknown; maxTokens: unknown; maxInputChars: unknown }[] {
   return z
@@ -540,6 +538,8 @@ function callLimits(db: Db): { agent: unknown; maxTokens: unknown; maxInputChars
     }));
 }
 
+// Review of #26: the router needs only the gist of the exchange, so what it is sent and what it
+// may spend are bounded (worst case in the PR). Pinned as literals, so a change is deliberate.
 describe('what one routing call may cost', () => {
   it('asks for at most 1,024 output tokens', async () => {
     const s = setup([streamed([FIRST_REPLY])], [routed('probe')]);

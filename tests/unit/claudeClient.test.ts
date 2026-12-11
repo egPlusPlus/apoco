@@ -494,10 +494,12 @@ describe('ClaudeClient limits', () => {
     ['maxInputChars', Number.POSITIVE_INFINITY],
     ['maxInputChars', 0],
     ['maxInputChars', 1.5],
+    ['maxInputChars', -1],
     ['maxInputChars', undefined],
     ['maxTokens', Number.NaN],
     ['maxTokens', Number.POSITIVE_INFINITY],
     ['maxTokens', 0],
+    ['maxTokens', 1.5],
     ['maxTokens', -1],
     ['maxTokens', undefined],
   ] as const)('refuses %s = %s without sending anything', async (field, value) => {
