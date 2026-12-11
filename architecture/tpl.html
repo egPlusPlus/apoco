@@ -109,6 +109,7 @@ footer{color:var(--muted);font-size:14px}
 <li><strong>Session block</strong> (system): the course, problem and case, including the hidden root cause and the target claims with rubrics. Stable for the session; cache breakpoint 2.</li>
 <li><strong>History</strong>: the compacted summary, then recent turns. Assistant turns are replayed from <code>content_json</code> unchanged, thinking blocks included; breakpoint on the last turn.</li>
 <li><strong>Where you stand</strong>: a short mid-conversation system message with the latest evidence on the target claims, added after your message so the cached prefix holds.</li>
+<li><strong>Route note</strong>: one fixed sentence after your message saying which route the router picked. Only that request carries it; it is never stored, so later turns don’t replay it.</li>
 </ol>
 <p class="lede">Nothing time-based goes in the system prompt, so the cache isn’t broken every request. <code>agent_runs.cache_read</code> shows whether caching is working.</p></div>
 </div>
@@ -161,6 +162,8 @@ FROM problems p JOIN problem_done d ON d.problem_id = p.id;</pre>
 <li>JSON agents use structured outputs (<code>output_config.format</code> with a JSON schema). Forced <code>tool_choice</code> is rejected by this model, so nothing relies on it.</li>
 <li>Requests send <code>fallbacks: "default"</code> with the <code>server-side-fallback-2026-07-01</code> beta, so a safety refusal reroutes instead of failing your turn.</li>
 <li>Long outputs (extraction, planning) stream and use <code>finalMessage()</code>, so they don’t hit HTTP timeouts.</li>
+<li><strong>Routes.</strong> The router reads the tutor’s last message, what you just sent and whether you attached an image (text only, never the image). <em>answer</em>: a direct factual or clarifying question gets a short direct answer, then a question; never the answer to what you’re meant to work out. <em>probe</em>: open, free-text questions find where your understanding ends before any teaching. <em>continue-case</em>: your message follows on from the tutor’s last question, so the tutor carries on that line; a session’s first message can’t take this route. The route is recorded on the turn’s span, nowhere else.</li>
+<li><strong>If the router fails.</strong> A 401, 403, 429, overload or no connection fails the turn exactly as a tutor failure would, and the tutor isn’t called. Any other failure (a reply that doesn’t parse, a refusal, max_tokens) falls back to continue-case, or probe on a first message, and the tutor still replies. Stop while routing ends the turn with an empty interrupted reply.</li>
 <li>Prompts live in <code>prompt_versions</code>. Builder mode edits them, and each <code>agent_run</code> records which version ran. Shipped prompts become version 1; a newer shipped prompt becomes the next version only if you haven’t edited it. Saving needs Builder mode on.</li>
 </ul>
 </div></section>

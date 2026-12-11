@@ -1,3 +1,4 @@
+import type { BetaMessageParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import type { Span, Tracer } from '@opentelemetry/api';
 import { ulid } from 'ulid';
 import {
@@ -13,7 +14,7 @@ import {
   type TurnErrorKind,
   type Unsent,
 } from '../../shared/sessionIpc.js';
-import type { CallInput, CallMeta, ClaudeResult, StreamedText } from '../claude/claudeClient.js';
+import type { ClaudeClient } from '../claude/claudeClient.js';
 import type { ClaudeError } from '../claude/errors.js';
 import type { AttachmentStore } from '../attachments/attachmentStore.js';
 import { currentPrompt } from '../claude/promptVersions.js';
@@ -30,15 +31,13 @@ import {
   returnToDraft,
   tutorHistory,
 } from './messageStore.js';
+import { routeMessage, routeNote, type Route } from './router.js';
 
-/** The part of ClaudeClient a turn uses. Tests pass a ClaudeClient on a fake transport. */
-export interface TutorClient {
-  streamText(
-    meta: CallMeta,
-    input: CallInput,
-    onText: (delta: string) => void,
-  ): Promise<ClaudeResult<StreamedText>>;
-}
+/**
+ * The part of ClaudeClient a turn uses: the router's structured call, then the tutor's stream.
+ * Tests pass a ClaudeClient on a fake transport.
+ */
+export type TutorClient = Pick<ClaudeClient, 'streamText' | 'structured'>;
 
 export interface TurnDeps {
   readonly db: Db;
@@ -262,9 +261,34 @@ export class TurnRunner {
   ): Promise<'done' | 'interrupted' | TurnErrorKind> {
     const { db, events } = this.deps;
     const ids = { sessionId: turn.sessionId, turnId: turn.turnId };
+
+    // chat-03: the router picks how the tutor replies to the latest message.
+    const decision = await routeMessage(
+      { db, tracer: this.deps.tracer, client },
+      turn.sessionId,
+      turn.controller.signal,
+    );
+    if (decision.kind === 'failed') return this.fail(turn, client, span, decision.error);
+    if (decision.kind === 'aborted' || turn.controller.signal.aborted) {
+      // Stopped before the tutor was asked: an empty interrupted reply, like a Stop before any
+      // text, so the thread shows the turn ended. No tutor call ran, so no run to point at.
+      turn.settling = true;
+      const message = addTutorMessage(db, {
+        sessionId: turn.sessionId,
+        text: '',
+        content: null,
+        interrupted: true,
+        agentRunId: null,
+      });
+      events.send(turnEvents.done, TurnDoneSchema.parse({ ...ids, message }));
+      return 'interrupted';
+    }
+    span.setAttribute('turn.route', decision.route);
+    if (decision.kind === 'fallback') span.setAttribute('turn.route_fallback', decision.reason);
+
     const prompt = currentPrompt(db, 'tutor');
     const history = tutorHistory(db, turn.sessionId, (id) => this.deps.attachments.imageBlock(id));
-    const { messages } = history;
+    const messages = withRouteNote(history.messages, decision.route);
     span.setAttributes({
       'turn.history_messages': messages.length,
       'turn.history_images': history.imagesSent,
@@ -309,19 +333,49 @@ export class TurnRunner {
         agentRunId: result.runId,
       });
     } else {
-      const failure = turnError(result.error);
-      span.setAttribute('turn.error_kind', failure.kind);
-      const unsent = result.error.kind === 'auth' ? await this.unsend(turn, client) : undefined;
-      if (failure.kind === 'auth') span.setAttribute('turn.unsent_restored', unsent !== undefined);
-      events.send(
-        turnEvents.error,
-        TurnErrorSchema.parse({ ...ids, ...failure, ...(unsent === undefined ? {} : { unsent }) }),
-      );
-      return failure.kind;
+      return this.fail(turn, client, span, result.error);
     }
     events.send(turnEvents.done, TurnDoneSchema.parse({ ...ids, message }));
     return message.interrupted ? 'interrupted' : 'done';
   }
+
+  /**
+   * A router or tutor call failed: the window is told why, and after a 401 for the saved key
+   * the message goes back to the draft. Your message stays otherwise; no reply is stored.
+   */
+  private async fail(
+    turn: Turn,
+    client: TutorClient,
+    span: Span,
+    error: ClaudeError | { readonly kind: 'unrecorded' },
+  ): Promise<TurnErrorKind> {
+    const ids = { sessionId: turn.sessionId, turnId: turn.turnId };
+    const failure = turnError(error);
+    span.setAttribute('turn.error_kind', failure.kind);
+    const unsent = error.kind === 'auth' ? await this.unsend(turn, client) : undefined;
+    if (failure.kind === 'auth') span.setAttribute('turn.unsent_restored', unsent !== undefined);
+    this.deps.events.send(
+      turnEvents.error,
+      TurnErrorSchema.parse({ ...ids, ...failure, ...(unsent === undefined ? {} : { unsent }) }),
+    );
+    return failure.kind;
+  }
+}
+
+/**
+ * The thread with the route's note as a last text block of the learner's newest message, after
+ * what they sent (architecture: per-turn context goes after your message, so the cached prefix
+ * holds). Only this request carries it: it is never stored, so later turns don't replay it.
+ */
+function withRouteNote(messages: BetaMessageParam[], route: Route): BetaMessageParam[] {
+  const last = messages.at(-1);
+  const note = { type: 'text' as const, text: routeNote(route) };
+  if (last?.role !== 'user') return [...messages, { role: 'user', content: [note] }];
+  const content =
+    typeof last.content === 'string'
+      ? [{ type: 'text' as const, text: last.content }]
+      : last.content;
+  return [...messages.slice(0, -1), { role: 'user', content: [...content, note] }];
 }
 
 /** What the window is told about a failed call: a kind it can word, and when to retry. */

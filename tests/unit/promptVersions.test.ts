@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { EXTRACTOR_SYSTEM, TUTOR_SYSTEM } from '../../src/main/claude/agents.js';
+import { EXTRACTOR_SYSTEM, ROUTER_SYSTEM, TUTOR_SYSTEM } from '../../src/main/claude/agents.js';
 import {
   builderMode,
   currentPrompt,
@@ -45,10 +45,11 @@ describe('seedPrompts', () => {
     seedPrompts(db);
     seedPrompts(db);
     expect(rows(db)).toEqual([
+      { agent: 'router', version: 1, system_text: ROUTER_SYSTEM },
       { agent: 'tutor', version: 1, system_text: TUTOR_SYSTEM },
       { agent: 'extractor', version: 1, system_text: EXTRACTOR_SYSTEM },
     ]);
-    expect(Object.keys(DEFAULT_PROMPTS)).toEqual(['tutor', 'extractor']);
+    expect(Object.keys(DEFAULT_PROMPTS)).toEqual(['router', 'tutor', 'extractor']);
   });
 
   it('adds a newer shipped default as the next version when the prompt was not edited', () => {
