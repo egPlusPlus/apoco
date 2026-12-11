@@ -346,7 +346,10 @@ function gate() {
 
 describe('a pass for a folder that is no longer the one', () => {
   it('switching folders mid-pass records only the new folder', async () => {
-    for (let i = 0; i < 2000; i++) put(`n${String(i).padStart(4, '0')}.md`, `note ${String(i)}`);
+    // The gate holds the first folder's pass on its first read, so the switch lands mid-pass with
+    // any count; a few notes leave reads to finish after the switch. Thousands only added real
+    // disk time and timed out under load (bug-011).
+    for (const name of ['a.md', 'b.md', 'c.md']) put(name, `old ${name}`);
     const other = realpathSync(mkdtempSync(join(tmpdir(), 'apoco-notes-b-')));
     try {
       writeFileSync(join(other, 'b.md'), 'the new folder');
