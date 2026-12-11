@@ -321,8 +321,8 @@
     "repro": "Run scripts/check on the main checkout while an agent worktree under .claude/worktrees changes",
     "severity": "medium",
     "found_by": "grind",
-    "status": "in_review",
-    "regression_test": null,
+    "status": "fixed",
+    "regression_test": "npx vitest run tests/unit/eslintIgnores.test.ts",
     "branch": "fix/bug-025",
     "pr": "https://github.com/egPlusPlus/apoco/pull/35"
   }
