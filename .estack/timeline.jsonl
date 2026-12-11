@@ -31,3 +31,4 @@
 {"t": "2026-12-11T08:11:14Z", "id": "ipc-03", "event": "review_started"}
 {"t": "2026-12-11T08:33:51Z", "id": "ipc-03", "event": "review_done", "verdict": "changes_needed", "head": "53713f2", "proven": 2}
 {"t": "2026-12-11T08:54:11Z", "id": "ipc-03", "event": "review_started", "round": 2, "head": "03f01e7"}
+{"t": "2026-12-11T08:56:42Z", "id": "ipc-03", "event": "review_done", "verdict": "changes_needed", "head": "03f01e7", "round": 2, "proven": 1, "note": "real closeOrder values unpinned; new, small finding, so no step up"}
