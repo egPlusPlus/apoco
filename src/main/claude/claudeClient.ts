@@ -20,9 +20,8 @@ import { classifyThrown, errorClassName, PARSE_ERROR_NAME, type ClaudeError } fr
 /** A safety refusal reroutes to the server's default fallback instead of failing the turn. */
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
-/** Without streaming, keep replies under the SDK's HTTP timeout; streamed ones get room. */
-const DEFAULT_MAX_TOKENS = 16_000;
-const DEFAULT_STREAM_MAX_TOKENS = 64_000;
+/** agent_runs.error for a call refused before sending because its input was over its cap. */
+export const INPUT_CAP_ERROR_NAME = 'InputCapExceeded';
 
 /** Who is calling, for the agent_runs row. Effort follows from the agent. */
 export interface CallMeta {
@@ -32,11 +31,39 @@ export interface CallMeta {
   readonly sessionId?: string | null;
 }
 
+/**
+ * One call's request. Both limits are required, so a call that doesn't bound its reply and its
+ * input doesn't compile (bug-022; tests/types/callLimits.ts holds that). Each caller keeps its
+ * values as named constants beside the code that bounds the input, with a test pinning them.
+ */
 export interface CallInput {
   readonly system: string | readonly BetaTextBlockParam[];
   readonly messages: readonly BetaMessageParam[];
-  readonly maxTokens?: number;
+  /** max_tokens: the reply's cap, thinking included. */
+  readonly maxTokens: number;
+  /**
+   * The most input this call may send, counted as inputChars counts it. Over it, nothing is
+   * sent: the call fails as input_too_large, with its agent_runs row and no tokens spent.
+   */
+  readonly maxInputChars: number;
   readonly signal?: AbortSignal;
+}
+
+/**
+ * A request's input size: the UTF-16 length of every string in system and messages (text,
+ * image base64, replayed thinking and signatures, block type names), before JSON encoding.
+ * Each such unit is at least one byte of the request body, so the count never exceeds it.
+ */
+export function inputChars(input: Pick<CallInput, 'system' | 'messages'>): number {
+  return stringLength(input.system) + stringLength(input.messages);
+}
+
+function stringLength(value: unknown): number {
+  if (typeof value === 'string') return value.length;
+  if (Array.isArray(value)) return value.reduce((sum: number, v) => sum + stringLength(v), 0);
+  if (typeof value === 'object' && value !== null)
+    return Object.values(value).reduce((sum: number, v) => sum + stringLength(v), 0);
+  return 0;
 }
 
 /**
@@ -116,12 +143,13 @@ export class ClaudeClient {
     options: { readonly stream?: boolean } = {},
   ): Promise<ClaudeResult<z.infer<S>>> {
     const { type, schema: jsonSchema } = betaZodOutputFormat(schema);
-    const body = this.body(meta.agent, input, options.stream === true, {
+    const body = this.body(meta.agent, input, {
       type,
       schema: jsonSchema,
     });
     return this.run(
       meta,
+      input,
       () => {
         if (options.stream !== true)
           return { message: this.sdk.beta.messages.create(body, requestOptions(input)) };
@@ -141,9 +169,10 @@ export class ClaudeClient {
     input: CallInput,
     onText: (delta: string) => void,
   ): Promise<ClaudeResult<StreamedText>> {
-    const body = this.body(meta.agent, input, true, undefined);
+    const body = this.body(meta.agent, input, undefined);
     return this.run(
       meta,
+      input,
       () => {
         const stream = this.sdk.beta.messages.stream(body, requestOptions(input));
         stream.on('text', (delta) => {
@@ -158,12 +187,11 @@ export class ClaudeClient {
   private body(
     agent: AgentName,
     input: CallInput,
-    streaming: boolean,
     format: { type: 'json_schema'; schema: Record<string, unknown> } | undefined,
   ): MessageCreateParamsNonStreaming {
     return {
       model: CLAUDE_MODEL,
-      max_tokens: input.maxTokens ?? (streaming ? DEFAULT_STREAM_MAX_TOKENS : DEFAULT_MAX_TOKENS),
+      max_tokens: input.maxTokens,
       system: typeof input.system === 'string' ? input.system : [...input.system],
       messages: [...input.messages],
       thinking: { type: 'adaptive' },
@@ -178,6 +206,7 @@ export class ClaudeClient {
 
   private run<T>(
     meta: CallMeta,
+    input: CallInput,
     start: () => Attempt,
     interpret: (message: BetaMessage) => Outcome<T>,
   ): Promise<ClaudeResult<T>> {
@@ -197,13 +226,25 @@ export class ClaudeClient {
           let message: BetaMessage | undefined;
           let outcome: Outcome<T>;
           let attempt: Attempt | undefined;
-          try {
-            attempt = withCallAgent(meta.agent, start);
-            message = await attempt.message;
-            outcome = interpretStop(message) ?? interpret(message);
-          } catch (error: unknown) {
-            message = attempt?.partial?.();
-            outcome = { ok: false, error: classifyThrown(error), errorName: errorClassName(error) };
+          if (inputChars(input) > input.maxInputChars) {
+            outcome = {
+              ok: false,
+              error: { kind: 'input_too_large' },
+              errorName: INPUT_CAP_ERROR_NAME,
+            };
+          } else {
+            try {
+              attempt = withCallAgent(meta.agent, start);
+              message = await attempt.message;
+              outcome = interpretStop(message) ?? interpret(message);
+            } catch (error: unknown) {
+              message = attempt?.partial?.();
+              outcome = {
+                ok: false,
+                error: classifyThrown(error),
+                errorName: errorClassName(error),
+              };
+            }
           }
           const latencyMs = Math.max(0, Math.round(performance.now() - started));
 

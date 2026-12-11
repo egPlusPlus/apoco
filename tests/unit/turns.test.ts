@@ -26,7 +26,11 @@ import {
   returnToDraft,
 } from '../../src/main/sessions/messageStore.js';
 import { routeNote } from '../../src/main/sessions/router.js';
-import { TurnRunner, type TutorClient } from '../../src/main/sessions/turns.js';
+import {
+  TUTOR_MAX_INPUT_CHARS,
+  TurnRunner,
+  type TutorClient,
+} from '../../src/main/sessions/turns.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { MAX_TURN_TEXT, QuestionTextSchema } from '../../src/shared/sessionIpc.js';
 import {
@@ -298,6 +302,20 @@ describe('a turn that completes', () => {
       );
     expect(versions).toEqual([{ agent: 'tutor', version: 1, system_text: system }]);
     expect(s.runs().map((r) => r.prompt_version)).toEqual([1, 1]);
+  });
+});
+
+// bug-022: pinned as literals, so a change to what one tutor call may cost is deliberate.
+describe('what one tutor call may cost', () => {
+  it('asks for at most 64,000 output tokens', async () => {
+    const s = setup([streamed(['first'])]);
+    await s.turns.respond(s.session.id);
+    await s.turns.settled();
+    expect(s.seen[0]?.body['max_tokens']).toBe(64_000);
+  });
+
+  it('caps its input at the API’s 32 MiB request limit, so it refuses nothing the API takes', () => {
+    expect(TUTOR_MAX_INPUT_CHARS).toBe(33_554_432);
   });
 });
 

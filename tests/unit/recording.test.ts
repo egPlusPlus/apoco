@@ -77,6 +77,8 @@ const Route = z.object({ route: z.enum(['answer', 'probe']) });
 const user = (content: string) => ({
   system: 'SYSTEM',
   messages: [{ role: 'user' as const, content }],
+  maxTokens: 1_024,
+  maxInputChars: 100_000,
 });
 const tutor = { agent: 'tutor' as const, promptVersion: 1 };
 const router = { agent: 'router' as const, promptVersion: 1 };

@@ -144,7 +144,12 @@ describe('KeyStore.markRejected', () => {
   });
 });
 
-const input = { system: 'S', messages: [{ role: 'user' as const, content: 'Q' }] };
+const input = {
+  system: 'S',
+  messages: [{ role: 'user' as const, content: 'Q' }],
+  maxTokens: 1_024,
+  maxInputChars: 100_000,
+};
 const meta = { agent: 'tutor' as const, promptVersion: 1 };
 
 describe('ClientHolder on a 401', () => {

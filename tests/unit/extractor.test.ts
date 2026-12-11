@@ -4,9 +4,12 @@ import { EXTRACTOR_SYSTEM } from '../../src/main/claude/agents.js';
 import { ClaudeClient } from '../../src/main/claude/claudeClient.js';
 import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import { ApiKey } from '../../src/main/key/apiKey.js';
+import { savePrompt } from '../../src/main/claude/promptVersions.js';
+import { MAX_PROMPT_UTF16 } from '../../src/shared/agentsIpc.js';
 import {
   EXTRACTOR_MAX_TOKENS,
   extractConcepts,
+  extractorMaxInputChars,
   extractorPrompt,
   normaliseConceptName,
   type ExtractionBudget,
@@ -423,6 +426,23 @@ describe('extractConcepts', () => {
     const over = setup([empty(), empty()]);
     await over.run(PASSAGES, { batchChars: arrayChars(PASSAGES) - 1 });
     expect(over.seen.map((x) => sentPassages(x.body).length)).toEqual([2, 1]);
+  });
+
+  // bug-022: pinned as literals, so a change to what one extraction call may cost is deliberate.
+  it('asks for at most 16,000 output tokens and caps a default batch’s input at 80,064', () => {
+    expect(EXTRACTOR_MAX_TOKENS).toBe(16_000);
+    expect(extractorMaxInputChars(48_000)).toBe(80_064);
+  });
+
+  it('a batch filled to the budget, under the longest prompt the app saves, is still sent', async () => {
+    const empty = () => reply({ concepts: [] });
+    const s = setup([empty()]);
+    expect(savePrompt(s.db, 'extractor', 'x'.repeat(MAX_PROMPT_UTF16), 1)).toMatchObject({
+      ok: true,
+    });
+    const result = await s.run(PASSAGES, { batchChars: arrayChars(PASSAGES) });
+    expect(result.ok).toBe(true);
+    expect(s.seen).toHaveLength(1);
   });
 
   it('treats claims that differ only by invisible characters as one claim', async () => {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AGENT_NAMES, type AgentName } from '../../src/main/claude/agents.js';
 import {
   ClaudeClient,
+  inputChars,
   type CallMeta,
   type ClaudeClientDeps,
 } from '../../src/main/claude/claudeClient.js';
@@ -234,7 +235,12 @@ function setup(responses: Respond[], deps: Partial<ClaudeClientDeps> = {}) {
   return { db, client, seen: transport.seen, runs, spans };
 }
 
-const input = { system: SYSTEM, messages: [{ role: 'user' as const, content: PROMPT }] };
+const input = {
+  system: SYSTEM,
+  messages: [{ role: 'user' as const, content: PROMPT }],
+  maxTokens: 1_024,
+  maxInputChars: 100_000,
+};
 const meta = (agent: AgentName = 'grader'): CallMeta => ({ agent, promptVersion: 3 });
 const Answer = z.object({ answer: z.number() });
 
@@ -439,6 +445,72 @@ describe('ClaudeClient failures', () => {
     expect(runs()).toEqual([
       expect.objectContaining({ stop_reason: 'model_context_window_exceeded', error: null }),
     ]);
+  });
+});
+
+// bug-022: the caller's limits are what is sent and enforced; there is no default to fall back on.
+describe('ClaudeClient limits', () => {
+  it('sends the caller’s maxTokens as max_tokens, streamed or not', async () => {
+    const { client, seen } = setup([
+      json(200, message('{"answer":1}', 'end_turn')),
+      streamed(['{"answer":1}']),
+      streamed(['hi']),
+    ]);
+    await client.structured(meta(), { ...input, maxTokens: 777 }, Answer);
+    await client.structured(meta(), { ...input, maxTokens: 778 }, Answer, { stream: true });
+    await client.streamText(meta('tutor'), { ...input, maxTokens: 779 }, () => undefined);
+    expect(seen.map((req) => req.body['max_tokens'])).toEqual([777, 778, 779]);
+  });
+
+  it('counts every string sent: system, text, image base64 and replayed thinking', () => {
+    expect(
+      inputChars({
+        system: [{ type: 'text', text: 'abc' }],
+        messages: [
+          { role: 'user', content: 'de' },
+          {
+            role: 'assistant',
+            content: [{ type: 'thinking', thinking: 'fgh', signature: 'ij' }],
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'klmn' } },
+            ],
+          },
+        ],
+      }),
+    ).toBe(
+      // Every string value: 'text'+'abc', 'user'+'de', 'assistant'+'thinking'+'fgh'+'ij',
+      // 'user'+'image'+'base64'+'image/png'+'klmn'.
+      4 + 3 + (4 + 2) + (9 + 8 + 3 + 2) + (4 + 5 + 6 + 9 + 4),
+    );
+  });
+
+  it('sends an input exactly at its cap', async () => {
+    const { client, seen } = setup([json(200, message('{"answer":1}', 'end_turn'))]);
+    const result = await client.structured(
+      meta(),
+      { ...input, maxInputChars: inputChars(input) },
+      Answer,
+    );
+    expect(result.ok).toBe(true);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('refuses an input one character over its cap: nothing sent, one row, no tokens', async () => {
+    const { client, seen, runs, spans } = setup([]);
+    const over = { ...input, maxInputChars: inputChars(input) - 1 };
+    const structured = await client.structured(meta(), over, Answer);
+    const streamedText = await client.streamText(meta('tutor'), over, () => undefined);
+    expect(structured).toMatchObject({ ok: false, error: { kind: 'input_too_large' } });
+    expect(streamedText).toMatchObject({ ok: false, error: { kind: 'input_too_large' } });
+    expect(seen).toEqual([]);
+    expect(runs()).toEqual([
+      expect.objectContaining({ input_tokens: 0, output_tokens: 0, error: 'InputCapExceeded' }),
+      expect.objectContaining({ input_tokens: 0, output_tokens: 0, error: 'InputCapExceeded' }),
+    ]);
+    expect(spans().map((s) => s.status)).toEqual(['error', 'error']);
   });
 });
 

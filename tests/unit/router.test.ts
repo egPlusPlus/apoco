@@ -12,7 +12,16 @@ import { migrate, openDb, type Db } from '../../src/main/db/db.js';
 import type { EventSink } from '../../src/main/ipcEvents.js';
 import { ApiKey } from '../../src/main/key/apiKey.js';
 import { DraftRevisions } from '../../src/main/sessions/draftRevisions.js';
-import { ROUTES, routeNote, type Route } from '../../src/main/sessions/router.js';
+import {
+  MAX_MESSAGE_CHARS,
+  MAX_TUTOR_CHARS,
+  ROUTER_MAX_INPUT_CHARS,
+  ROUTES,
+  routeNote,
+  type Route,
+} from '../../src/main/sessions/router.js';
+import { inputChars } from '../../src/main/claude/claudeClient.js';
+import { MAX_PROMPT_UTF16 } from '../../src/shared/agentsIpc.js';
 import { createAskSession } from '../../src/main/sessions/sessionStore.js';
 import { TurnRunner } from '../../src/main/sessions/turns.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
@@ -524,6 +533,25 @@ describe('what one routing call may cost', () => {
     await s.turns.respond(s.session.id);
     await s.turns.settled();
     expect(s.transport.seenStructured[0]?.body['max_tokens']).toBe(1_024);
+  });
+
+  it('caps its input at 68,100 characters, which the worst input the bounds allow still fits', () => {
+    expect(ROUTER_MAX_INPUT_CHARS).toBe(68_100);
+    // Longest saved prompt; every character of both texts escaped to six (\u0001) as JSON.
+    const worst = {
+      system: 'x'.repeat(MAX_PROMPT_UTF16),
+      messages: [
+        {
+          role: 'user' as const,
+          content: JSON.stringify({
+            tutor_last: '\u0001'.repeat(MAX_TUTOR_CHARS),
+            message: '\u0001'.repeat(MAX_MESSAGE_CHARS),
+            image: false,
+          }),
+        },
+      ],
+    };
+    expect(inputChars(worst)).toBeLessThanOrEqual(ROUTER_MAX_INPUT_CHARS);
   });
 
   it('sends only the last 2,000 characters of the tutor’s message', async () => {
