@@ -1,6 +1,14 @@
 import { globSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { checkSplit, isPrimitive, parseCss, SHARED_CLASSES } from '../../scripts/css-split.mjs';
+import {
+  checkSplit,
+  classesOf,
+  isPrimitive,
+  parseCss,
+  rootCompound,
+  rulesOf,
+  SHARED_CLASSES,
+} from '../../scripts/css-split.mjs';
 
 // scripts/check-css-split's structure rules (scripts/css-split.mjs), fed small stylesheets.
 
@@ -322,6 +330,18 @@ describe('the renderer today', () => {
       const component = readFileSync(file.replace(/\.css$/, '.tsx'), 'utf8');
       const name = file.slice(file.lastIndexOf('/') + 1);
       expect(component, file).toContain(`import './${name}';`);
+    }
+  });
+
+  it('keeps each class beside a component that uses it', () => {
+    for (const file of components) {
+      const component = readFileSync(file.replace(/\.css$/, '.tsx'), 'utf8');
+      const roots = rulesOf(parseCss(readFileSync(file, 'utf8'))).flatMap((r) =>
+        r.selectors.map((sel) => classesOf(rootCompound(sel)).at(0) ?? ''),
+      );
+      for (const root of new Set(roots))
+        // The class as a whole word in the component's source: 'nav-item', not 'nav-item-x'.
+        expect(component.split(/[^\w-]+/), `${file}: .${root}`).toContain(root);
     }
   });
 });
