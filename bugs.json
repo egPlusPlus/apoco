@@ -380,5 +380,20 @@
     "regression_test": null,
     "branch": null,
     "pr": null
+  },
+  {
+    "id": "bug-028",
+    "title": "check-no-visual-change captures one viewport, so rules inside width media queries are counted as used and their changes go unseen",
+    "expected": "A change inside an @media (max-width) rule fails the check, or the rule is reported unused",
+    "saw": "Unproven: only 1200x860 is captured and querySelector ignores media (review of #41)",
+    "repro": "Add @media (max-width: 600px) { .sidebar { color: red } } and run scripts/check-no-visual-change --capture-only",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "confirmed": false,
+    "prove_by": "Add the media rule above, run --capture-only, expect a pass",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]

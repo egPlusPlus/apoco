@@ -43,3 +43,4 @@
 {"t": "2026-12-11T09:29:28Z", "id": "ipc-04", "event": "first_green", "at": "2026-12-11T09:22:02Z"}
 {"t": "2026-12-11T09:29:28Z", "id": "ipc-04", "event": "pr_opened", "pr": 42}
 {"t": "2026-12-11T09:29:28Z", "id": "ipc-04", "event": "review_started"}
+{"t": "2026-12-11T09:31:10Z", "id": "css-01", "event": "review_done", "verdict": "changes_needed", "head": "cc5cc86", "proven": 1}
