@@ -25,6 +25,7 @@ import {
   addUserMessage,
   returnToDraft,
 } from '../../src/main/sessions/messageStore.js';
+import { routeNote } from '../../src/main/sessions/router.js';
 import { TurnRunner, type TutorClient } from '../../src/main/sessions/turns.js';
 import { startTelemetry, type Telemetry } from '../../src/main/telemetry/tracing.js';
 import { MAX_TURN_TEXT, QuestionTextSchema } from '../../src/shared/sessionIpc.js';
@@ -34,6 +35,7 @@ import {
   fakeTransport,
   invalidMessages,
   hanging,
+  routed,
   streamed,
   type Respond,
 } from './helpers/fakeAnthropic.js';
@@ -46,6 +48,8 @@ const KEY = 'sk-ant-fake-0123456789-abcdefghij-WXYZ';
 const QUESTION = 'QUESTION-why-does-cache-aside-go-stale';
 const SENT = 'SENT-readers-see-old-values';
 const REPLY = ['REPLY-what ', 'do you ', 'think?'];
+/** What every tutor request ends with here: the router said answer (chat-03). */
+const NOTE = { type: 'text', text: routeNote('answer') };
 
 let telemetry: Telemetry | undefined;
 afterEach(async () => {
@@ -99,7 +103,8 @@ function setup(
   const db: Db = openDb(':memory:');
   migrate(db);
   telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
-  const transport = fakeTransport(responses);
+  // Every message is routed first (chat-03); here the router always says answer.
+  const transport = fakeTransport(responses, { structured: routed('answer') });
   const deps: ClaudeClientDeps = {
     db,
     tracer: telemetry.tracer,
@@ -153,7 +158,11 @@ function setup(
     z
       .array(MessageRow)
       .parse(db.prepare('SELECT * FROM messages ORDER BY created_at, rowid').all());
-  const runs = () => z.array(RunRow).parse(db.prepare('SELECT * FROM agent_runs').all());
+  // The tutor's own rows. Each turn also records one router row (chat-03): tests/unit/router.test.ts.
+  const runs = () =>
+    z.array(RunRow).parse(db.prepare(`SELECT * FROM agent_runs WHERE agent = 'tutor'`).all());
+  const routerRuns = () =>
+    z.array(RunRow).parse(db.prepare(`SELECT * FROM agent_runs WHERE agent = 'router'`).all());
   const spans = () =>
     z
       .array(z.object({ name: z.string(), attributes: z.string(), status: z.string() }))
@@ -172,6 +181,7 @@ function setup(
     seen: transport.seen,
     messages,
     runs,
+    routerRuns,
     spans,
     logs,
     loads: () => loads,
@@ -255,7 +265,7 @@ describe('a turn that completes', () => {
 
     const [firstReq, secondReq] = s.seen;
     expect(firstReq?.body['messages']).toEqual([
-      { role: 'user', content: [{ type: 'text', text: QUESTION }] },
+      { role: 'user', content: [{ type: 'text', text: QUESTION }, NOTE] },
     ]);
     expect(secondReq?.body).toMatchObject({
       stream: true,
@@ -269,7 +279,8 @@ describe('a turn that completes', () => {
             { type: 'text', text: 'first', citations: null },
           ],
         },
-        { role: 'user', content: [{ type: 'text', text: SENT }] },
+        // The note goes after your message and is not replayed: the earlier one is stored text.
+        { role: 'user', content: [{ type: 'text', text: SENT }, NOTE] },
       ],
     });
     const system = String(secondReq?.body['system']);
@@ -280,7 +291,11 @@ describe('a turn that completes', () => {
     // agent_runs.prompt_version names the prompt_versions row holding exactly what was sent.
     const versions = z
       .array(z.object({ agent: z.string(), version: z.number(), system_text: z.string() }))
-      .parse(s.db.prepare('SELECT agent, version, system_text FROM prompt_versions').all());
+      .parse(
+        s.db
+          .prepare(`SELECT agent, version, system_text FROM prompt_versions WHERE agent = 'tutor'`)
+          .all(),
+      );
     expect(versions).toEqual([{ agent: 'tutor', version: 1, system_text: system }]);
     expect(s.runs().map((r) => r.prompt_version)).toEqual([1, 1]);
   });
@@ -355,10 +370,7 @@ describe('Stop', () => {
     expect(s.seen[1]?.body['messages']).toEqual([
       {
         role: 'user',
-        content: [
-          { type: 'text', text: QUESTION },
-          { type: 'text', text: SENT },
-        ],
+        content: [{ type: 'text', text: QUESTION }, { type: 'text', text: SENT }, NOTE],
       },
     ]);
   });
@@ -447,7 +459,7 @@ describe('a turn that fails', () => {
 
   it('offline is a connection error; a retry answers the same thread without a new message', async () => {
     const replies = [streamed(REPLY)];
-    const transport = fakeTransport(replies);
+    const transport = fakeTransport(replies, { structured: routed('answer') });
     let offline = true;
     const s = setup([], {
       fetch: (input, init) => (offline ? offlineFetch(input, init) : transport.fetch(input, init)),
@@ -463,10 +475,7 @@ describe('a turn that fails', () => {
     expect(transport.seen[0]?.body['messages']).toEqual([
       {
         role: 'user',
-        content: [
-          { type: 'text', text: QUESTION },
-          { type: 'text', text: SENT },
-        ],
+        content: [{ type: 'text', text: QUESTION }, { type: 'text', text: SENT }, NOTE],
       },
     ]);
   });
@@ -534,10 +543,7 @@ describe('a 401 on a message you sent', () => {
     expect(s.seen.at(-1)?.body['messages']).toEqual([
       {
         role: 'user',
-        content: [
-          { type: 'text', text: QUESTION },
-          { type: 'text', text: SENT },
-        ],
+        content: [{ type: 'text', text: QUESTION }, { type: 'text', text: SENT }, NOTE],
       },
     ]);
     expect(s.runs()).toHaveLength(2);
@@ -818,6 +824,13 @@ describe('Stop racing the end of the reply', () => {
     let finish: (result: ClaudeResult<StreamedText>) => void = () => undefined;
     let deltas: ((text: string) => void) | undefined;
     const client: TutorClient = {
+      // The router answers at once (chat-03); the tutor's stream is what these tests hold.
+      structured: <S extends z.ZodType>(_meta: unknown, _input: unknown, schema: S) =>
+        Promise.resolve({
+          ok: true as const,
+          value: schema.parse({ route: 'answer' }),
+          runId: 'router-run',
+        }),
       streamText: (_meta, _input, onText) => {
         deltas = onText;
         return new Promise((resolve) => {
@@ -827,6 +840,8 @@ describe('Stop racing the end of the reply', () => {
     };
     return {
       client,
+      /** The tutor's stream has started: the router ran first. */
+      streaming: () => deltas !== undefined,
       delta: (text: string) => deltas?.(text),
       finish: (result: ClaudeResult<StreamedText>) => {
         finish(result);
@@ -882,6 +897,7 @@ describe('Stop racing the end of the reply', () => {
     const r = runner(fake.client);
     const started = await r.turns.respond(r.session.id);
     const turnId = started.ok ? started.turnId : '';
+    await until(fake.streaming);
     fake.delta('all of it');
     fake.finish(complete(r.runId()));
     // The call has returned but its continuation hasn't run: the stop is still accepted.
@@ -896,10 +912,82 @@ describe('Stop racing the end of the reply', () => {
     const r = runner(fake.client);
     const started = await r.turns.respond(r.session.id);
     const turnId = started.ok ? started.turnId : '';
+    await until(fake.streaming);
     fake.finish(complete(r.runId()));
     await r.turns.settled();
     expect(r.turns.stop(r.session.id, turnId)).toBe(false);
     expect(r.last()).toEqual({ text: 'all of it', interrupted: 0 });
+  });
+});
+
+describe('Stop between routing and the tutor (chat-03 review)', () => {
+  it('a stop that lands after the router replies ends the turn without asking the tutor', async () => {
+    let tutorCalls = 0;
+    let stopAll: () => void = () => undefined;
+    const client: TutorClient = {
+      // The router answers, and Stop is pressed before its reply is acted on.
+      structured: <S extends z.ZodType>(_meta: unknown, _input: unknown, schema: S) => {
+        stopAll();
+        return Promise.resolve({
+          ok: true as const,
+          value: schema.parse({ route: 'answer' }),
+          runId: 'router-run',
+        });
+      },
+      streamText: () => {
+        tutorCalls += 1;
+        return Promise.resolve({ ok: false, error: { kind: 'aborted' }, runId: 'tutor-run' });
+      },
+    };
+    const db: Db = openDb(':memory:');
+    migrate(db);
+    telemetry = startTelemetry(db, { APOCO_ENV: 'ci' });
+    const events: Event[] = [];
+    const turns = new TurnRunner({
+      db,
+      tracer: telemetry.tracer,
+      client: () => Promise.resolve(client),
+      attachments: { imageBlock: () => null },
+      rejectedCurrentKey: () => Promise.resolve(true),
+      drafts: new DraftRevisions(),
+      events: {
+        send: (channel, payload) => {
+          events.push({ channel, payload: z.record(z.string(), z.unknown()).parse(payload) });
+        },
+      },
+      log: { error: () => undefined },
+    });
+    stopAll = () => {
+      turns.abortAll();
+    };
+    const session = createAskSession(db, QuestionTextSchema.parse(QUESTION));
+    expect(await turns.respond(session.id)).toMatchObject({ ok: true });
+    await turns.settled();
+
+    expect(tutorCalls).toBe(0);
+    expect(
+      db
+        .prepare(
+          `SELECT role, text, content_json, interrupted, agent_run_id FROM messages
+                  ORDER BY rowid`,
+        )
+        .all(),
+    ).toEqual([
+      {
+        role: 'user',
+        text: QUESTION,
+        content_json: JSON.stringify([{ type: 'text', text: QUESTION }]),
+        interrupted: 0,
+        agent_run_id: null,
+      },
+      { role: 'tutor', text: '', content_json: null, interrupted: 1, agent_run_id: null },
+    ]);
+    expect(events.map((e) => e.channel)).toEqual(['turn:done']);
+    expect(events[0]?.payload['message']).toMatchObject({
+      role: 'tutor',
+      text: '',
+      interrupted: true,
+    });
   });
 });
 
@@ -938,10 +1026,14 @@ describe('images (chat-05)', () => {
     await send(s, 'SENT-2');
     await s.turns.settled();
 
-    for (const request of s.seen.slice(1)) {
+    for (const [i, request] of s.seen.slice(1).entries()) {
       const messages = z.array(z.unknown()).parse(request.body['messages']);
       const withImage = UserTurn.parse(messages[2]);
-      expect(withImage.content.map((b) => b.type)).toEqual(['image', 'text']);
+      // When it is the newest message, the route note follows it; replayed later, it doesn't.
+      expect(withImage.content.map((b) => b.type)).toEqual(
+        i === 0 ? ['image', 'text', 'text'] : ['image', 'text'],
+      );
+      if (i === 0) expect(withImage.content.at(-1)).toEqual(NOTE);
       const image = Image.parse(withImage.content[0]);
       expect(image.source.media_type).toBe('image/png');
       const meta = await sharp(Buffer.from(image.source.data, 'base64')).metadata();
@@ -991,7 +1083,7 @@ describe('images (chat-05)', () => {
     await s.turns.respond(s.session.id);
     await s.turns.settled();
     const first = UserTurn.parse(z.array(z.unknown()).parse(s.seen[0]?.body['messages'])[0]);
-    expect(first.content.map((b) => b.type)).toEqual(['text']);
+    expect(first.content).toEqual([{ type: 'text', text: QUESTION }, NOTE]);
   });
 
   it('spans hold the attachment id, never its bytes', async () => {
@@ -1104,7 +1196,7 @@ describe('image replay limits (chat-05 review)', () => {
       ['[image shared earlier]', 'IMG-3'],
       ['image', 'IMG-4'],
       ['image', 'IMG-5'],
-      ['image', 'IMG-6'],
+      ['image', 'IMG-6', NOTE.text],
     ]);
     const turn = s.spans().find((sp) => sp.name === 'tutor.turn');
     expect(JSON.parse(turn?.attributes ?? '{}')).toMatchObject({

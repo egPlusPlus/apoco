@@ -54,7 +54,7 @@ for k,n in [('R','Renderer'),('O','Orchestrator'),('S','SQLite'),('C','Claude AP
     x = L[k]; sq.append(box(x-80,16,160,38,n,fill='var(--panel)'))
     sq.append(f'<line x1="{x}" y1="54" x2="{x}" y2="540" stroke="currentColor" stroke-dasharray="3 5" opacity=".45"/>')
 steps = [(88,'R','O','session:send · text + image'),(122,'O','S','insert user message'),(158,'O','C','Router · effort low'),
- (190,'C','O','route = tutor',1),(226,'O','S','load case, claims, evidence'),(258,'S','O','context',1),
+ (190,'C','O','route: answer · probe · continue-case',1),(226,'O','S','load case, claims, evidence'),(258,'S','O','context',1),
  (294,'O','C','Tutor · streaming, cached prefix'),(326,'C','O','text deltas',1),(356,'O','R','turn:delta events'),
  (392,'O','S','save reply + agent_run'),(428,'O','C','Grader · structured output, async'),(460,'C','O','claim results',1),
  (496,'O','S','append evidence'),(530,'O','R','evidence:updated')]
@@ -151,7 +151,7 @@ for gname, gdesc, tabs in SCHEMA:
     schema_html += '</div>'
 
 AGENTS = [
- ('Router','Each message you send','Decides: answer a direct question, probe a baseline first, or continue the case','low','JSON (output_config.format)'),
+ ('Router','Each message you send, before the tutor','Picks how the tutor replies: answer a direct question briefly, probe where your understanding ends first, or continue the case','low','JSON {route} (output_config.format)'),
  ('Tutor','Every turn','Asks the next Socratic question; never gives the answer, never multiple choice','medium','Streamed text'),
  ('Grader','After each tutor turn, in the background','Scores the claims the turn touched against their rubrics','high','JSON: claim, result, hinted, note'),
  ('Extractor','A note file is added or changes','Turns the note’s passages (split by code) into concepts, claims and rubrics that cite them','high','JSON'),

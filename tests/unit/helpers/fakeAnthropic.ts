@@ -12,23 +12,43 @@ export interface Seen {
 
 export type Respond = (init: RequestInit | undefined) => Response | Promise<Response>;
 
+/** True for a request that asks for a structured (JSON schema) reply, as the router does. */
+export function isStructured(body: Record<string, unknown>): boolean {
+  const config = body['output_config'];
+  return typeof config === 'object' && config !== null && 'format' in config;
+}
+
 /**
  * A fetch that serves the queued responses in order and records each request body. A request
  * whose messages the real API would refuse gets its 400 instead, and uses up no response.
+ *
+ * With options.structured, requests for a structured reply (the router's) are served from it
+ * instead (in order from a list, or every time from one Respond) and recorded in
+ * seenStructured, so `responses` and `seen` stay the tutor's own.
  */
-export function fakeTransport(responses: Respond[]) {
+export function fakeTransport(
+  responses: Respond[],
+  options: { readonly structured?: Respond[] | Respond } = {},
+) {
   const seen: Seen[] = [];
+  const seenStructured: Seen[] = [];
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const req = new Request(input, init);
     const body = z.record(z.string(), z.unknown()).parse(JSON.parse(await req.text()));
-    seen.push({ url: req.url, body });
+    const { structured } = options;
+    const apart = structured !== undefined && isStructured(body);
+    (apart ? seenStructured : seen).push({ url: req.url, body });
     const invalid = invalidMessages(body);
     if (invalid !== undefined) return apiError(400, 'invalid_request_error')(init);
-    const next = responses.shift();
+    const next = !apart
+      ? responses.shift()
+      : typeof structured === 'function'
+        ? structured
+        : structured.shift();
     if (next === undefined) throw new Error('fake transport: no response queued');
     return next(init);
   };
-  return { fetch, seen };
+  return { fetch, seen, seenStructured };
 }
 
 export const USAGE = {
@@ -183,3 +203,31 @@ export function erroring(type: string, deltas: readonly string[] = ['partial']):
       ]),
     );
 }
+
+/** A non-streamed reply whose text is this JSON (a structured output), with this stop_reason. */
+export function jsonReply(value: unknown, stopReason = 'end_turn'): Respond {
+  return () =>
+    new Response(
+      JSON.stringify({
+        id: 'msg_fake_json',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-opus-5-5',
+        content: [
+          {
+            type: 'text',
+            text: typeof value === 'string' ? value : JSON.stringify(value),
+            citations: null,
+          },
+        ],
+        stop_reason: stopReason,
+        stop_sequence: null,
+        stop_details: null,
+        usage: { ...USAGE, output_tokens: 8 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+}
+
+/** The router's reply choosing this route. */
+export const routed = (route: string): Respond => jsonReply({ route });
