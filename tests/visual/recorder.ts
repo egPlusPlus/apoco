@@ -7,7 +7,9 @@ import { z } from 'zod';
 import { matchableSelector, splitSelectorList, VisualCaptureError } from './diff';
 
 /**
- * Records one build's walk through the app for scripts/check-no-visual-change. Each `state()`
+ * Records one part of one build's walk through the app (tests/visual/walk) for
+ * scripts/check-no-visual-change; every part writes into the same capture folder, its files
+ * and its index named after it, and compareCaptures.ts reads them as one. Each `state()`
  * is captured in every MODE: the state as it is, then each control focused by keyboard (Tab from
  * the top), then each control hovered. A moment is a screenshot plus every element's computed
  * style; focus and hover moments store only the elements that changed since their state (as
@@ -33,7 +35,10 @@ const MAX_SHOTS = 5;
 /** More Tab stops than any screen has; past this, focus is assumed to cycle. */
 const MAX_TAB_STOPS = 80;
 
-/** What capture.spec.ts writes and compare.spec.ts reads: index.json in the capture folder. */
+/**
+ * What each part of the walk writes and compare.spec.ts reads: index.<part>.json in the
+ * capture folder (a capture made in one piece may name it index.json).
+ */
 export const CaptureIndex = z.object({
   moments: z.array(
     z.object({
@@ -168,6 +173,14 @@ const PROBE = String.raw`(() => {
       const key = keyOf(el);
       return key === null ? null : { key, box: boxOf(el) };
     },
+    async activeSoon() {
+      for (let tries = 0; tries < 40; tries += 1) {
+        const found = this.active();
+        if (found !== null) return found;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return null;
+    },
     blur() {
       const el = document.activeElement;
       if (el && typeof el.blur === 'function') el.blur();
@@ -252,7 +265,12 @@ export class Recorder {
   private current: Page | undefined;
   private session: { page: Page; cdp: CDPSession } | undefined;
 
-  constructor(private readonly dir: string) {
+  /** `part` names this part of the walk: its files are `styles/<part>-N.json` and so on. */
+  constructor(
+    private readonly dir: string,
+    private readonly part: string,
+  ) {
+    if (!/^[a-z0-9-]+$/.test(part)) throw new VisualCaptureError(`Bad part name ${part}.`);
     mkdirSync(join(dir, 'styles'), { recursive: true });
     mkdirSync(join(dir, 'shots'), { recursive: true });
   }
@@ -274,35 +292,53 @@ export class Recorder {
   async state(name: string, options: { still?: boolean } = {}): Promise<void> {
     await this.page.setViewportSize(VIEWPORT);
     await this.readSelectors();
+    const tabStops: string[][] = [];
     for (const mode of MODES) {
       await this.page.emulateMedia(mode.media);
       const prefix = `${name}/${mode.name}`;
       const stateId = `${prefix}/state`;
       await this.moment({ id: stateId });
       if (options.still === true) continue;
-      await this.focusEach({ prefix, stateId });
+      tabStops.push(await this.focusEach({ prefix, stateId }));
       await this.hoverEach({ prefix, stateId });
       await this.page.mouse.move(0, 0);
+    }
+    // A colour scheme or motion setting adds no control, so a mode that Tab walked differently
+    // was walked wrongly: fail here, by name, not as a puzzling difference at compare.
+    // The same controls, that is: each mode's walk starts where the last one stopped.
+    const walks = new Set(tabStops.map((stops) => [...stops].sort().join(' ')));
+    if (walks.size > 1) {
+      const lines = MODES.map((m, i) => `  ${m.name}: ${(tabStops.at(i) ?? []).join(' ')}`);
+      throw new VisualCaptureError(
+        `${name}: Tab reached different controls in different modes:\n${lines.join('\n')}`,
+      );
     }
     await this.page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   }
 
-  /** Writes index.json: call once, after the last state. */
+  /** Writes this part's index: call once, after the last state. */
   finish(): void {
     const index: CaptureIndex = {
       moments: this.moments,
       selectors: [...new Set(this.selectors)],
       matched: [...this.matched],
     };
-    writeFileSync(join(this.dir, 'index.json'), JSON.stringify(index));
+    writeFileSync(join(this.dir, `index.${this.part}.json`), JSON.stringify(index));
   }
 
-  private async focusEach(args: { prefix: string; stateId: string }) {
+  /** Captures each Tab stop; resolves to the controls reached, in order. */
+  private async focusEach(args: { prefix: string; stateId: string }): Promise<string[]> {
     await probe(this.page, 'blur()', z.unknown());
     const seen = new Set<string>();
     for (let stop = 0; stop < MAX_TAB_STOPS; stop += 1) {
       await this.page.keyboard.press('Tab');
-      const active = await probe(this.page, 'active()', Target.nullable());
+      let active = await probe(this.page, 'active()', Target.nullable());
+      // Tab from the page's last control wraps to its first by way of the browser process, so
+      // for a moment nothing is focused. On a busy machine that moment can outlast this read,
+      // and the walk would end early (or never start); so nothing focused is given a second
+      // to become something. state() still fails if the modes end up reaching different
+      // controls.
+      active ??= await probe(this.page, 'activeSoon()', Target.nullable());
       if (active === null || seen.has(active.key)) break;
       seen.add(active.key);
       await this.moment({
@@ -312,6 +348,7 @@ export class Recorder {
       });
     }
     await probe(this.page, 'blur()', z.unknown());
+    return [...seen];
   }
 
   private async hoverEach(args: { prefix: string; stateId: string }) {
@@ -347,8 +384,8 @@ export class Recorder {
       StyleTableSchema,
     );
     const n = String(this.moments.length).padStart(5, '0');
-    const styles = `styles/${n}.json`;
-    const shot = `shots/${n}.png`;
+    const styles = `styles/${this.part}-${n}.json`;
+    const shot = `shots/${this.part}-${n}.png`;
     writeFileSync(join(this.dir, styles), JSON.stringify(stored));
     const clip = args.target === undefined ? undefined : clipAround(args.target.box);
     await this.page.evaluate(HIDE_CARET);

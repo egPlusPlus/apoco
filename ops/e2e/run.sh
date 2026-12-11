@@ -4,13 +4,17 @@
 #                                  node_modules volume once, under a lock, and fetch Electron.
 #   apoco-e2e-run test [args...]   stdin: tar of the source. Build, run Playwright with args, copy
 #                                  test-results and playwright-report to /out, exit with its code.
-#   apoco-e2e-run visual-capture NAME   stdin: a tar of tool.tar and NAME.tar. Builds NAME's tree
-#                                  and captures every screen and state of it (tests/visual,
-#                                  from tool.tar) into /out/captures/NAME.tar. If the capture
+#   apoco-e2e-run visual-capture NAME [PART...]   stdin: a tar of tool.tar and NAME.tar. Builds
+#                                  NAME's tree and captures every screen and state of it into
+#                                  /out/captures/NAME.tar: the walk's parts (tool.tar's
+#                                  tests/visual/walk/*.spec.ts, or only the PARTs named), each
+#                                  in a Playwright of its own with its own display and keyring,
+#                                  APOCO_VISUAL_PART_JOBS at a time (default 1). If any part
 #                                  fails, leaves /out/visual/NAME.capture-failed instead.
 #   apoco-e2e-run visual-compare NAME...   stdin: tool.tar. Compares the first NAME's capture
 #                                  (the base; each from /out/captures/NAME.tar) with each
-#                                  other one; with one NAME, only checks its selectors. Reports
+#                                  other one; with one NAME, only checks its selectors (with
+#                                  APOCO_VISUAL_PARTIAL=1, selectors are never checked). Reports
 #                                  and the differing screenshots go to /out/visual/NAME/, and
 #                                  /out/visual/NAME.status holds each check's exit code.
 #                                  scripts/check-no-visual-change runs both, one visual-capture
@@ -65,15 +69,49 @@ case "${1:-}" in
     find /work -mindepth 1 -maxdepth 1 ! -name node_modules ! -name .visual \
       -exec mv -t "$VISUAL/build" {} +
     cd "$VISUAL/tool"
-    echo "visual: capturing $name"
+    shift 2
+    parts=("$@")
+    if [ "${#parts[@]}" = 0 ]; then
+      # In reverse name order, which starts the three long tutor-* parts first, so the short
+      # ones fill in around them.
+      for file in tests/visual/walk/*.spec.ts; do
+        part=${file##*/}
+        parts=("${part%.spec.ts}" ${parts[@]+"${parts[@]}"})
+      done
+    fi
+    jobs_max=${APOCO_VISUAL_PART_JOBS:-1}
+    STATUS=/tmp/visual-status
+    mkdir -p "$STATUS"
+    # One part: its own D-Bus session and keyring (kept under its own data folder, so no two
+    # daemons share a keyring file) and its own display, large enough that the fixed-size window
+    # is never clipped. Its exit code lands in $STATUS/PART.
+    run_part() {
+      local part=$1 display=$2 code=0
+      [ -f "tests/visual/walk/$part.spec.ts" ] || { echo "visual: no part named $part" >&2; echo 2 >"$STATUS/$part"; return; }
+      APOCO_VISUAL_APP="$VISUAL/build" APOCO_VISUAL_CAPTURE="$CAPTURE" APOCO_VISUAL_PART="$part" \
+        XDG_DATA_HOME="/tmp/visual-home/$part" \
+        dbus-run-session -- bash -euo pipefail -c '
+          mkdir -p "$XDG_DATA_HOME"
+          eval "$(printf "e2e-throwaway" | gnome-keyring-daemon --unlock --components=secrets | sed "s/^/export /")"
+          exec xvfb-run --server-num="$1" --server-args="-screen 0 1920x1200x24" -- \
+            npx playwright test -c tests/visual/playwright.config.ts "walk/$2\.spec\.ts" \
+            --project capture
+        ' bash "$display" "$part" 2>&1 | sed -u "s/^/($part) /" || code=$?
+      echo "$code" >"$STATUS/$part"
+    }
+    echo "visual: capturing $name (${parts[*]}; $jobs_max at a time)"
+    display=99
+    for part in "${parts[@]}"; do
+      while [ "$(jobs -rp | wc -l)" -ge "$jobs_max" ]; do wait -n || true; done
+      display=$((display + 1))
+      run_part "$part" "$display" &
+    done
+    wait
     status=0
-    # A large screen, so the fixed-size window is never clipped by it.
-    APOCO_VISUAL_APP="$VISUAL/build" APOCO_VISUAL_CAPTURE="$CAPTURE" \
-      dbus-run-session -- bash -euo pipefail -c '
-        eval "$(printf "e2e-throwaway" | gnome-keyring-daemon --unlock --components=secrets | sed "s/^/export /")"
-        exec xvfb-run --auto-servernum --server-args="-screen 0 1920x1200x24" -- \
-          npx playwright test -c tests/visual/playwright.config.ts --project capture
-      ' || status=$?
+    for part in "${parts[@]}"; do
+      code=$(cat "$STATUS/$part" 2>/dev/null || echo 1)
+      [ "$code" = 0 ] || { echo "visual: $name's part $part failed (exit $code)"; status=1; }
+    done
     if [ "$status" != 0 ]; then
       touch "/out/visual/$name.capture-failed"
       # Playwright's error context (the page's accessibility tree when the step failed).

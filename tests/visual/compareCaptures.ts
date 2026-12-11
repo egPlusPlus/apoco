@@ -1,5 +1,5 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- every path is under the capture and report folders the caller names */
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import {
@@ -32,8 +32,31 @@ export interface Verdict {
 /** How many style differences the report lists in full; the count is always exact. */
 const LISTED = 200;
 
+/**
+ * The capture in `dir` as one index: every index*.json there (one per part of the walk, in
+ * name order), their moments in a row and their selectors pooled. A selector counts as
+ * matched if any part matched it. Two parts must not name the same moment.
+ */
 function readIndex(dir: string): CaptureIndex {
-  return CaptureIndex.parse(JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')));
+  const files = readdirSync(dir)
+    .filter((f) => f === 'index.json' || /^index\.[a-z0-9-]+\.json$/.test(f))
+    .sort();
+  if (files.length === 0) throw new Error(`No capture index in ${dir}.`);
+  const moments: CaptureIndex['moments'] = [];
+  const ids = new Set<string>();
+  const selectors = new Set<string>();
+  const matched = new Set<string>();
+  for (const file of files) {
+    const part = CaptureIndex.parse(JSON.parse(readFileSync(join(dir, file), 'utf8')));
+    for (const m of part.moments) {
+      if (ids.has(m.id)) throw new Error(`Two parts of ${dir} captured ${m.id}.`);
+      ids.add(m.id);
+      moments.push(m);
+    }
+    for (const s of part.selectors) selectors.add(s);
+    for (const s of part.matched) matched.add(s);
+  }
+  return { moments, selectors: [...selectors], matched: [...matched] };
 }
 
 /** Every moment's whole style table (deltas laid over their state), by moment id. */
@@ -73,8 +96,10 @@ function describeStyle(d: StyleDifference): string {
 }
 
 /**
- * Compares two captures from capture.spec.ts: `base` (the base build; undefined for
- * --capture-only, which checks only head's selectors) and `head` (the tree being checked).
+ * Compares two captures from the walk (tests/visual/walk): `base` (the base build; undefined
+ * for --capture-only, which checks only head's selectors) and `head` (the tree being checked).
+ * With `partial` (only some parts of the walk were captured, --part), unused selectors can't
+ * be judged, so none are reported and the report says so.
  * Writes report.txt, and both screenshots of each moment that differs, to `reportDir`.
  * compare.spec.ts runs it in the container; tests/unit/compareCaptures.test.ts runs it on small
  * captures made in the test.
@@ -83,12 +108,16 @@ export async function compareCaptures(args: {
   base: string | undefined;
   head: string;
   reportDir: string;
+  partial?: boolean;
 }): Promise<Verdict> {
   mkdirSync(args.reportDir, { recursive: true });
   const head = readIndex(args.head);
   const lines: string[] = [];
 
-  const unused = unusedSelectors({ all: head.selectors, matched: new Set(head.matched) });
+  const unused =
+    args.partial === true
+      ? []
+      : unusedSelectors({ all: head.selectors, matched: new Set(head.matched) });
   if (unused.length > 0) {
     lines.push(`${String(unused.length)} selector(s) in the built CSS matched no element:`);
     for (const s of unused) lines.push(`  ${s}`);
@@ -166,7 +195,11 @@ export async function compareCaptures(args: {
   } else {
     lines.push(`Captured ${String(head.moments.length)} moments; no base to compare with.`);
   }
-  lines.push(`Selectors: ${String(head.selectors.length)}, unused: ${String(unused.length)}.`);
+  lines.push(
+    args.partial === true
+      ? 'Selectors not checked: only part of the walk was captured.'
+      : `Selectors: ${String(head.selectors.length)}, unused: ${String(unused.length)}.`,
+  );
 
   const report = lines.join('\n');
   writeFileSync(join(args.reportDir, 'report.txt'), `${report}\n`);
