@@ -20,9 +20,11 @@
 # Nothing is saved as a baseline: both sides are rendered fresh, on the same machine, each run.
 # Each build is captured in a container of its own, all at the same time, and inside it the
 # walk's parts (one file and one launch of the app each) run side by side; one last container
-# compares the captures. APOCO_VISUAL_JOBS=N runs at most N apps at once across all the builds
-# (default: Docker's CPUs less two): with fewer builds than that, each build runs several parts
-# at a time; with more, the builds take turns.
+# compares the captures. APOCO_VISUAL_JOBS=N runs at most N apps at once across all the builds:
+# with fewer builds than that, each build runs several parts at a time; with more, the builds
+# take turns. The default is 2, which leaves most of the machine to other work: a compare takes
+# about 4 minutes and --self-test about 13. With Docker's 8 CPUs to itself, APOCO_VISUAL_JOBS=6
+# brings those to about 2 and 5.5.
 # The report and the screenshots that differ land in test-results/visual/.
 #
 # --self-test runs the check four times against the current tree (plus a hover fixture: an image
@@ -189,7 +191,7 @@ esac
 
 run_step install_deps
 
-JOBS=${APOCO_VISUAL_JOBS:-$(($(docker info --format '{{.NCPU}}') - 2))}
+JOBS=${APOCO_VISUAL_JOBS:-2}
 case "$JOBS" in
   '' | *[!0-9]*)
     echo "check-no-visual-change: APOCO_VISUAL_JOBS must be a whole number" >&2
