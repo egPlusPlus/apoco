@@ -369,7 +369,11 @@ export function checkSplit(stage, input) {
     for (const s of input.others)
       for (const r of rulesOf(parsed.get(s) ?? []))
         for (const sel of r.selectors) {
-          const root = classesOf(rootCompound(sel)).at(0);
+          // `main:has(> .session)` is rooted at a shared element but styles the session screen:
+          // its class is the first one it names anywhere.
+          const root =
+            classesOf(rootCompound(sel)).at(0) ??
+            /\.(-?[_a-zA-Z][\w-]*)/.exec(sel.replace(/\[[^\]]*\]/g, '[]'))?.[1];
           if (root === undefined) {
             problems.push(
               `${at(s, r.line)}: ${sel} is not rooted at a class; it belongs in globals.css or primitives.css`,

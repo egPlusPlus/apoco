@@ -284,6 +284,13 @@ describe('checkSplit all, component stylesheets', () => {
     );
   });
 
+  it('files a shared element that names a component class under that class', () => {
+    expect(all(['main:has(> .session) { margin: 0; }\n.session { margin: 0; }'])).toEqual([]);
+    expect(all(['main:has(> .session) { margin: 0; }', 'h1 .session { margin: 0; }'])).toEqual([
+      'renderer/app/Other1.css:1: h1 .session defines .session, which renderer/app/Other0.css already defines; keep a class in one stylesheet',
+    ]);
+  });
+
   it('names a class defined in two stylesheets', () => {
     expect(
       all(['.nav-item { margin: 0; }', '.brand { margin: 0; }\n.nav-item svg { margin: 0; }']),
