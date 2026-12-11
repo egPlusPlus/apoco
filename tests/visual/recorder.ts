@@ -31,6 +31,8 @@ export const VIEWPORT = { width: 1200, height: 860 };
 
 /** How far past a focused or hovered control its screenshot reaches (focus rings, shadows). */
 const CLIP_MARGIN = 12;
+/** How many times a screenshot is retaken while two in a row still differ. */
+const MAX_SHOTS = 5;
 /** More Tab stops than any screen has; past this, focus is assumed to cycle. */
 const MAX_TAB_STOPS = 80;
 
@@ -316,11 +318,7 @@ export class Recorder {
     const shot = `shots/${n}.png`;
     writeFileSync(join(this.dir, styles), JSON.stringify(stored));
     const clip = args.target === undefined ? undefined : clipAround(args.target.box);
-    const png = await this.page.screenshot({
-      animations: 'disabled',
-      caret: 'hide',
-      ...(clip === undefined ? {} : { clip }),
-    });
+    const png = await this.stableScreenshot(clip);
     writeFileSync(join(this.dir, shot), png);
     await this.recordMatches();
     this.moments.push({
@@ -331,6 +329,27 @@ export class Recorder {
       shot,
     });
     return full;
+  }
+
+  /**
+   * A screenshot that two shots, a settle apart, agree on. The painted frame can lag the
+   * settled style (a hover transition just finished, say), so one shot alone isn't trusted.
+   */
+  private async stableScreenshot(clip: Box | undefined): Promise<Buffer> {
+    const shoot = () =>
+      this.page.screenshot({
+        animations: 'disabled',
+        caret: 'hide',
+        ...(clip === undefined ? {} : { clip }),
+      });
+    let previous = await shoot();
+    for (let attempt = 0; attempt < MAX_SHOTS; attempt += 1) {
+      await probe(this.page, 'settle()', z.unknown());
+      const next = await shoot();
+      if (next.equals(previous)) return next;
+      previous = next;
+    }
+    throw new VisualCaptureError(`The screen kept changing over ${String(MAX_SHOTS)} shots.`);
   }
 
   private async readSelectors(): Promise<void> {
