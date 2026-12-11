@@ -31,7 +31,7 @@ APOCO_ENV=dev APOCO_DATA_DIR="$DATA" APOCO_RECORD="$DIR" npx electron . || statu
 echo
 [ "$status" = 0 ] || echo "record-session: the app exited with status $status" >&2
 echo "Before committing, read every file in $DIR (see docs/recording.md):"
-ls -1 "$DIR" 2>/dev/null || echo "(nothing was recorded)"
+if [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then ls -1 "$DIR"; else echo "(nothing was recorded)"; fi
 if [ -e "$DIR/ABORTED.txt" ]; then
   echo "ABORTED: a call held a key. Do not commit this folder; record again." >&2
   status=1

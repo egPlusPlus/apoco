@@ -21,7 +21,8 @@ only in an unpackaged app with `APOCO_ENV=dev` set explicitly (the default doesn
 Each Claude call becomes one file, `NNNN-<agent>.json`: the agent, the request body, the reply's
 status and content type, and the raw reply (SSE events for a stream). Request headers are never
 written. A call whose file would contain `sk-ant-` or your key is not written, including a key
-written with `\u` escapes, split across streamed deltas, or inside base64 such as an image; `ABORTED.txt`
+written with `\u` or `%` escapes, split across streamed deltas, blocks or messages (or between the
+request and the reply), or in base64 (an image, a `data:` URL, a run inside a sentence); `ABORTED.txt`
 appears instead and nothing after it is recorded. Record again in a new folder. SDK retries are off
 while recording, so a failed call is recorded as the failure.
 

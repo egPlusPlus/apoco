@@ -274,6 +274,108 @@ describe('record mode', () => {
     expect(files(dir)).toEqual([ABORTED_FILE]);
   });
 
+  // Re-review of PR #28: more places a key can hide from the raw bytes.
+  describe('a key hidden in', () => {
+    const event = (data: unknown) => `event: x\ndata: ${JSON.stringify(data)}\n\n`;
+    const delta = (index: number, type: string, field: string, text: string) =>
+      event({ type: 'content_block_delta', index, delta: { type, [field]: text } });
+    const textDelta = (index: number, text: string) => delta(index, 'text_delta', 'text', text);
+
+    /** Records one call with this request body and raw SSE reply; returns the folder's files. */
+    async function recordRaw(body: unknown, reply: string): Promise<string[]> {
+      const s = setup();
+      const dir = tempDir('record');
+      const up = upstream([
+        () =>
+          new Response(reply, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+      ]);
+      const fetch = recordingFetch({ dir, upstream: up.fetch, tracer: s.tracer, log: s.log });
+      const response = await withCallAgent('tutor', () =>
+        fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${KEY}` },
+          body: JSON.stringify(body),
+        }),
+      );
+      await response.text();
+      // The save runs after the reply ends; a big request takes a moment to check.
+      for (let i = 0; i < 500 && files(dir).length === 0; i += 1)
+        await new Promise((r) => setTimeout(r, 10));
+      return files(dir);
+    }
+
+    const said = (...texts: string[]) => ({
+      messages: [{ role: 'user', content: texts.map((text) => ({ type: 'text', text })) }],
+    });
+    const b64 = (text: string) => Buffer.from(text).toString('base64');
+
+    it('base64 inside a longer reply string', async () => {
+      expect(await recordRaw(said('Q'), textDelta(0, `my key b64 is ${b64(KEY)} ok`))).toEqual([
+        ABORTED_FILE,
+      ]);
+    });
+
+    it('a data: URL in a request text', async () => {
+      const url = `see data:text/plain;base64,${b64(`note ${KEY}`)} there`;
+      expect(await recordRaw(said(url), textDelta(0, 'fine'))).toEqual([ABORTED_FILE]);
+    });
+
+    it('reply text blocks with a thinking block between them', async () => {
+      const reply =
+        textDelta(0, 'Your key: sk-an') +
+        delta(1, 'thinking_delta', 'thinking', 'hmm') +
+        textDelta(2, `t-${KEY.slice('sk-ant-'.length)}`);
+      expect(await recordRaw(said('Q'), reply)).toEqual([ABORTED_FILE]);
+    });
+
+    it('two request text blocks', async () => {
+      expect(await recordRaw(said('my key is sk-an', 't-fake-x'), textDelta(0, 'fine'))).toEqual([
+        ABORTED_FILE,
+      ]);
+    });
+
+    it('the request’s last text and the reply', async () => {
+      const half = 5; // "sk-an" | "t-…"
+      expect(
+        await recordRaw(
+          said(`the key starts ${KEY.slice(0, half)}`),
+          textDelta(0, KEY.slice(half)),
+        ),
+      ).toEqual([ABORTED_FILE]);
+    });
+
+    it('percent-encoding', async () => {
+      expect(
+        await recordRaw(
+          said('Q'),
+          textDelta(0, `key=${encodeURIComponent(KEY).replace(/-/g, '%2D')}`),
+        ),
+      ).toEqual([ABORTED_FILE]);
+    });
+
+    it('nowhere: a 5 MB noise image records quickly, with no false positive', async () => {
+      const noise = Buffer.alloc(5 * 1024 * 1024);
+      for (let i = 0; i < noise.length; i += 1) noise.writeUInt8((i * 2654435761) >>> 24, i);
+      const image = {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'image',
+                source: { type: 'base64', media_type: 'image/png', data: noise.toString('base64') },
+              },
+              { type: 'text', text: 'what is this?' },
+            ],
+          },
+        ],
+      };
+      const started = performance.now();
+      expect(await recordRaw(image, textDelta(0, 'noise'))).toEqual(['0001-tutor.json']);
+      expect(performance.now() - started).toBeLessThan(3_000);
+    });
+  });
+
   it('records a body that is not JSON as text, without breaking the request', async () => {
     const s = setup();
     const dir = tempDir('record');

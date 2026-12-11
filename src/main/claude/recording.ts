@@ -211,18 +211,40 @@ function bodyOf(init: RequestInit | undefined): unknown {
 
 /**
  * Whether the file, or anything it decodes to, holds `sk-ant-` or one of these keys. A key can
- * hide from the raw bytes: written with \u escapes (every JSON string is checked decoded), split
- * across streamed deltas (each block's deltas are joined, and all blocks together), or inside
- * base64, such as an image's data (every base64-looking string is checked decoded).
+ * hide from the raw bytes, so each of these is checked:
+ * - every JSON string, decoded, in the request and in each reply event;
+ * - the reply's streamed deltas joined per block, and all blocks joined;
+ * - every text field (request blocks, then reply text) joined with no separator, so a key split
+ *   across blocks, messages, or the request and its reply is whole again; and all strings in the
+ *   file joined the same way;
+ * and each of those as written, with literal \uXXXX escapes decoded, percent-decoded, and with
+ * every base64-looking run in it decoded (an image's data, a data: URL, a run inside a sentence).
  */
 function holdsKey(content: string, call: RecordedCall, keys: readonly string[]): boolean {
-  const texts = [content, ...decodedTexts(call.request), ...replyTexts(call.reply)];
+  const request = decodedTexts(call.request);
+  const reply = replyTexts(call.reply);
+  const texts = [
+    content,
+    ...request,
+    ...reply.strings,
+    ...reply.blocks,
+    reply.blocks.join(''),
+    [...textFields(call.request), ...reply.textFields].join(''),
+    [...request, ...reply.strings].join(''),
+  ];
   const found = (text: string) =>
     text.includes('sk-ant-') || keys.some((key) => text.includes(key));
-  return texts.some((text) => {
-    const unescaped = unescapeU(text);
-    return found(unescaped) || found(fromBase64(text)) || found(fromBase64(unescaped));
-  });
+  // Sets: the same image data appears in several texts, and is decoded once.
+  const decoded = new Set<string>();
+  for (const text of texts) {
+    for (const plain of [text, unescapeU(text)]) {
+      decoded.add(plain);
+      decoded.add(percentDecoded(plain));
+    }
+  }
+  if ([...decoded].some(found)) return true;
+  const runs = new Set([...decoded].flatMap(base64Runs));
+  return [...runs].some((run) => fromBase64Run(run).some(found));
 }
 
 /** Text with its literal \\uXXXX escapes decoded, as JSON or a JS string would read them. */
@@ -230,6 +252,57 @@ function unescapeU(text: string): string {
   return text.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
     String.fromCharCode(Number.parseInt(hex, 16)),
   );
+}
+
+/** Text with each %XX decoded as a byte (latin1), so no malformed sequence can stop it. */
+function percentDecoded(text: string): string {
+  return text.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+}
+
+/** Runs this long or longer are decoded: base64 of `sk-ant-` plus a little is 12 characters. */
+const MIN_BASE64_RUN = 12;
+/** Runs up to this long are decoded at every offset, so a run that starts mid-word still counts. */
+const SHIFTED_BASE64_RUN = 64 * 1024;
+
+/** Every base64-looking run in the text, found by a scan (a regex overflows on MBs of image). */
+function base64Runs(text: string): string[] {
+  const runs: string[] = [];
+  let start = -1;
+  for (let i = 0; i <= text.length; i += 1) {
+    if (i < text.length && isBase64Char(text.charCodeAt(i))) {
+      if (start < 0) start = i;
+      continue;
+    }
+    if (start >= 0 && i - start >= MIN_BASE64_RUN) runs.push(text.slice(start, i));
+    start = -1;
+  }
+  return runs;
+}
+
+/** A-Z a-z 0-9 + / _ = - */
+function isBase64Char(c: number): boolean {
+  return (
+    (c >= 65 && c <= 90) ||
+    (c >= 97 && c <= 122) ||
+    (c >= 48 && c <= 57) ||
+    c === 43 ||
+    c === 47 ||
+    c === 95 ||
+    c === 61 ||
+    c === 45
+  );
+}
+
+/**
+ * What a run decodes to (bytes as latin1), from each of its first four characters, unless it is
+ * longer than SHIFTED_BASE64_RUN (an image's data, which starts where its run does), so a 5 MB
+ * image is decoded once.
+ */
+function fromBase64Run(run: string): string[] {
+  const offsets = run.length > SHIFTED_BASE64_RUN ? [0] : [0, 1, 2, 3];
+  return offsets.map((offset) => Buffer.from(run.slice(offset), 'base64').toString('latin1'));
 }
 
 /** Every string in a JSON value, decoded; a string that is itself JSON is walked too. */
@@ -249,28 +322,38 @@ function decodedTexts(value: unknown): string[] {
   return [];
 }
 
+/** The strings under a `text` key, in order: what a reader sees, without thinking or ids. */
+function textFields(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(textFields);
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.entries(value).flatMap(([key, v]) =>
+    key === 'text' && typeof v === 'string' ? [v] : textFields(v),
+  );
+}
+
 const DeltaEvent = z.object({
   index: z.number().optional(),
   delta: z.record(z.string(), z.unknown()),
 });
 
-/** The reply's strings decoded, plus each block's streamed deltas joined, and all of them joined. */
-function replyTexts(reply: string): string[] {
-  const events = reply
+/**
+ * The reply's decoded strings, each block's streamed deltas joined, and its text fields in order.
+ * A reply that isn't SSE (a JSON message, an error) is one JSON value.
+ */
+function replyTexts(reply: string): { strings: string[]; blocks: string[]; textFields: string[] } {
+  const lines = reply
     .split('\n')
     .filter((line) => line.startsWith('data:'))
     .map((line) => line.slice('data:'.length).trim());
-  if (events.length === 0) return decodedTexts(reply);
-  const blocks = new Map<number, string>();
-  const texts: string[] = [];
-  for (const data of events) {
-    texts.push(...decodedTexts(data));
-    let event: unknown;
+  const events = (lines.length === 0 ? [reply] : lines).map((data) => {
     try {
-      event = JSON.parse(data);
+      return JSON.parse(data) as unknown;
     } catch {
-      continue;
+      return data;
     }
+  });
+  const blocks = new Map<number, string>();
+  for (const event of events) {
     const delta = DeltaEvent.safeParse(event);
     if (!delta.success) continue;
     const part = Object.entries(delta.data.delta)
@@ -280,14 +363,11 @@ function replyTexts(reply: string): string[] {
     const index = delta.data.index ?? -1;
     blocks.set(index, (blocks.get(index) ?? '') + part);
   }
-  return [...texts, ...blocks.values(), [...blocks.values()].join('')];
-}
-
-/** The text a base64-looking string decodes to (bytes as latin1), or '' when it isn't base64. */
-function fromBase64(text: string): string {
-  const compact = text.replace(/\s+/g, '');
-  if (compact.length < 16 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(compact)) return '';
-  return Buffer.from(compact, 'base64').toString('latin1');
+  return {
+    strings: events.flatMap(decodedTexts),
+    blocks: [...blocks.values()],
+    textFields: events.flatMap(textFields),
+  };
 }
 
 /** A recording's calls in the order they were saved. Throws if it was aborted or is empty. */
