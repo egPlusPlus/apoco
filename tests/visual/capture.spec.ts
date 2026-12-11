@@ -27,6 +27,12 @@ const Env = z.object({
 
 /** Undoes Playwright's --password-store=basic so a key can be saved (see tests/e2e/fakeKey.ts). */
 const REAL_KEYRING = join(__dirname, '..', 'e2e', 'real-keyring.cjs');
+/**
+ * Chromium switches that make each frame's pixels depend only on the page: software rendering,
+ * and every changed tile rasterized whole. Without them, the same tree rendered twice differed
+ * by a few levels of anti-aliasing at rounded corners after a hover or focus change.
+ */
+const RASTER_SWITCHES = ['--disable-gpu', '--disable-partial-raster'];
 /** Everything the app is pointed at lives here, at the same paths for both builds. */
 const FIXED = '/tmp/apoco-visual';
 const QUESTION = 'How does cache-aside handle a write?';
@@ -64,7 +70,7 @@ async function launch(args: {
 }): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
     chromiumSandbox: true,
-    args: ['-r', REAL_KEYRING, args.appDir],
+    args: ['-r', REAL_KEYRING, ...RASTER_SWITCHES, args.appDir],
     env: {
       ...process.env,
       APOCO_DATA_DIR: fixedDir(args.scenario, 'data'),
