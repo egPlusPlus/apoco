@@ -441,7 +441,7 @@
     "behavior": "IPC features register themselves: a feature module owns its channel names, schemas, guarded handlers, preload slice and its part of ApocoBridge (by interface augmentation), and the contract, registerIpc and window.apoco are assembled from the discovered modules. usage and notes are moved to it, so none of their channel names appears in src/shared/ipc.ts, src/main/preload.ts, src/main/main.ts or tests/unit/ipcHandlers.test.ts. ipc-01's pin, the IPC lint, the runtime surface check and the existing tests pass unchanged. How modules are discovered (a generated, git-ignored registry versus bundling the sandboxed preload with esbuild and a glob) is settled by prototyping both",
     "depends_on": ["ipc-01"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/ipc-02",
     "verify": "scripts/check-ipc-registry usage notes",
     "pr": "https://github.com/egPlusPlus/apoco/pull/38"

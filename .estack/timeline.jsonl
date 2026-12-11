@@ -20,3 +20,7 @@
 {"t": "2026-12-11T07:31:14Z", "id": "ipc-02", "event": "review_started"}
 {"t": "2026-12-11T07:38:36Z", "id": "ipc-02", "event": "review_done", "verdict": "changes_needed", "head": "9ef5dae", "proven": 2, "note": "minor: lint exception scope, stale comment"}
 {"t": "2026-12-11T07:40:26Z", "id": "ipc-02", "event": "review_started", "round": 2, "head": "b6e60dd"}
+{"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "review_done", "verdict": "clean", "head": "b6e60dd", "round": 2}
+{"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "ci_done", "result": "pass", "head": "b6e60dd"}
+{"t": "2026-12-11T07:44:11Z", "id": "ipc-02", "event": "merged", "pr": 38}
+{"t": "2026-12-11T07:44:25Z", "id": "ipc-03", "event": "builder_started", "kind": "subagent"}
