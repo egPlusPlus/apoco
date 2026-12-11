@@ -336,5 +336,20 @@
     "regression_test": "npx vitest run tests/unit/eslintIgnores.test.ts",
     "branch": "fix/bug-025",
     "pr": "https://github.com/egPlusPlus/apoco/pull/35"
+  },
+  {
+    "id": "bug-026",
+    "title": "Vitest watch mode may run against a stale generated IPC registry",
+    "expected": "A feature module added while vitest is watching is in the contract on the next rerun",
+    "saw": "Unproven: globalSetup generates src/generated once per run (review of #38)",
+    "repro": "Start npx vitest, add an export const ipcContract file under src/shared, rerun ipcHandlers.test.ts",
+    "severity": "low",
+    "found_by": "review",
+    "status": "open",
+    "confirmed": false,
+    "prove_by": "Start npx vitest, add a new ipcContract module, check whether contract in ipcHandlers.test.ts includes it on rerun",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
