@@ -52,3 +52,6 @@
 {"t": "2026-12-11T09:45:07Z", "id": "ipc-04", "event": "ci_done", "result": "pass", "head": "ffe59f1"}
 {"t": "2026-12-11T09:45:07Z", "id": "ipc-04", "event": "merged", "pr": 42}
 {"t": "2026-12-11T09:45:14Z", "id": "ipc-05", "event": "go", "base": "389d2d5"}
+{"t": "2026-12-11T09:57:40Z", "id": "ipc-05", "event": "first_green", "at": "2026-12-11T09:52:07Z"}
+{"t": "2026-12-11T09:57:40Z", "id": "ipc-05", "event": "pr_opened", "pr": 43}
+{"t": "2026-12-11T09:57:40Z", "id": "ipc-05", "event": "review_started"}

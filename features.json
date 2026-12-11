@@ -474,10 +474,10 @@
     "behavior": "Adding a window.apoco method edits no shared test: each feature pins its own methods (channel, call kind, arguments, events) in a test inside its own feature folder, with the same strength as ipc-01's pin, and tests/unit/preloadSurface.test.ts only checks that every exposed method is pinned by exactly one feature's test. Two probe features on separate branches that each add a window.apoco method change only their own folders, and git merge-tree merges them with zero conflicts while the full unit suite passes on the merge. Every assertion ipc-01's pin makes today still holds somewhere",
     "depends_on": ["ipc-04"],
     "risky": true,
-    "status": "not_started",
-    "branch": null,
+    "status": "in_review",
+    "branch": "feat/ipc-05",
     "verify": "scripts/check-ipc-probes --methods",
-    "pr": null,
+    "pr": "https://github.com/egPlusPlus/apoco/pull/43",
     "notes": "Owner approved 2026-12-11 after ipc-04 showed the pin is the last shared list."
   },
   {
