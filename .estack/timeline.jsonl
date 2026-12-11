@@ -92,3 +92,5 @@
 {"t": "2026-12-11T10:59:11Z", "id": "bug-011", "event": "ci_failed", "cause": "bug-027"}
 {"t": "2026-12-11T11:05:47Z", "id": "test-02", "event": "review_done", "verdict": "clean", "head": "152608a", "round": 3}
 {"t": "2026-12-11T11:05:47Z", "id": "test-02", "event": "merged", "commit": "0b52127", "pr": 45}
+{"t": "2026-12-11T11:19:26Z", "id": "bug-027", "event": "pr_opened", "pr": 48}
+{"t": "2026-12-11T11:19:26Z", "id": "bug-027", "event": "review_started"}

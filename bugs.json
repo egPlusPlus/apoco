@@ -386,7 +386,7 @@
     "repro": "scripts/e2e-linux tests/e2e/holdToTalk.spec.ts -g \"still replying waits in the composer\" --repeat-each=100 --workers=3",
     "severity": "high",
     "found_by": "grind",
-    "status": "in_progress",
+    "status": "in_review",
     "flake": {
       "hits": [
         {
@@ -435,7 +435,7 @@
     },
     "regression_test": null,
     "branch": "fix/bug-027",
-    "pr": null
+    "pr": "https://github.com/egPlusPlus/apoco/pull/48"
   },
   {
     "id": "bug-028",
@@ -489,5 +489,18 @@
     "branch": null,
     "pr": null,
     "notes": "Unconfirmed by a timed repro. Touches src/ notes code (risky area), so its PR waits for the owner. bug-011 reviewer: the switching-folders test doesn't catch a generation check moved to the top of the loop (a switch during the last read would record the old folder); the bug-030 fix needs a test that holds the last read."
+  },
+  {
+    "id": "bug-031",
+    "title": "CI uploads no e2e test-results when e2e fails, so failures can't be diagnosed from CI",
+    "expected": "A failed e2e job uploads test-results/ (error-context.md, traces) as an artifact",
+    "saw": "bug-027's builder found only gitleaks results uploaded; 4 CI e2e failures today had nothing to download",
+    "repro": "gh run download <failed e2e run>: no test-results artifact",
+    "severity": "low",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null
   }
 ]
