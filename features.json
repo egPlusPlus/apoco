@@ -141,9 +141,9 @@
     "behavior": "Running the app with APOCO_RECORD=<dir> saves every Claude request and streamed reply (never the key) for the owner to commit, and tests replay a recording through a replay transport that fails on a stale request",
     "depends_on": ["chat-03"],
     "risky": true,
-    "status": "in_review",
+    "status": "merged",
     "branch": "feat/test-01",
-    "verify": null,
+    "verify": "scripts/e2e-linux tests/e2e/replay.spec.ts",
     "pr": "https://github.com/egPlusPlus/apoco/pull/28",
     "notes": "Owner-approved 2026-12-10: record mode is run by the owner only, with their real key, on a made-up sample note; agents and CI never run it; recordings never contain the key."
   },
