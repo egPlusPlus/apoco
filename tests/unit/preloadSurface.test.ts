@@ -25,7 +25,8 @@ const fake = vi.hoisted(() => {
               replies += 1;
               const reply = { reply: replies };
               calls.push({ method, args, reply });
-              return reply;
+              // invoke answers with a promise, as Electron's does; everything else answers at once.
+              return method === 'invoke' ? Promise.resolve(reply) : reply;
             }
           : undefined,
     },
@@ -91,10 +92,11 @@ const ASKS: readonly Case[] = [
   { name: 'keyStatus', args: [], via: 'invoke', channel: 'key:status', sends: [] },
   {
     name: 'setKey',
-    args: ['pasted text'],
+    // Whitespace around it, so a trim or any other change in the preload shows.
+    args: ['  pasted text\n'],
     via: 'invoke',
     channel: 'key:set',
-    sends: ['pasted text'],
+    sends: ['  pasted text\n'],
   },
   { name: 'testKey', args: [], via: 'invoke', channel: 'key:test', sends: [] },
   { name: 'removeKey', args: [], via: 'invoke', channel: 'key:remove', sends: [] },
@@ -244,6 +246,13 @@ const INVOKE_CHANNELS = [
 const SYNC_CHANNELS = ['session:draft-now'];
 const EVENT_CHANNELS = ['key:changed', 'turn:delta', 'turn:done', 'turn:error'];
 
+/** Unsubscribing: removeListener and its alias off do the same, so either is accepted. */
+function removals(calls: readonly Recorded[]): { m: string; args: readonly unknown[] }[] {
+  return calls
+    .map(({ method: m, args }) => ({ m: m === 'off' ? 'removeListener' : m, args }))
+    .sort((a, b) => String(a.args[0]).localeCompare(String(b.args[0])));
+}
+
 /** The `on` registrations a subscribe call made: channel and the handler it registered. */
 function registrations(calls: readonly Recorded[]): { channel: unknown; handler: Method }[] {
   return calls.map(({ method: m, args }) => {
@@ -265,13 +274,15 @@ describe('preload', () => {
     expect(apoco.size).toBe(32);
   });
 
-  it.each(ASKS)('$name uses $via on $channel with exactly what it is given to send', (c) => {
+  it.each(ASKS)('$name uses $via on $channel with exactly what it is given to send', async (c) => {
     const result = method(c.name)(...c.args);
     expect(fake.calls.map(({ method: m, args }) => ({ m, args }))).toStrictEqual([
       { m: c.via, args: [c.channel, ...c.sends] },
     ]);
-    // main's reply (or the pending invoke) comes back as it is.
-    expect(result).toBe(fake.calls[0]?.reply);
+    // main's reply comes back as it is: resolved for invoke, returned for sendSync.
+    const reply = fake.calls[0]?.reply;
+    if (c.via === 'invoke') await expect(result).resolves.toBe(reply);
+    else expect(result).toBe(reply);
   });
 
   it.each(ASKS)('$name forwards nothing beyond the arguments it declares', (c) => {
@@ -291,7 +302,7 @@ describe('preload', () => {
 
     if (!isMethod(unsubscribe)) throw new Error('onKeyStatus returned no unsubscribe');
     unsubscribe();
-    expect(fake.calls.map(({ method: m, args }) => ({ m, args }))).toStrictEqual([
+    expect(removals(fake.calls)).toStrictEqual([
       { m: 'removeListener', args: ['key:changed', registered?.handler] },
     ]);
   });
@@ -300,21 +311,31 @@ describe('preload', () => {
     const listener = vi.fn();
     const unsubscribe = method('onTurnEvent')(listener);
     const registered = registrations(fake.calls.splice(0));
-    expect(registered.map((r) => r.channel)).toEqual(['turn:delta', 'turn:done', 'turn:error']);
-
-    registered.forEach(({ handler }, i) => {
-      handler({ sender: 'event' }, { n: i });
-    });
-    expect(listener.mock.calls).toStrictEqual([
-      [{ type: 'delta', payload: { n: 0 } }],
-      [{ type: 'done', payload: { n: 1 } }],
-      [{ type: 'error', payload: { n: 2 } }],
+    // The order they are registered in is not visible to the window, so it is not pinned.
+    expect(registered.map((r) => r.channel).sort()).toEqual([
+      'turn:delta',
+      'turn:done',
+      'turn:error',
     ]);
+
+    const tags = [
+      ['turn:delta', 'delta'],
+      ['turn:done', 'done'],
+      ['turn:error', 'error'],
+    ] as const;
+    for (const [channel, type] of tags) {
+      listener.mockClear();
+      const payload = { on: channel };
+      registered.find((r) => r.channel === channel)?.handler({ sender: 'event' }, payload);
+      expect(listener.mock.calls).toStrictEqual([[{ type, payload }]]);
+    }
 
     if (!isMethod(unsubscribe)) throw new Error('onTurnEvent returned no unsubscribe');
     unsubscribe();
-    expect(fake.calls.map(({ method: m, args }) => ({ m, args }))).toStrictEqual(
-      registered.map(({ channel, handler }) => ({ m: 'removeListener', args: [channel, handler] })),
+    expect(removals(fake.calls)).toStrictEqual(
+      registered
+        .map(({ channel, handler }) => ({ m: 'removeListener', args: [channel, handler] }))
+        .sort((a, b) => String(a.args[0]).localeCompare(String(b.args[0]))),
     );
   });
 
