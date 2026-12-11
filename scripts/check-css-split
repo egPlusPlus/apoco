@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Checks a stage of splitting the renderer's stylesheets (see scripts/check-css-split.mjs).
+#   scripts/check-css-split primitives                   css-02: primitives.css holds the shared
+#                                                        classes and elements; no selector twice
+#   scripts/check-css-split all                          css-03: also, globals.css holds only
+#                                                        tokens, the element reset and reduced motion
+#   --structure-only   skip the visual comparison (scripts/check-no-visual-change, a few minutes)
+#   --base <ref>       compare how the app looks with another ref instead of origin/main
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -d node_modules ] || scripts/setup-worktree
+exec node scripts/check-css-split.mjs "$@"
