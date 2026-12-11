@@ -13,6 +13,9 @@
 #     use them are compared), or in any pixel of any screenshot;
 #   - any selector in the current tree's built CSS that matches no element in any captured state.
 # Nothing is saved as a baseline: both sides are rendered fresh, on the same machine, each run.
+# Each build is captured in a container of its own, all at the same time (a capture takes about
+# 4 minutes, and one more alongside slows the others by a few percent); one last container
+# compares them. APOCO_VISUAL_JOBS=N captures at most N at once (default: Docker's CPUs less two).
 # The report and the screenshots that differ land in test-results/visual/.
 #
 # --self-test runs the check four times against the current tree (plus a hover fixture: an image
@@ -57,8 +60,13 @@ NAME="apoco-visual-$(basename "$ROOT" | tr -c 'a-zA-Z0-9_.-\n' '-')-$$-$RANDOM"
 OUT=$(mktemp -d)
 WORK=$(mktemp -d)
 JOB=
+BUILDS=()
 cleanup() {
-  docker rm -f "$NAME-install" "$NAME" >/dev/null 2>&1 || true
+  local build
+  for build in install ${BUILDS[@]+"${BUILDS[@]}"}; do
+    docker rm -f "$NAME-$build" >/dev/null 2>&1 || true
+  done
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
   rm -rf "$OUT" "$WORK"
 }
 # As in scripts/e2e-linux: steps run in the background so a signal removes the container at once.
@@ -163,21 +171,54 @@ esac
 
 run_step install_deps
 
-run_visual() {
-  set +e
-  (cd "$WORK" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - tool.tar \
-    "${BUILDS[@]/%/.tar}") |
-    "${RUN[@]}" --name "$NAME" --network none \
+JOBS=${APOCO_VISUAL_JOBS:-$(($(docker info --format '{{.NCPU}}') - 2))}
+case "$JOBS" in
+  '' | *[!0-9]*)
+    echo "check-no-visual-change: APOCO_VISUAL_JOBS must be a whole number" >&2
+    exit 2
+    ;;
+esac
+[ "$JOBS" -ge 1 ] || JOBS=1
+
+# Builds and captures one tree in its own container, its output prefixed with the build's name.
+# A capture that fails leaves no captures/NAME.tar, which the compare step reports.
+capture_one() {
+  local name=$1
+  (cd "$WORK" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -cf - tool.tar "$name.tar") |
+    "${RUN[@]}" --name "$NAME-$name" --network none \
       -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" \
-      "$IMAGE" apoco-e2e-run visual "${BUILDS[@]}"
-  local codes=("${PIPESTATUS[@]}")
-  [ "${codes[0]}" = 0 ] || { echo "check-no-visual-change: packing the trees failed" >&2; exit 1; }
-  exit "${codes[1]}"
+      "$IMAGE" apoco-e2e-run visual-capture "$name" 2>&1 |
+    while IFS= read -r line; do printf '[%s] %s\n' "$name" "$line"; done
+}
+
+# Every build, JOBS at a time (in rounds: this Mac's bash 3.2 can't wait for just one).
+capture_all() {
+  local name running=0
+  for name in "${BUILDS[@]}"; do
+    if [ "$running" -ge "$JOBS" ]; then
+      wait
+      running=0
+    fi
+    capture_one "$name" &
+    running=$((running + 1))
+  done
+  wait
+}
+
+# Compares the captures (ops/e2e/run.sh reads them from /out/captures); stdin is the capture code.
+# Exits with the container's code.
+run_compare() {
+  set +e
+  "${RUN[@]}" --name "$NAME" --network none \
+    -v "$VOLUME:/work/node_modules:ro" -v "$OUT:/out" \
+    "$IMAGE" apoco-e2e-run visual-compare "${BUILDS[@]}" <"$WORK/tool.tar"
+  exit "$?"
 }
 
 start=$(date +%s)
 status=0
-run_step run_visual || status=$?
+run_step capture_all || status=$?
+run_step run_compare || status=$?
 rm -rf "$ROOT/test-results/visual"
 mkdir -p "$ROOT/test-results"
 [ ! -d "$OUT/visual" ] || cp -R "$OUT/visual" "$ROOT/test-results/visual"

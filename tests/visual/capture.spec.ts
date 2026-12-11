@@ -33,6 +33,12 @@ const REAL_KEYRING = join(__dirname, '..', 'e2e', 'real-keyring.cjs');
  * by a few levels of anti-aliasing at rounded corners after a hover or focus change.
  */
 const RASTER_SWITCHES = ['--disable-gpu', '--disable-partial-raster'];
+/**
+ * Frames as fast as they can be drawn, not 60 a second: every moment waits several frames for
+ * the page to settle, so the display's pace was a sixth of a capture's time. The pixels are the
+ * same either way.
+ */
+const FRAME_SWITCHES = ['--disable-frame-rate-limit', '--disable-gpu-vsync'];
 /** Everything the app is pointed at lives here, at the same paths for both builds. */
 const FIXED = '/tmp/apoco-visual';
 const QUESTION = 'How does cache-aside handle a write?';
@@ -70,7 +76,7 @@ async function launch(args: {
 }): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
     chromiumSandbox: true,
-    args: ['-r', REAL_KEYRING, ...RASTER_SWITCHES, args.appDir],
+    args: ['-r', REAL_KEYRING, ...RASTER_SWITCHES, ...FRAME_SWITCHES, args.appDir],
     env: {
       ...process.env,
       APOCO_DATA_DIR: fixedDir(args.scenario, 'data'),
