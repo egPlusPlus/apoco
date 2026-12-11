@@ -419,5 +419,19 @@
     "regression_test": null,
     "branch": "feat/ipc-05",
     "pr": "https://github.com/egPlusPlus/apoco/pull/43"
+  },
+  {
+    "id": "bug-030",
+    "title": "Switching notes folders mid-scan still opens and hashes every file of the old folder before the new folder's scan starts",
+    "expected": "syncOnce stops the stale pass as soon as the folder changes, so the new folder's scan starts promptly",
+    "saw": "syncOnce in src/main/notes/notesLibrary.ts checks for a folder change only after hashing every file (found by the bug-011 builder's read of the 'switching folders mid-pass' test)",
+    "repro": "Choose a folder with ~2,000 notes, then choose another folder while the first scan runs; the second scan waits for the first to hash every file",
+    "severity": "medium",
+    "found_by": "grind",
+    "status": "open",
+    "regression_test": null,
+    "branch": null,
+    "pr": null,
+    "notes": "Unconfirmed by a timed repro. Touches src/ notes code (risky area), so its PR waits for the owner."
   }
 ]
