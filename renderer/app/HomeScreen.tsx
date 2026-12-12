@@ -15,6 +15,7 @@ import {
 import { askTranscript } from '../../src/shared/voiceMic';
 import { MicButton } from './MicButton';
 import { SessionScreen } from './SessionScreen';
+import './HomeScreen.css';
 
 declare global {
   interface Window {

@@ -28,6 +28,7 @@ import { withTranscript } from '../../src/shared/voiceMic';
 import { AttachmentImage, PendingAttachment, useAttachment } from './Attachments';
 import { MicButton } from './MicButton';
 import { TutorMarkdown } from './tutorMarkdown';
+import './SessionScreen.css';
 
 /** How long typing must pause before the draft is written to sessions.draft. */
 const DRAFT_SAVE_MS = 300;

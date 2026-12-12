@@ -1,0 +1,19 @@
+.hold-to-talk {
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border: 1px solid var(--teal);
+  border-radius: 1.25rem;
+  background: transparent;
+  color: var(--teal);
+  /* A press-and-hold control: no text selection or callout while held. */
+  user-select: none;
+  touch-action: none;
+}
+.hold-to-talk.on {
+  background: var(--teal);
+  color: var(--surface);
+}
+.hold-to-talk:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}

@@ -16,6 +16,7 @@ import { NotesScreen } from './NotesScreen';
 import { HOME, screenLabel, type Screen } from './screens';
 import { SettingsScreen } from './SettingsScreen';
 import { Sidebar } from './Sidebar';
+import './page.css';
 
 /** A titled, empty screen; later features fill each one in. */
 function Placeholder({

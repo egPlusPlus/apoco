@@ -9,6 +9,7 @@ import {
 } from '../../src/shared/ipc';
 import { ReviewFirst } from './ReviewFirst';
 import { publishVoiceStatus, useVoiceStatus } from './voiceStatusStore';
+import './VoiceSection.css';
 
 interface Row {
   readonly kind: VoiceKind;

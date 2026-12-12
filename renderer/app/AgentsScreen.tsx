@@ -8,6 +8,7 @@ import {
   type AgentId,
   type AgentView,
 } from '../../src/shared/agentsIpc';
+import './AgentsScreen.css';
 
 const NO_BRIDGE = 'Open Apoco from the Mac app, not a browser.';
 const SAVE_ERRORS = {

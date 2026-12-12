@@ -1,0 +1,116 @@
+.back:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+.back {
+  min-height: 2.75rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--teal);
+  font-weight: 500;
+}
+.pinned {
+  position: sticky;
+  top: 0;
+  padding: 0.75rem 0;
+  background: var(--surface);
+}
+.pinned-question {
+  margin: 0.25rem 0 0;
+  font-size: 1.375rem;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.message {
+  max-width: 42rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.75rem;
+}
+.message.user {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--teal) 12%, var(--selected));
+}
+.message.tutor {
+  align-self: flex-start;
+  background: var(--selected);
+}
+.message-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.message .muted {
+  margin: 0.375rem 0 0;
+}
+/* Tutor replies are Markdown (tutorMarkdown.ts): block spacing comes from the elements. */
+.message-text.markdown {
+  white-space: normal;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p {
+  margin: 0.5rem 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 0.75rem 0 0.375rem;
+  font-size: 1rem;
+}
+.markdown ul,
+.markdown ol {
+  margin: 0.5rem 0;
+  padding-left: 1.25rem;
+}
+.markdown code {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.875em;
+}
+.markdown pre {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  background: var(--surface);
+  white-space: pre;
+}
+.markdown table {
+  margin: 0.5rem 0;
+  border-collapse: collapse;
+}
+.markdown th,
+.markdown td {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--grey) 35%, transparent);
+  text-align: left;
+}
+.markdown a {
+  color: var(--teal);
+}
+.stop,
+.retry {
+  min-height: 2rem;
+  padding: 0 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--grey) 45%, transparent);
+  border-radius: 0.5rem;
+  background: var(--selected);
+}
+.message img.attachment {
+  margin-bottom: 0.5rem;
+}

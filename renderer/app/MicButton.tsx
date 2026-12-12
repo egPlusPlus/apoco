@@ -9,6 +9,7 @@ import {
 } from '../../src/shared/voiceMic';
 import { HoldToTalk } from './HoldToTalk';
 import { useVoiceStatus } from './voiceStatusStore';
+import './MicButton.css';
 
 function noticeText(notice: Exclude<MicAvailability, 'ready'>): string {
   return notice === 'checking'

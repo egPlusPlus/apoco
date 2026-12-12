@@ -6,6 +6,7 @@ import {
 } from '../../src/shared/listenIpc';
 import { heardAction } from '../../src/shared/voiceMic';
 import { openMic, type MicCapture } from './micCapture';
+import './HoldToTalk.css';
 
 const COULDNT_HEAR = 'Couldn’t hear that. Hold to talk and try again.';
 

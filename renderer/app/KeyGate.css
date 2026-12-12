@@ -1,0 +1,25 @@
+.key-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.875rem;
+  max-width: 32.5rem;
+  margin: 12vh auto 0;
+  text-align: center;
+}
+.key-gate h1 {
+  margin: 0;
+}
+.key-gate p {
+  margin: 0;
+}
+.key-gate-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--teal) 14%, transparent);
+  color: var(--teal);
+}

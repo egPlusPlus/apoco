@@ -1,4 +1,5 @@
 import { screenLabel, SCREENS, type Screen } from './screens';
+import './Sidebar.css';
 
 function IconPaths({ screen }: { screen: Screen }) {
   switch (screen) {

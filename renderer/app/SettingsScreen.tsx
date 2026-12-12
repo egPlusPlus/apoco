@@ -11,6 +11,7 @@ import type { KeyView } from '../../src/shared/keyGate';
 import { BuilderSection } from './AgentsScreen';
 import { UsageSection } from './UsageSection';
 import { VoiceSection } from './VoiceSection';
+import './SettingsScreen.css';
 
 const SAVE_ERROR: Record<KeySaveError, string> = {
   malformed: 'That doesn’t look like a Claude API key. Keys start with sk-ant-.',

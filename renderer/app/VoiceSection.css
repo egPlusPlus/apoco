@@ -1,0 +1,14 @@
+.voice-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid color-mix(in srgb, var(--grey) 25%, transparent);
+}
+.voice-title {
+  margin: 0;
+  font-weight: 500;
+}
+.voice-row .muted.small {
+  margin: 0.125rem 0 0;
+}
